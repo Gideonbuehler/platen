@@ -149,3 +149,38 @@ export interface Memory {
   assetCount: number;
   assets: Asset[];
 }
+
+// --- server settings (admin) -----------------------------------------------
+
+export type ServerSettingValue = boolean | number | string;
+
+export interface ServerSetting {
+  key: string;
+  label: string;
+  description: string;
+  group: string;
+  type: 'boolean' | 'number' | 'string';
+  value: ServerSettingValue;
+  containerValue: ServerSettingValue;
+  overridden: boolean;
+  restartRequired: boolean;
+  pendingRestart: boolean;
+  min?: number;
+  max?: number;
+  integer?: boolean;
+  scale?: number;
+  unit?: string;
+  placeholder?: string;
+}
+
+export interface FixedServerSetting {
+  key: string;
+  label: string;
+  value: string;
+  description: string;
+}
+
+export interface ServerSettingsResponse {
+  settings: ServerSetting[];
+  fixed: FixedServerSetting[];
+}

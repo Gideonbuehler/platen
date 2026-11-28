@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import {
   ensurePermission,
+  getBlockedReason,
   getSettings,
   getStats,
   resetLedger,
@@ -28,6 +29,7 @@ import {
   unregisterBackgroundBackup,
 } from '../src/lib/backgroundTask';
 import { useSession } from '../src/lib/session';
+import { refreshWidgets } from '../src/widgets/update';
 import { fontSize, radius, spacing } from '../src/lib/theme';
 
 export default function BackupScreen() {
@@ -39,6 +41,7 @@ export default function BackupScreen() {
   const [progress, setProgress] = useState<BackupProgress | null>(null);
   const [running, setRunning] = useState(false);
   const [backgroundNote, setBackgroundNote] = useState<string | null>(null);
+  const [waitingFor, setWaitingFor] = useState<string | null>(null);
   const cancelRef = useRef({ cancelled: false });
 
   const refresh = useCallback(async () => {
@@ -50,6 +53,7 @@ export default function BackupScreen() {
     setLocalSettings(nextSettings);
     setStats(nextStats);
     setBackgroundNote(background.available ? null : background.reason);
+    setWaitingFor(await getBlockedReason(nextSettings).catch(() => null));
   }, []);
 
   useEffect(() => {
@@ -79,7 +83,13 @@ export default function BackupScreen() {
     }
   };
 
-  const startBackup = async () => {
+  const updateRule = async (patch: Partial<BackupSettings>) => {
+    await setSettings(patch);
+    setLocalSettings((prev) => (prev ? { ...prev, ...patch } : prev));
+    await refresh();
+  };
+
+  const startBackup = async (ignoreConditions = false) => {
     if (!(await ensurePermission())) {
       Alert.alert('Photo access needed', 'Grant photo library access to run a backup.');
       return;
@@ -93,9 +103,20 @@ export default function BackupScreen() {
       const result = await runBackup({
         onProgress: setProgress,
         signal: cancelRef.current,
+        ignoreConditions,
       });
 
-      if (result.failed > 0) {
+      if (result.blocked) {
+        const done = result.uploaded + result.skipped;
+        Alert.alert(
+          done > 0 ? 'Backup paused' : 'Backup is waiting',
+          `${done > 0 ? `${done} item(s) backed up, then stopped. ` : ''}${result.blocked} You can change this under Backup settings below, or upload now anyway.`,
+          [
+            { text: 'Not now', style: 'cancel' },
+            { text: 'Back up anyway', onPress: () => void startBackup(true) },
+          ],
+        );
+      } else if (result.failed > 0) {
         Alert.alert(
           'Backup finished with problems',
           `${result.uploaded} uploaded, ${result.skipped} already on the server, ${result.failed} failed. Failed items are retried on the next run.`,
@@ -107,6 +128,7 @@ export default function BackupScreen() {
       setRunning(false);
       setProgress(null);
       await refresh();
+      void refreshWidgets();
     }
   };
 
@@ -139,6 +161,9 @@ export default function BackupScreen() {
           <Text style={styles.muted}>
             Last run {new Date(stats.lastRun).toLocaleString()}
           </Text>
+        )}
+        {waitingFor && settings.enabled && stats.pending > 0 && (
+          <Text style={styles.waiting}>{waitingFor}</Text>
         )}
       </View>
 
@@ -174,7 +199,7 @@ export default function BackupScreen() {
           </Pressable>
         </View>
       ) : (
-        <Pressable style={styles.button} onPress={startBackup}>
+        <Pressable style={styles.button} onPress={() => void startBackup()}>
           <Text style={styles.buttonText}>
             {stats.pending > 0 ? `Back up ${stats.pending.toLocaleString()} items` : 'Check for new photos'}
           </Text>
@@ -209,10 +234,24 @@ export default function BackupScreen() {
           </View>
           <Switch
             value={settings.wifiOnly}
-            onValueChange={async (wifiOnly) => {
-              await setSettings({ wifiOnly });
-              setLocalSettings({ ...settings, wifiOnly });
-            }}
+            onValueChange={(wifiOnly) => void updateRule({ wifiOnly })}
+            trackColor={{ true: palette.accent, false: palette.surfaceHover }}
+            thumbColor="#fff"
+          />
+        </View>
+
+        <View style={styles.divider} />
+
+        <View style={styles.row}>
+          <View style={styles.rowText}>
+            <Text style={styles.rowTitle}>Only while charging</Text>
+            <Text style={styles.rowSubtitle}>
+              Wait until the phone is plugged in, so a big backlog never drains the battery.
+            </Text>
+          </View>
+          <Switch
+            value={settings.chargingOnly}
+            onValueChange={(chargingOnly) => void updateRule({ chargingOnly })}
             trackColor={{ true: palette.accent, false: palette.surfaceHover }}
             thumbColor="#fff"
           />
@@ -355,6 +394,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     buttonSecondaryText: { fontSize: fontSize.sm, fontWeight: '500', color: p.textPrimary },
     warning: { backgroundColor: p.dangerMuted, borderColor: p.danger },
     warningText: { fontSize: fontSize.sm, color: p.danger, lineHeight: 19 },
+    waiting: { fontSize: fontSize.sm, color: p.accent, fontWeight: '600' },
     footnote: {
       fontSize: fontSize.xs,
       color: p.textTertiary,

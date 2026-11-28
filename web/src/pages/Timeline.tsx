@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { GridSizeControl } from '../components/GridSizeControl';
 import { useQuery } from '@tanstack/react-query';
 import type { Asset } from '@platen/shared';
 import { AddToAlbumDialog } from '../components/AddToAlbumDialog';
@@ -137,6 +138,7 @@ export function TimelinePage({ variant }: { variant: TimelineVariant }) {
             </p>
           )}
         </div>
+        {total > 0 && <GridSizeControl />}
       </header>
 
       {variant === 'all' && (

@@ -1,6 +1,65 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="192 192 640 640">
-  <defs><linearGradient id="ember" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#ffac5f"/><stop offset="1" stop-color="#e3731c"/>
-  </linearGradient></defs>
-  <path d="M340 192 H684 A148 148 0 0 1 832 340 V684 A148 148 0 0 1 684 832 H340 A148 148 0 0 1 192 684 V340 A148 148 0 0 1 340 192 Z M313 300 H349 A22 22 0 0 1 371 322 V702 A22 22 0 0 1 349 724 H313 A22 22 0 0 1 291 702 V322 A22 22 0 0 1 313 300 Z M465 300 H643 A66 66 0 0 1 709 366 V494 A66 66 0 0 1 643 560 H465 A66 66 0 0 1 399 494 V366 A66 66 0 0 1 465 300 Z M489 380 H619 A10 10 0 0 1 629 390 V470 A10 10 0 0 1 619 480 H489 A10 10 0 0 1 479 470 V390 A10 10 0 0 1 489 380 Z" fill="url(#ember)" fill-rule="evenodd"/>
+  <defs>
+  <linearGradient id="ground" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#a99dff"/><stop offset="1" stop-color="#6a57e8"/>
+  </linearGradient>
+  <radialGradient id="glow" cx="0.22" cy="0.16" r="0.75">
+    <stop offset="0" stop-color="#ffffff" stop-opacity="0.32"/>
+    <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#b8acff"/><stop offset="0.75" stop-color="#e9c6f2"/><stop offset="1" stop-color="#ffd3e3"/>
+  </linearGradient>
+  <linearGradient id="far" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#9d8df8"/><stop offset="1" stop-color="#8371f2"/>
+  </linearGradient>
+  <linearGradient id="near" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#5b46de"/><stop offset="1" stop-color="#3d2cb8"/>
+  </linearGradient>
+  <linearGradient id="faded" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#d9d2ff"/><stop offset="1" stop-color="#b9adf9"/>
+  </linearGradient>
+  <radialGradient id="sunGlow" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#fff4d6" stop-opacity="0.85"/>
+    <stop offset="1" stop-color="#fff4d6" stop-opacity="0"/>
+  </radialGradient>
+  <clipPath id="window"><path d="M-162 -210 H162 A8 8 0 0 1 170 -202 V132 A8 8 0 0 1 162 140 H-162 A8 8 0 0 1 -170 132 V-202 A8 8 0 0 1 -162 -210 Z"/></clipPath>
+  <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="16"/>
+    <feOffset dy="14" result="blur"/>
+    <feFlood flood-color="#1b0f5c" flood-opacity="0.4"/>
+    <feComposite in2="blur" operator="in"/>
+    <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  </defs>
+  <clipPath id="plate"><path d="M340 192 H684 A148 148 0 0 1 832 340 V684 A148 148 0 0 1 684 832 H340 A148 148 0 0 1 192 684 V340 A148 148 0 0 1 340 192 Z"/></clipPath>
+  <g clip-path="url(#plate)">
+  <path d="M340 192 H684 A148 148 0 0 1 832 340 V684 A148 148 0 0 1 684 832 H340 A148 148 0 0 1 192 684 V340 A148 148 0 0 1 340 192 Z" fill="url(#ground)"/>
+  <path d="M340 192 H684 A148 148 0 0 1 832 340 V684 A148 148 0 0 1 684 832 H340 A148 148 0 0 1 192 684 V340 A148 148 0 0 1 340 192 Z" fill="url(#glow)"/>
+  <g transform="translate(512 512) scale(0.74) translate(-512 -512)"><g transform="translate(452 492) rotate(-15)" filter="url(#shadow)">
+    <path d="M-174 -240 H174 A26 26 0 0 1 200 -214 V214 A26 26 0 0 1 174 240 H-174 A26 26 0 0 1 -200 214 V-214 A26 26 0 0 1 -174 -240 Z" fill="#e4defe"/>
+    <g clip-path="url(#window)">
+      <rect x="-170" y="-210" width="340" height="350" fill="url(#faded)"/>
+      <path d="M-170 80 Q-80 0 20 60 T170 45 V140 H-170 Z" fill="#a597f7"/>
+    </g>
+  </g>
+  <g transform="translate(574 488) rotate(13)" filter="url(#shadow)">
+    <path d="M-174 -240 H174 A26 26 0 0 1 200 -214 V214 A26 26 0 0 1 174 240 H-174 A26 26 0 0 1 -200 214 V-214 A26 26 0 0 1 -174 -240 Z" fill="#efebff"/>
+    <g clip-path="url(#window)">
+      <rect x="-170" y="-210" width="340" height="350" fill="url(#faded)"/>
+      <path d="M-170 80 Q-80 0 20 60 T170 45 V140 H-170 Z" fill="#a597f7"/>
+    </g>
+  </g>
+  <g transform="translate(512 530) rotate(-3)" filter="url(#shadow)">
+    <path d="M-174 -240 H174 A26 26 0 0 1 200 -214 V214 A26 26 0 0 1 174 240 H-174 A26 26 0 0 1 -200 214 V-214 A26 26 0 0 1 -174 -240 Z" fill="#ffffff"/>
+    <g clip-path="url(#window)">
+    <rect x="-170" y="-210" width="340" height="350" fill="url(#sky)"/>
+    <circle cx="75" cy="-115" r="88" fill="url(#sunGlow)"/>
+    <circle cx="75" cy="-115" r="44" fill="#ffe29a"/>
+    <path d="M-170 20 Q-70 -110 40 -10 T170 -30 V140 H-170 Z" fill="url(#far)"/>
+    <path d="M-170 80 Q-80 0 20 60 T170 45 V140 H-170 Z" fill="url(#near)"/>
+  </g>
+    <rect x="-170" y="140" width="340" height="1.5" fill="#000000" fill-opacity="0.06"/>
+  </g></g>
+  </g>
 </svg>

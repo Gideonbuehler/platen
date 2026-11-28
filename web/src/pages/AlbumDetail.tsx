@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { GridSizeControl } from '../components/GridSizeControl';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Asset } from '@platen/shared';
@@ -106,6 +107,7 @@ export function AlbumDetailPage() {
         </div>
 
         <div className="album-detail-actions">
+          {album.assetCount > 0 && <GridSizeControl />}
           <button
             type="button"
             className="btn btn-secondary"

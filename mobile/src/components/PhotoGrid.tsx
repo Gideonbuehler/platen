@@ -1,23 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Dimensions,
   FlatList,
+  PixelRatio,
   Pressable,
   RefreshControl,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { getAccessToken, getServerUrl } from '../lib/api';
+import { columnsAfterPinch, tileSizeFor, wantsPreview } from '../lib/gridColumns';
+import { setGridColumns, useGridColumns } from '../lib/gridSize';
 import { useSession } from '../lib/session';
 import { setViewerAssets } from '../lib/viewer';
 import { fontSize, radius, spacing } from '../lib/theme';
 import type { Asset } from '../types';
 
-const COLUMNS = 3;
 const GAP = 2;
 
 interface Section {
@@ -118,7 +121,21 @@ export function PhotoGrid({
     })();
   }, [user]);
 
-  const tileSize = (Dimensions.get('window').width - GAP * (COLUMNS - 1)) / COLUMNS;
+  const columns = useGridColumns();
+  const { width } = useWindowDimensions();
+  const tileSize = tileSizeFor(width, columns, GAP);
+  // Two big tiles per row would stretch a 320px thumbnail; use the preview.
+  const derivative = wantsPreview(tileSize, PixelRatio.get()) ? 'preview' : 'thumbnail';
+
+  // Spread two fingers for fewer, bigger photos; pinch for more. Decided once
+  // the fingers lift, so the list is not re-laid out on every frame.
+  const pinch = useMemo(
+    () =>
+      Gesture.Pinch()
+        .runOnJS(true)
+        .onEnd((event) => setGridColumns(columnsAfterPinch(columns, event.scale))),
+    [columns],
+  );
 
   const sections = useMemo(
     () => (groupByDate ? groupByDay(assets) : [{ label: '', assets }]),
@@ -126,7 +143,7 @@ export function PhotoGrid({
   );
 
   const renderTile = useCallback(
-    (asset: Asset) => (
+    (asset: Asset, index: number) => (
       <Pressable
         key={asset.id}
         onPress={() => {
@@ -136,7 +153,14 @@ export function PhotoGrid({
           setViewerAssets(assets);
           router.push(`/photo/${asset.id}`);
         }}
-        style={{ width: tileSize, height: tileSize, marginRight: GAP, marginBottom: GAP }}
+        // No gap after the last tile of a row: with one, three tiles plus three
+        // gaps overflowed the width and every row wrapped after two.
+        style={{
+          width: tileSize,
+          height: tileSize,
+          marginRight: index % columns === columns - 1 ? 0 : GAP,
+          marginBottom: GAP,
+        }}
       >
         <Image
           source={
@@ -144,7 +168,7 @@ export function PhotoGrid({
               ? // The version stamp matches the web client: derivative URLs are
                 // stable but their contents are not, so regenerating a
                 // thumbnail must not be masked by a cached copy.
-                { uri: `${base}/api/assets/${asset.id}/thumbnail?token=${token}&v=${asset.updatedAt}` }
+                { uri: `${base}/api/assets/${asset.id}/${derivative}?token=${token}&v=${asset.updatedAt}` }
               : undefined
           }
           style={styles.tile}
@@ -165,7 +189,7 @@ export function PhotoGrid({
         {asset.isFavorite && <View style={styles.favouriteDot} />}
       </Pressable>
     ),
-    [base, token, tileSize, router, styles, assets],
+    [base, token, tileSize, columns, derivative, router, styles, assets],
   );
 
   if (loading) {
@@ -177,36 +201,40 @@ export function PhotoGrid({
   }
 
   return (
-    <FlatList
-      data={sections}
-      keyExtractor={(section, index) => `${section.label}-${index}`}
-      ListHeaderComponent={header ? <>{header}</> : null}
-      refreshControl={
-        onRefresh ? (
-          <RefreshControl
-            refreshing={refreshing ?? false}
-            onRefresh={onRefresh}
-            tintColor={palette.accent}
-          />
-        ) : undefined
-      }
-      onEndReached={onEndReached}
-      onEndReachedThreshold={1.2}
-      ListEmptyComponent={empty ? <>{empty}</> : null}
-      ListFooterComponent={
-        loadingMore ? (
-          <View style={styles.footer}>
-            <ActivityIndicator color={palette.textTertiary} />
-          </View>
-        ) : null
-      }
-      renderItem={({ item }) => (
-        <View style={styles.section}>
-          {item.label.length > 0 && <Text style={styles.sectionTitle}>{item.label}</Text>}
-          <View style={styles.grid}>{item.assets.map(renderTile)}</View>
-        </View>
-      )}
-    />
+    <GestureDetector gesture={pinch}>
+      <View style={styles.fill} collapsable={false}>
+        <FlatList
+          data={sections}
+          keyExtractor={(section, index) => `${section.label}-${index}`}
+          ListHeaderComponent={header ? <>{header}</> : null}
+          refreshControl={
+            onRefresh ? (
+              <RefreshControl
+                refreshing={refreshing ?? false}
+                onRefresh={onRefresh}
+                tintColor={palette.accent}
+              />
+            ) : undefined
+          }
+          onEndReached={onEndReached}
+          onEndReachedThreshold={1.2}
+          ListEmptyComponent={empty ? <>{empty}</> : null}
+          ListFooterComponent={
+            loadingMore ? (
+              <View style={styles.footer}>
+                <ActivityIndicator color={palette.textTertiary} />
+              </View>
+            ) : null
+          }
+          renderItem={({ item }) => (
+            <View style={styles.section}>
+              {item.label.length > 0 && <Text style={styles.sectionTitle}>{item.label}</Text>}
+              <View style={styles.grid}>{item.assets.map(renderTile)}</View>
+            </View>
+          )}
+        />
+      </View>
+    </GestureDetector>
   );
 }
 
@@ -227,6 +255,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       fontWeight: '600',
       color: p.textPrimary,
     },
+    fill: { flex: 1 },
     grid: { flexDirection: 'row', flexWrap: 'wrap' },
     tile: { width: '100%', height: '100%', backgroundColor: p.surfaceRaised },
     videoBadge: {

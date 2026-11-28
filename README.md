@@ -105,6 +105,11 @@ upgrading, the container hands the library, thumbnail and temp folders to that
 user. That is a one-off recursive `chown`, so a large library on spinning disks
 can take a few minutes to come up that once.
 
+The compose file labels the containers for Unraid, so the Docker tab shows the
+Platen icon and a **WebUI** entry in the container's menu. Unraid caches icons
+by container name: if an older icon sticks after an update, delete
+`/var/lib/docker/unraid/images/platen-icon.png` and reload the Docker tab.
+
 > Prefer the Unraid UI? `docker/platen.unraid.xml` is a Community
 > Applications template for the app container. You still need a
 > `pgvector/pgvector:pg17` container alongside it, so the compose file above is
@@ -171,6 +176,31 @@ answer.
 Search falls back to filenames and camera details when the server has
 `ENABLE_ML=false`, so the tab is never simply dead.
 
+**Photo size.** Pinch any photo grid to show fewer, bigger photos or more,
+smaller ones (2 to 6 per row), or set it under **Settings → Photos per row**.
+On the web, use the size slider above the timeline or pinch / Ctrl+scroll over
+the grid. Both remember the choice on that device.
+
+### Home-screen widgets
+
+Two widgets, on Android and on iOS 17+:
+
+- **Platen photo** shows a photo from this day in past years, or a favourite
+  when there is none, and changes every few hours. Tap it to open the photo.
+- **Platen backup** shows how much of the camera roll is backed up, when it
+  last ran, and whether it is waiting for Wi-Fi or a charger.
+
+The app prepares what the widgets show whenever it opens and after every
+backup run; the widgets never talk to the server themselves. They are native
+code, so they need a fresh build (`npx expo prebuild --clean`, or an EAS build),
+not just a JavaScript update.
+
+iOS needs two things from your Apple developer account before it will build:
+add your Team ID to `mobile/app.json` as `expo.ios.appleTeamId`, and allow the
+App Group `group.com.platen.app` for the app's bundle ID (EAS Build can set
+this up when it creates the provisioning profiles). The widget lives in
+`mobile/targets/widget/`.
+
 ### How reliable is background backup, honestly?
 
 - **Android** — genuinely automatic. Backup runs on a periodic WorkManager job,
@@ -186,6 +216,15 @@ same way — with a foreground sync.
 ---
 
 ## Configuration
+
+Most of these can also be changed while Platen is running, from **Settings →
+Server** on the web or **Settings → Server settings** in the app (admins only).
+A value saved there is stored in the database and wins over the container's
+environment variable; **Reset** goes back to the container's value. Trusted
+proxies and the search model are read once at startup, so those two take effect
+after a container restart. Secrets, the database URL, ports, path mappings and
+`PUID`/`PGID` stay on the container, since the server needs them before it can
+read anything else.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -392,9 +431,10 @@ detection and name the groups again. The tool prints the old names to work from.
 
 ## Branding
 
-The mark is a split P: a bar for the plate and a separate frame for the film
-pressed against it, with a 3:2 opening, the proportions of a 35mm frame. Every
-icon (app, adaptive, themed, splash, favicon, the Unraid template's) is
+The mark is a small illustration: three instant-film prints fanned on a violet
+ground, the front one holding a sun over two ranges of hills, with soft
+shadows for depth. Every icon (app, adaptive, themed, splash, favicon, the
+in-app logo, the Unraid template's) and the Android widget-picker previews are
 generated from one set of coordinates in `branding/render.mjs`:
 
 ```bash

@@ -358,6 +358,66 @@ export interface SidecarStatus {
 }
 
 // ---------------------------------------------------------------------------
+// Server settings (admin)
+// ---------------------------------------------------------------------------
+
+export type ServerSettingValue = boolean | number | string;
+
+/**
+ * One setting an admin can change from the web or mobile UI.
+ *
+ * Every one of these is also an environment variable. A value saved here wins
+ * over the container's; resetting it falls back to `containerValue`.
+ */
+export interface ServerSetting {
+  /** The environment variable name, e.g. "ENABLE_ML". */
+  key: string;
+  label: string;
+  description: string;
+  group: string;
+  type: 'boolean' | 'number' | 'string';
+  /** The value the server will use: the saved override, else the container's. */
+  value: ServerSettingValue;
+  /** From the container's environment, or the built-in default. */
+  containerValue: ServerSettingValue;
+  /** True when a value saved from the UI is overriding the container's. */
+  overridden: boolean;
+  /** Only takes effect when the container restarts. */
+  restartRequired: boolean;
+  /** Saved, but the running server is still on the old value until restarted. */
+  pendingRestart: boolean;
+  /** Numbers: bounds in stored units. */
+  min?: number;
+  max?: number;
+  integer?: boolean;
+  /**
+   * Numbers: show `value / scale` labelled `unit`, so 8589934592 bytes edits as
+   * 8 GiB. Clients multiply back by `scale` (and round integers) on save.
+   */
+  scale?: number;
+  unit?: string;
+  placeholder?: string;
+}
+
+/** Container-level facts the UI shows but cannot change: mounts, port, secrets. */
+export interface FixedServerSetting {
+  key: string;
+  label: string;
+  value: string;
+  description: string;
+}
+
+export interface ServerSettingsResponse {
+  settings: ServerSetting[];
+  fixed: FixedServerSetting[];
+}
+
+export interface UpdateServerSettingsRequest {
+  /** Setting key to new value. `null` removes the override. */
+  values: Record<string, ServerSettingValue | null>;
+}
+
+// ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 

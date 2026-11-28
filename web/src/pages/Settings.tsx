@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconAlbums, IconPlus, IconSpinner, IconTrash, IconUsers } from '../components/Icons';
+import { ServerSettings } from '../components/ServerSettings';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { api } from '../lib/api';
@@ -770,6 +771,8 @@ export function SettingsPage() {
               </button>
             </form>
           </section>
+
+          <ServerSettings onMessage={(kind, text) => setMessage({ kind, text })} />
 
           <section className="settings-section card">
             <h2>Maintenance</h2>

@@ -33,18 +33,22 @@
   --border-strong: rgba(255, 255, 255, 0.2);
 
   /* --- Accent -------------------------------------------------------------
-     A warm ember rather than the usual product blue. It reads as photographic
-     (safelight, golden hour) and stays legible on both themes. Used sparingly:
-     selection, focus, the active nav item. */
-  --accent: #f2913d;
-  --accent-hover: #ff9f4d;
-  --accent-muted: rgba(242, 145, 61, 0.16);
-  --accent-border: rgba(242, 145, 61, 0.4);
-  --accent-contrast: #1a0f04;
+     A violet rather than the usual product blue: distinct from every other
+     app on the home screen, cool enough that it never reads as a colour cast
+     beside warm photographs, and legible on both themes (5.9:1 on the dark
+     base, with dark text on it at 5.6:1). Used sparingly: selection, focus,
+     the active nav item. */
+  --accent: #8b7cf6;
+  --accent-hover: #a294ff;
+  --accent-muted: rgba(139, 124, 246, 0.16);
+  --accent-border: rgba(139, 124, 246, 0.4);
+  --accent-contrast: #0f0a2a;
 
   --danger: #f2555a;
   --danger-muted: rgba(242, 85, 90, 0.14);
   --success: #4ec98a;
+  --warning: #f0b44c;
+  --warning-muted: rgba(240, 180, 76, 0.14);
 
   /* --- Type ---------------------------------------------------------------
      One system stack. Shipping a webfont would cost a round trip on a LAN-only
@@ -146,15 +150,17 @@
   --border-default: rgba(0, 0, 0, 0.12);
   --border-strong: rgba(0, 0, 0, 0.22);
 
-  --accent: #c96a15;
-  --accent-hover: #b05c0f;
-  --accent-muted: rgba(201, 106, 21, 0.12);
-  --accent-border: rgba(201, 106, 21, 0.35);
+  --accent: #5b4bd6;
+  --accent-hover: #4a3bc2;
+  --accent-muted: rgba(91, 75, 214, 0.12);
+  --accent-border: rgba(91, 75, 214, 0.35);
   --accent-contrast: #ffffff;
 
   --danger: #cf2f37;
   --danger-muted: rgba(207, 47, 55, 0.1);
   --success: #1d8a55;
+  --warning: #a8650a;
+  --warning-muted: rgba(168, 101, 10, 0.1);
 
   --shadow-sm: 0 1px 2px rgba(16, 16, 20, 0.06);
   --shadow-md: 0 4px 16px rgba(16, 16, 20, 0.1);

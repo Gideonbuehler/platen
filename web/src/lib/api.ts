@@ -13,6 +13,8 @@ import type {
   Page,
   SearchHit,
   ServerInfo,
+  ServerSettingValue,
+  ServerSettingsResponse,
   ServerStats,
   ShareLink,
   TimelineBucket,
@@ -283,6 +285,9 @@ export const api = {
   deleteUser: (id: string) => request<void>(`/server/users/${id}`, { method: 'DELETE', raw: true }),
   reindex: (what: 'thumbnails' | 'metadata' | 'embeddings') =>
     request<{ queued: number }>('/server/jobs/reindex', { method: 'POST', body: { what } }),
+  serverSettings: () => request<ServerSettingsResponse>('/server/settings'),
+  updateServerSettings: (values: Record<string, ServerSettingValue | null>) =>
+    request<ServerSettingsResponse>('/server/settings', { method: 'PATCH', body: { values } }),
 
   memories: (month: number, day: number) =>
     request<Memory[]>(`/assets/memories?month=${month}&day=${day}`),

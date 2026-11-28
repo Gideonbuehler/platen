@@ -55,7 +55,7 @@
   color: var(--text-tertiary);
 }
 
-.share-brand svg {
+.share-brand .icon-logo {
   color: var(--accent);
 }
 

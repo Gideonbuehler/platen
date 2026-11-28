@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Asset } from '@platen/shared';
-import { assetThumbnailUrl } from '../lib/api';
+import { useGridSize } from '../hooks/useGridSize';
+import { assetPreviewUrl, assetThumbnailUrl } from '../lib/api';
 import { computeLayout, responsiveRowHeight, type LayoutTile } from '../lib/justified';
 import { IconCheck, IconHeart, IconPlay } from './Icons';
 import './PhotoGrid.css';
@@ -17,12 +18,24 @@ interface PhotoGridProps {
   loadingMore?: boolean;
   /** Public share pages build thumbnail URLs differently. */
   thumbnailUrl?: (asset: Asset) => string;
+  /**
+   * A sharper image for tiles too big for the 320px thumbnail, at the larger
+   * grid sizes. Defaults to the preview, unless `thumbnailUrl` was overridden,
+   * in which case big tiles keep using that.
+   */
+  largeUrl?: (asset: Asset) => string;
   /** Fires with the YYYY-MM-DD of the section currently at the top. */
   onVisibleDateChange?: (date: string) => void;
 }
 
 /** Rows rendered above and below the viewport, to hide scroll latency. */
 const OVERSCAN_PX = 900;
+
+/** Tiles bigger than this (CSS px, either side) load the preview instead of the thumbnail. */
+const LARGE_TILE_PX = 340;
+
+/** Ctrl+scroll travel per size step; trackpad pinches arrive as many small ones. */
+const WHEEL_STEP = 60;
 
 function formatDuration(ms: number): string {
   const total = Math.round(ms / 1000);
@@ -39,9 +52,16 @@ export function PhotoGrid({
   empty,
   onLoadMore,
   loadingMore,
-  thumbnailUrl = (asset) => assetThumbnailUrl(asset.id, asset.updatedAt),
+  thumbnailUrl: customThumbnailUrl,
+  largeUrl,
   onVisibleDateChange,
 }: PhotoGridProps) {
+  const thumbnailUrl =
+    customThumbnailUrl ?? ((asset: Asset) => assetThumbnailUrl(asset.id, asset.updatedAt));
+  const largeImageUrl =
+    largeUrl ??
+    (customThumbnailUrl ? null : (asset: Asset) => assetPreviewUrl(asset.id, asset.updatedAt));
+  const { scale, zoomIn, zoomOut } = useGridSize();
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
@@ -97,13 +117,68 @@ export function PhotoGrid({
     () =>
       computeLayout(assets, {
         containerWidth: width,
-        targetRowHeight: responsiveRowHeight(width),
+        targetRowHeight: Math.round(responsiveRowHeight(width) * scale),
         gap: 3,
         headerHeight: 52,
         sectionSpacing: 20,
       }),
-    [assets, width],
+    [assets, width, scale],
   );
+
+  // --- size changes keep your place ---------------------------------------
+  // Resizing reflows everything, so the same scroll offset would land months
+  // away. Find the day that was at the top before and put it back there.
+  const previousRef = useRef({ layout, scale });
+  useLayoutEffect(() => {
+    const previous = previousRef.current;
+    previousRef.current = { layout, scale };
+    const element = containerRef.current;
+    if (previous.scale === scale || !element) return;
+
+    const top = window.scrollY - element.offsetTop;
+    if (top <= 0) return;
+
+    const sectionEnd = (sections: typeof layout.sections, index: number, total: number) =>
+      sections[index + 1]?.headerTop ?? total;
+
+    let index = 0;
+    previous.layout.sections.forEach((section, i) => {
+      if (section.headerTop <= top) index = i;
+    });
+    const anchor = previous.layout.sections[index];
+    if (!anchor) return;
+    const span = sectionEnd(previous.layout.sections, index, previous.layout.totalHeight) - anchor.headerTop;
+    const fraction = (top - anchor.headerTop) / Math.max(1, span);
+
+    const nextIndex = layout.sections.findIndex((section) => section.date === anchor.date);
+    const next = layout.sections[nextIndex];
+    if (!next) return;
+    const nextSpan = sectionEnd(layout.sections, nextIndex, layout.totalHeight) - next.headerTop;
+    window.scrollTo({ top: element.offsetTop + next.headerTop + fraction * nextSpan });
+  }, [layout, scale]);
+
+  // --- pinch / Ctrl+scroll to resize ---------------------------------------
+  // Trackpad pinches reach the page as wheel events with ctrlKey set. Taking
+  // them here stops the browser zooming the whole page instead.
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    let travel = 0;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      travel += event.deltaY;
+      if (travel <= -WHEEL_STEP) {
+        travel = 0;
+        zoomIn();
+      } else if (travel >= WHEEL_STEP) {
+        travel = 0;
+        zoomOut();
+      }
+    };
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);
+  }, [zoomIn, zoomOut]);
 
   // --- infinite scroll ----------------------------------------------------
   useEffect(() => {
@@ -222,7 +297,11 @@ export function PhotoGrid({
                   tile={tile}
                   selected={selection.has(tile.asset.id)}
                   selectionMode={selectionMode}
-                  thumbnailUrl={thumbnailUrl(tile.asset)}
+                  thumbnailUrl={
+                    largeImageUrl && Math.max(tile.width, tile.height) > LARGE_TILE_PX
+                      ? largeImageUrl(tile.asset)
+                      : thumbnailUrl(tile.asset)
+                  }
                   onClick={(event) => handleTileClick(event, tile.asset)}
                   onToggleSelect={(event) => {
                     event.stopPropagation();

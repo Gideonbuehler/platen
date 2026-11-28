@@ -32,6 +32,11 @@
           "fetch",
           "processing"
         ]
+      },
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.platen.app"
+        ]
       }
     },
     "android": {
@@ -40,14 +45,17 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundImage": "./assets/adaptive-icon-background.png",
         "monochromeImage": "./assets/monochrome-icon.png",
-        "backgroundColor": "#f2913d"
+        "backgroundColor": "#8b7cf6"
       },
       "permissions": [
         "READ_MEDIA_IMAGES",
         "READ_MEDIA_VIDEO",
         "READ_EXTERNAL_STORAGE",
         "ACCESS_NETWORK_STATE",
-        "FOREGROUND_SERVICE"
+        "FOREGROUND_SERVICE",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.ACCESS_MEDIA_LOCATION"
       ]
     },
     "plugins": [
@@ -77,10 +85,54 @@
           "supportsPictureInPicture": true,
           "supportsBackgroundPlayback": false
         }
-      ]
+      ],
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "PlatenPhoto",
+              "label": "Platen photo",
+              "description": "A photo from this day in past years, or one of your favourites.",
+              "minWidth": "110dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 2,
+              "targetCellHeight": 2,
+              "maxResizeWidth": "420dp",
+              "maxResizeHeight": "420dp",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000,
+              "previewImage": "./assets/widget-preview-photo.png"
+            },
+            {
+              "name": "PlatenBackup",
+              "label": "Platen backup",
+              "description": "How much of your camera roll is backed up, and when it last ran.",
+              "minWidth": "180dp",
+              "minHeight": "70dp",
+              "targetCellWidth": 3,
+              "targetCellHeight": 1,
+              "maxResizeWidth": "420dp",
+              "maxResizeHeight": "160dp",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000,
+              "previewImage": "./assets/widget-preview-backup.png"
+            }
+          ]
+        }
+      ],
+      "@bacons/apple-targets"
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "origin": false
+      },
+      "eas": {
+        "projectId": "39b15f2d-2472-49a2-a258-110ae17a3675"
+      }
     }
   }
 }
