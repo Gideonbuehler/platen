@@ -94,6 +94,11 @@ DB_PATH=/mnt/user/appdata/platen/db
 docker compose -f docker/docker-compose.yml up -d
 ```
 
+This pulls the published image, `ghcr.io/gideonbuehler/platen:latest`. To
+build from this checkout instead, add the build override:
+`docker compose -f docker/docker-compose.yml -f docker/docker-compose.build.yml up -d --build`
+(a locally built image cannot be checked for updates).
+
 Open `http://tower.local:2283`. The first account you create becomes the
 administrator. Self-registration is off by default — invite everyone else from
 **Settings → People**.
@@ -109,6 +114,23 @@ The compose file labels the containers for Unraid, so the Docker tab shows the
 Platen icon and a **WebUI** entry in the container's menu. Unraid caches icons
 by container name: if an older icon sticks after an update, delete
 `/var/lib/docker/unraid/images/platen-icon.png` and reload the Docker tab.
+
+### Updating
+
+`:latest` is rebuilt every time a change lands on `main` and passes CI, so
+Unraid can tell you when there is something new:
+
+- **Unraid template:** the Docker tab shows *update ready* after **Check for
+  Updates**; click **apply update**.
+- **Compose stack (Compose Manager plugin):** use **Update Stack**, which pulls
+  the new image and recreates the container.
+- **Command line:** `docker compose -f docker/docker-compose.yml pull && docker compose -f docker/docker-compose.yml up -d`
+  (or `npm run docker:update`).
+
+Database migrations run by themselves when the new version starts, and your
+photos, thumbnails and settings live in the mapped folders, so updating never
+touches them. To stay on a fixed version instead, set `PLATEN_TAG` in
+`docker/.env` (for example `0.2`).
 
 > Prefer the Unraid UI? `docker/platen.unraid.xml` is a Community
 > Applications template for the app container. You still need a
@@ -442,7 +464,7 @@ npm run brand
 ```
 
 Change the geometry there and regenerate rather than editing the PNGs. The web
-logo in `web/src/components/Icons.tsx` carries a copy of the same path.
+app's logo shows the generated `web/public/favicon.svg`, so it follows along.
 
 ## Licence
 
@@ -450,13 +472,23 @@ MIT. See [LICENSE](LICENSE).
 
 ## Releases
 
-Images are published to the GitHub Container Registry when a `v*` tag is
-pushed:
+Images are published to the GitHub Container Registry by
+`.github/workflows/release.yml`:
+
+| Tag | Published when | Use it for |
+| --- | --- | --- |
+| `latest` | a commit on `main` passes CI | following along; what Unraid checks for updates |
+| `sha-<commit>` | the same | going back to one exact build |
+| `X.Y.Z`, `X.Y` | a `v*` tag is pushed (`git tag v0.2.0 && git push origin v0.2.0`) | pinning a version |
 
 ```bash
 docker pull ghcr.io/gideonbuehler/platen:latest
 ```
 
-Each release also publishes `X.Y.Z` and `X.Y`, so pinning to a minor version
-picks up patches without ever jumping a minor version unasked. Builds are
+Tags never move `latest`, which always follows `main`. Builds are
 `linux/amd64` only, which is what Unraid runs.
+
+The package has to be **public** for Unraid to check it without signing in.
+GitHub makes new container packages private, so after the first publish go to
+your profile → **Packages** → **platen** → **Package settings** → **Change
+visibility** → **Public**.

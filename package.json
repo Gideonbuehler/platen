@@ -21,6 +21,8 @@
     "lint": "eslint .",
     "docker:build": "docker build -f docker/Dockerfile -t platen:local .",
     "docker:up": "docker compose -f docker/docker-compose.yml up -d",
+    "docker:up:local": "docker compose -f docker/docker-compose.yml -f docker/docker-compose.build.yml up -d --build",
+    "docker:update": "docker compose -f docker/docker-compose.yml pull && docker compose -f docker/docker-compose.yml up -d",
     "docker:down": "docker compose -f docker/docker-compose.yml down",
     "test": "npm run test -w server",
     "test:integration": "npm run test:integration -w server",
