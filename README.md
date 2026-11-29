@@ -124,11 +124,7 @@ updates for containers it created from a template; a container started with
 `docker compose` on the command line shows up on the Docker tab, but Unraid
 will not update it. Switching the app container over is a one-time step:
 
-1. **Settings → Docker → Preserve user defined networks: Yes** (switch to
-   *Advanced View*; Docker has to be stopped to change it). The database and
-   the app share a Docker network named `platen`, and without this Unraid
-   deletes it whenever Docker restarts.
-2. In the Unraid terminal:
+1. In the Unraid terminal:
 
    ```bash
    cd /mnt/user/appdata/platen
@@ -137,15 +133,27 @@ will not update it. Switching the app container over is a one-time step:
    ```
 
    This writes an Unraid template with the values from your `docker/.env`
-   already filled in, moves the database and cache onto the `platen` network,
-   and removes the compose-run app container.
-3. **Docker → Add Container**, choose **platen** under *User templates*, check
+   already filled in, restarts the database and cache with
+   `docker/docker-compose.unraid.yml`, checks the app will be able to reach
+   them, and removes the compose-run app container.
+2. **Docker → Add Container**, choose **platen** under *User templates*, check
    the values and click **Apply**.
 
+The app container sits on Docker's ordinary `bridge` network, like your other
+containers, so there is no custom network and no Unraid setting to change.
+Containers on that network cannot find each other by name, so the override
+publishes the database and cache on the bridge's own address,
+`172.17.0.1:25432` and `172.17.0.1:26379`, which containers and the Unraid host
+can reach and the rest of your LAN cannot.
+
 From then on: **Check for Updates**, then **apply update**. The database and
-cache stay in compose, and rarely need updating; if you ever stop them, start
-them with `docker compose -f docker/docker-compose.yml up -d platen-db platen-redis`
-(not a plain `up -d`, which would try to start a second app container).
+cache stay in compose and rarely need updating. If you ever start them by hand,
+include the override, and name the two services so compose does not try to
+start a second app container:
+
+```bash
+docker compose -f docker/docker-compose.yml -f docker/docker-compose.unraid.yml up -d platen-db platen-redis
+```
 
 **From the command line,** if you keep everything in compose:
 
