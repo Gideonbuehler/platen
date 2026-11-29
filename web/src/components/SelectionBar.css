@@ -2,7 +2,7 @@
    viewport, so it does not sit under the sidebar on wide screens. */
 .selection-bar {
   position: fixed;
-  bottom: var(--space-5);
+  bottom: calc(var(--space-5) + var(--safe-bottom));
   left: calc(var(--sidebar-width) + var(--space-5));
   right: var(--space-5);
   z-index: var(--z-dropdown);
@@ -71,9 +71,9 @@
 
 @media (max-width: 860px) {
   .selection-bar {
-    left: var(--space-3);
-    right: var(--space-3);
-    bottom: var(--space-3);
+    left: calc(var(--space-3) + var(--safe-left));
+    right: calc(var(--space-3) + var(--safe-right));
+    bottom: calc(var(--space-3) + var(--safe-bottom));
   }
 
   /* Below this width the labels are what overflow first; the icons still

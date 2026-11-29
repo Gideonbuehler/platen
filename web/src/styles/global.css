@@ -303,3 +303,17 @@ h4 {
   min-height: 100vh;
   color: var(--accent);
 }
+
+/*
+ * Room for the notch, the status bar and the home indicator.
+ *
+ * Opened from the iPhone home screen, Platen runs full screen under a
+ * see-through status bar (viewport-fit=cover), so anything pinned to an edge
+ * pads by these. Everywhere else they are 0.
+ */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}

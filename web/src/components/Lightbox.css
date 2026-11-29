@@ -183,6 +183,7 @@
   width: min(340px, 100%);
   padding: var(--space-5);
   padding-top: max(var(--space-5), env(safe-area-inset-top));
+  padding-bottom: calc(var(--space-5) + var(--safe-bottom));
   overflow-y: auto;
   background: var(--surface-raised);
   border-left: 1px solid var(--border-subtle);
