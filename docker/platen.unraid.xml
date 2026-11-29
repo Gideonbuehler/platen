@@ -1,25 +1,36 @@
 <?xml version="1.0"?>
 <!--
-  Unraid Community Applications template for the Platen app container.
+  Unraid template for the Platen app container.
 
-  This template covers the app only. Platen also needs a Postgres 17 database
-  with the pgvector extension — the pgvector/pgvector:pg17 image. Either:
+  Created from this template, the container is managed by Unraid itself, so
+  the Docker tab's "Check for Updates" and "apply update" work. (A container
+  started with `docker compose` from the command line cannot be updated
+  there.)
 
-    a) run the compose stack in docker/docker-compose.yml with the Compose
-       Manager plugin (simplest, brings up both containers), or
-    b) add pgvector/pgvector:pg17 as its own container first, then set
-       DATABASE_URL below to point at it.
+  Platen also needs Postgres 17 with pgvector, and optionally Redis. The
+  compose file runs both, on a Docker network named "platen" that this
+  template joins, so DATABASE_URL and REDIS_URL can use their container names.
 
-  Save as: /boot/config/plugins/dockerMan/templates-user/my-platen.xml
+  Already running Platen with docker compose? Run docker/unraid-template.sh
+  once. It writes this template with your docker/.env values filled in as
+  my-platen.xml, then you pick it under Docker > Add Container. See README.
+
+  Starting fresh: copy this file to
+  /boot/config/plugins/dockerMan/templates-user/my-platen.xml, start the
+  database with `docker compose -f docker/docker-compose.yml up -d platen-db platen-redis`,
+  then add the container from the template.
+
+  Docker > Settings > "Preserve user defined networks" must be Yes, or Unraid
+  removes the "platen" network whenever Docker restarts.
 
   Before submitting to Community Applications, Support still needs a real
   value: CA expects a thread on the Unraid forums, not an issue tracker.
 -->
 <Container version="2">
-  <Name>Platen</Name>
+  <Name>platen</Name>
   <Repository>ghcr.io/gideonbuehler/platen:latest</Repository>
   <Registry>https://github.com/Gideonbuehler/platen/pkgs/container/platen</Registry>
-  <Network>bridge</Network>
+  <Network>platen</Network>
   <MyIP/>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
@@ -29,7 +40,7 @@
     Self-hosted photo and video backup with automatic upload from iOS and
     Android, a justified timeline, albums, public share links and optional
     CLIP-powered natural-language search. Requires a Postgres 17 database with
-    the pgvector extension.
+    the pgvector extension on the "platen" Docker network.
   </Overview>
   <Category>Productivity: MediaApp:Photos</Category>
   <WebUI>http://[IP]:[PORT:3000]/</WebUI>
@@ -41,7 +52,7 @@
   <DateInstalled/>
   <DonateText/>
   <DonateLink/>
-  <Requires>A Postgres 17 container with pgvector (image: pgvector/pgvector:pg17).</Requires>
+  <Requires>A Postgres 17 container with pgvector (image: pgvector/pgvector:pg17) named platen-db on the "platen" network. docker/docker-compose.yml provides it.</Requires>
 
   <Config Name="WebUI Port" Target="3000" Default="2283" Mode="tcp"
           Description="Port for the web interface and the mobile app API."
@@ -60,11 +71,15 @@
           Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/platen/tmp</Config>
 
   <Config Name="ML model cache" Target="/data/ml-cache" Default="/mnt/user/appdata/platen/ml-cache"
-          Mode="rw" Description="Cached CLIP weights (about 250 MB), so they are downloaded only once."
+          Mode="rw" Description="Cached search and face models (a few hundred MB), so they are downloaded only once."
           Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/appdata/platen/ml-cache</Config>
 
+  <Config Name="External libraries" Target="/data/external" Default="/mnt/user/appdata/platen/external"
+          Mode="ro" Description="Existing photo folders to index in place, read-only. Point it at a share you already have; Platen never writes here."
+          Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/appdata/platen/external</Config>
+
   <Config Name="DATABASE_URL" Target="DATABASE_URL" Default="postgres://platen:CHANGEME@platen-db:5432/platen"
-          Mode="" Description="Connection string for the pgvector-enabled Postgres container."
+          Mode="" Description="Connection string for the pgvector Postgres container. CHANGEME is POSTGRES_PASSWORD from docker/.env."
           Type="Variable" Display="always" Required="true" Mask="true">postgres://platen:CHANGEME@platen-db:5432/platen</Config>
 
   <Config Name="JWT_SECRET" Target="JWT_SECRET" Default=""
@@ -76,12 +91,20 @@
           Type="Variable" Display="always" Required="true" Mask="false">http://tower.local:2283</Config>
 
   <Config Name="ALLOW_REGISTRATION" Target="ALLOW_REGISTRATION" Default="false"
-          Mode="" Description="Allow anyone who can reach the server to create an account. Leave false and invite people from Settings instead."
+          Mode="" Description="Allow anyone who can reach the server to create an account. Leave false and invite people from Settings instead. Also changeable in Platen under Settings, Server."
           Type="Variable" Display="always" Required="false" Mask="false">false</Config>
 
   <Config Name="ENABLE_ML" Target="ENABLE_ML" Default="true"
-          Mode="" Description="Natural-language photo search. Set false on low-power hardware to skip the model download and the CPU cost of indexing."
+          Mode="" Description="Natural-language photo search. Set false on low-power hardware. Also changeable in Platen under Settings, Server."
           Type="Variable" Display="always" Required="false" Mask="false">true</Config>
+
+  <Config Name="ENABLE_FACES" Target="ENABLE_FACES" Default="false"
+          Mode="" Description="Face detection and people grouping. About 190 MB of models and more CPU per photo. Also changeable in Platen under Settings, Server."
+          Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+
+  <Config Name="REDIS_URL" Target="REDIS_URL" Default="redis://platen-redis:6379"
+          Mode="" Description="Optional thumbnail cache. Caches only regenerable thumbnails, never originals or the database. Leave blank to serve everything from disk."
+          Type="Variable" Display="advanced" Required="false" Mask="false">redis://platen-redis:6379</Config>
 
   <Config Name="JOB_CONCURRENCY" Target="JOB_CONCURRENCY" Default="3"
           Mode="" Description="How many thumbnails or embeddings to process at once. Roughly one per CPU core you are willing to give it."
@@ -91,9 +114,21 @@
           Mode="" Description="How long deleted photos stay recoverable in the trash before the files are removed."
           Type="Variable" Display="advanced" Required="false" Mask="false">30</Config>
 
-  <Config Name="REDIS_URL" Target="REDIS_URL" Default=""
-          Mode="" Description="Optional thumbnail cache, e.g. redis://platen-redis:6379. Caches only regenerable thumbnails, never your originals or the database. Leave blank to serve everything from disk."
-          Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="FACE_MATCH_THRESHOLD" Target="FACE_MATCH_THRESHOLD" Default="0.38"
+          Mode="" Description="How alike two faces must be to count as one person. Higher means fewer wrong merges but more duplicate people."
+          Type="Variable" Display="advanced" Required="false" Mask="false">0.38</Config>
+
+  <Config Name="FACE_MIN_CLUSTER_SIZE" Target="FACE_MIN_CLUSTER_SIZE" Default="2"
+          Mode="" Description="Photos of someone needed before they are listed as a person."
+          Type="Variable" Display="advanced" Required="false" Mask="false">2</Config>
+
+  <Config Name="EXTERNAL_SCAN_INTERVAL_MINUTES" Target="EXTERNAL_SCAN_INTERVAL_MINUTES" Default="360"
+          Mode="" Description="How often external libraries are checked for new or removed files, in minutes."
+          Type="Variable" Display="advanced" Required="false" Mask="false">360</Config>
+
+  <Config Name="ML_MODEL" Target="ML_MODEL" Default="Xenova/clip-vit-base-patch32"
+          Mode="" Description="The CLIP model used for search. Must produce 512-dimension embeddings."
+          Type="Variable" Display="advanced" Required="false" Mask="false">Xenova/clip-vit-base-patch32</Config>
 
   <Config Name="PUID" Target="PUID" Default="99"
           Mode="" Description="User the server runs as, and so the owner of every file it writes. 99 is Unraid's nobody, which owns everything on your shares."
