@@ -20,6 +20,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 make g++ ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# onnxruntime-node would otherwise download optional CUDA (GPU) binaries,
+# which Platen never uses, from a URL that now returns 404 and fails the build.
+ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
+
 RUN npm ci --include=optional
 
 COPY shared ./shared
