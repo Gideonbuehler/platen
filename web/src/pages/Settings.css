@@ -642,3 +642,63 @@
     width: 100%;
   }
 }
+
+.settings-subheading {
+  margin: var(--space-5) 0 var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+/* ---- Two-step sign-in ----------------------------------------------------- */
+
+.two-factor-form {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 360px;
+}
+
+.two-factor-setup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  align-items: flex-start;
+}
+
+.two-factor-qr {
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: #fff;
+}
+
+.two-factor-steps {
+  flex: 1;
+  min-width: 220px;
+}
+
+.two-factor-secret {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0.06em;
+  overflow-wrap: anywhere;
+}
+
+.two-factor-codes {
+  margin-bottom: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+  background: var(--accent-muted);
+}
+
+.two-factor-codes ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-4);
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-mono);
+}

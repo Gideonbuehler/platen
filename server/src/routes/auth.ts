@@ -15,13 +15,19 @@ import {
   verifyPassword,
   type UserRow,
 } from '../services/auth.js';
+import * as twoFactor from '../services/twoFactor.js';
 
-const USER_COLUMNS = sql`id, email, name, is_admin, quota_bytes, created_at`;
+const USER_COLUMNS = sql`id, email, name, is_admin, quota_bytes, created_at, totp_enabled`;
 
 const credentials = z.object({
   email: z.string().email('Enter a valid email address'),
   password: z.string().min(8, 'Password must be at least 8 characters'),
   deviceName: z.string().max(120).optional(),
+});
+
+const login = credentials.extend({
+  // An authenticator code (6 digits) or a recovery code (xxxx-xxxx).
+  code: z.string().max(20).optional(),
 });
 
 const registration = credentials.extend({
@@ -68,7 +74,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/login', PASSWORD_ATTEMPTS, async (request) => {
-    const body = credentials.parse(request.body);
+    const body = login.parse(request.body);
 
     const rows = await sql<(UserRow & { password_hash: string })[]>`
       SELECT ${USER_COLUMNS}, password_hash FROM users WHERE email = ${body.email}
@@ -85,6 +91,14 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         );
 
     if (!row || !ok) throw unauthorized('Incorrect email or password.');
+
+    // Asked only after the password is right, so the prompt reveals nothing
+    // to someone guessing. Shares the password endpoint's rate limit, which is
+    // what keeps a 6-digit code from being worked through.
+    if (row.totp_enabled) {
+      if (!body.code) throw twoFactor.twoFactorRequired();
+      await twoFactor.checkCode(row.id, body.code);
+    }
 
     const tokens = await issueTokens(row.id, row.is_admin, body.deviceName);
     const response: AuthResponse = { ...tokens, user: await toUserDto(row) };
@@ -112,6 +126,35 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const row = rows[0];
     if (!row) throw unauthorized('Your account no longer exists.');
     return toUserDto(row);
+  });
+
+  // --- two-step sign-in -------------------------------------------------------
+
+  app.get('/2fa', { preHandler: requireAuth }, async (request) => twoFactor.status(auth(request).userId));
+
+  /** Starts setup after re-checking the password: returns the secret and its QR code. */
+  app.post('/2fa/setup', { preHandler: requireAuth, ...PASSWORD_ATTEMPTS }, async (request) => {
+    const { userId } = auth(request);
+    const { password } = z.object({ password: z.string().min(1) }).parse(request.body);
+    await requirePassword(userId, password);
+    return twoFactor.beginSetup(userId);
+  });
+
+  /** Confirms a code from the new secret and turns it on. Recovery codes are shown once. */
+  app.post('/2fa/enable', { preHandler: requireAuth, ...PASSWORD_ATTEMPTS }, async (request) => {
+    const { userId } = auth(request);
+    const { code } = z.object({ code: z.string().min(6).max(20) }).parse(request.body);
+    return { recoveryCodes: await twoFactor.enable(userId, code) };
+  });
+
+  /** Turns it off: needs the password and a current code (or a recovery code). */
+  app.post('/2fa/disable', { preHandler: requireAuth, ...PASSWORD_ATTEMPTS }, async (request, reply) => {
+    const { userId } = auth(request);
+    const body = z.object({ password: z.string().min(1), code: z.string().min(6).max(20) }).parse(request.body);
+    await requirePassword(userId, body.password);
+    await twoFactor.checkCode(userId, body.code);
+    await twoFactor.disable(userId);
+    return reply.code(204).send();
   });
 
   app.patch('/me', { preHandler: requireAuth }, async (request) => {
@@ -168,4 +211,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     `;
     return reply.code(204).send();
   });
+}
+
+async function requirePassword(userId: string, password: string): Promise<void> {
+  const [row] = await sql<{ password_hash: string }[]>`SELECT password_hash FROM users WHERE id = ${userId}`;
+  if (!row || !(await verifyPassword(row.password_hash, password))) {
+    throw unauthorized('Your password is not correct.');
+  }
 }

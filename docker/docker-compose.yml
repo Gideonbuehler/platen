@@ -11,7 +11,7 @@
 # Running the app from the Unraid template instead, so the Docker tab can
 # update it: run docker/unraid-template.sh once. After that, start only the
 # database and cache from here, with the Unraid override:
-#   docker compose -f docker-compose.yml -f docker-compose.unraid.yml up -d platen-db platen-redis
+#   docker compose -f docker-compose.yml -f docker-compose.unraid.yml up -d platen-db platen-redis platen-db-backup
 #
 # Building from source instead of pulling (for development):
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
@@ -82,6 +82,9 @@ services:
       # never needs to write here, and the mount makes that guarantee at the
       # kernel rather than trusting application code.
       - ${EXTERNAL_PATH:-./data/external}:/data/external:ro
+      # The nightly database backups, read-only, so Settings can show the last
+      # one. platen-db-backup below writes them.
+      - ${DB_BACKUP_PATH:-./data/db-backups}:/data/db-backups:ro
 
     depends_on:
       platen-db:
@@ -136,6 +139,37 @@ services:
     # Not published to the host: only the app container needs to reach it.
     expose:
       - "5432"
+
+  # Nightly database backups. The photo files describe themselves, but the
+  # database is the only copy of accounts, albums, people's names, share links
+  # and settings. Uses the database's own image, so pg_dump always matches the
+  # server version. Restore with pg_restore; see README.
+  platen-db-backup:
+    image: pgvector/pgvector:pg17
+    container_name: platen-db-backup
+    restart: unless-stopped
+    labels:
+      net.unraid.docker.icon: https://raw.githubusercontent.com/docker-library/docs/master/postgres/logo.png
+    entrypoint: ["sh", "/usr/local/bin/platen-db-backup"]
+    environment:
+      PGHOST: platen-db
+      PGUSER: platen
+      PGDATABASE: platen
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      # Hour of the nightly backup (container time; set TZ), and how many to keep.
+      DB_BACKUP_HOUR: ${DB_BACKUP_HOUR:-3}
+      DB_BACKUP_KEEP: ${DB_BACKUP_KEEP:-14}
+      # Owner of the backup files, like everything else Platen writes.
+      PUID: ${PUID:-99}
+      PGID: ${PGID:-100}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./db-backup.sh:/usr/local/bin/platen-db-backup:ro
+      # Put this on the array, and ideally in whatever you already back up.
+      - ${DB_BACKUP_PATH:-./data/db-backups}:/backups
+    depends_on:
+      platen-db:
+        condition: service_healthy
 
   # Optional thumbnail cache. Holds only regenerable derivatives — never
   # originals, never the database — so losing it costs speed and nothing else.

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import Constants from 'expo-constants';
+import * as Updates from 'expo-updates';
 import { api } from '../src/lib/api';
 import { unregisterBackgroundBackup } from '../src/lib/backgroundTask';
 import { COLUMN_CHOICES } from '../src/lib/gridColumns';
@@ -23,6 +25,35 @@ export default function SettingsScreen() {
   const columns = useGridColumns();
 
   const [stats, setStats] = useState<{ assets: number; usageBytes: number } | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  /**
+   * Updates normally arrive by themselves: the app checks when it opens and
+   * switches to a new version the next time it starts. This is for "now".
+   */
+  const checkForUpdate = async () => {
+    if (!Updates.isEnabled) {
+      Alert.alert('Updates are off', 'Development builds load code from your computer instead.');
+      return;
+    }
+    setCheckingUpdate(true);
+    try {
+      const check = await Updates.checkForUpdateAsync();
+      if (!check.isAvailable) {
+        Alert.alert('Up to date', 'You have the latest version of Platen.');
+        return;
+      }
+      await Updates.fetchUpdateAsync();
+      Alert.alert('Update ready', 'Restart Platen to use the new version.', [
+        { text: 'Later', style: 'cancel' },
+        { text: 'Restart now', onPress: () => void Updates.reloadAsync() },
+      ]);
+    } catch (err) {
+      Alert.alert('Could not check for updates', err instanceof Error ? err.message : 'Unknown error');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   useEffect(() => {
     void (async () => {
@@ -118,6 +149,25 @@ export default function SettingsScreen() {
           </Text>
         </Pressable>
       )}
+
+      <View style={styles.card}>
+        <Text style={styles.sectionLabel}>App</Text>
+        <View style={styles.row}>
+          <Text style={styles.rowLabel}>Version</Text>
+          <Text style={styles.rowValue}>
+            {Constants.expoConfig?.version ?? '—'}
+            {Updates.createdAt && !Updates.isEmbeddedLaunch
+              ? ` · updated ${Updates.createdAt.toLocaleDateString()}`
+              : ''}
+          </Text>
+        </View>
+        <Pressable onPress={() => void checkForUpdate()} disabled={checkingUpdate}>
+          <Text style={styles.linkTitle}>{checkingUpdate ? 'Checking…' : 'Check for updates'}</Text>
+        </Pressable>
+        <Text style={styles.linkSubtitle}>
+          New versions download by themselves and apply the next time Platen starts.
+        </Text>
+      </View>
 
       <Pressable style={[styles.card, styles.danger]} onPress={confirmSignOut}>
         <Text style={styles.dangerText}>Sign out</Text>

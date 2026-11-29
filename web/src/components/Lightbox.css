@@ -325,3 +325,20 @@
   pointer-events: none;
   z-index: 2;
 }
+
+.lightbox-zoom {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.lightbox-zoom .lightbox-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+@media (max-width: 480px) {
+  /* Pinch does the job on a phone, and the header has no room to spare. */
+  .lightbox-zoom {
+    display: none;
+  }
+}

@@ -21,7 +21,7 @@
   Starting fresh: copy this file to
   /boot/config/plugins/dockerMan/templates-user/my-platen.xml, start the
   database with
-    docker compose -f docker/docker-compose.yml -f docker/docker-compose.unraid.yml up -d platen-db platen-redis
+    docker compose -f docker/docker-compose.yml -f docker/docker-compose.unraid.yml up -d platen-db platen-redis platen-db-backup
   then add the container from the template.
 
   Before submitting to Community Applications, Support still needs a real
@@ -78,6 +78,10 @@
   <Config Name="External libraries" Target="/data/external" Default="/mnt/user/appdata/platen/external"
           Mode="ro" Description="Existing photo folders to index in place, read-only. Point it at a share you already have; Platen never writes here."
           Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/appdata/platen/external</Config>
+
+  <Config Name="Database backups" Target="/data/db-backups" Default="/mnt/user/backups/platen-db"
+          Mode="ro" Description="Where the platen-db-backup container writes nightly database backups. Read-only here; Settings shows the latest one."
+          Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/backups/platen-db</Config>
 
   <Config Name="DATABASE_URL" Target="DATABASE_URL" Default="postgres://platen:CHANGEME@172.17.0.1:25432/platen"
           Mode="" Description="Connection string for the pgvector Postgres container. CHANGEME is POSTGRES_PASSWORD from docker/.env."

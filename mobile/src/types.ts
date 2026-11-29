@@ -20,6 +20,7 @@ export interface User {
   quotaBytes: number | null;
   usageBytes: number;
   createdAt: string;
+  twoFactorEnabled?: boolean;
 }
 
 export interface AuthTokens {

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconAlbums, IconPlus, IconSpinner, IconTrash, IconUsers } from '../components/Icons';
 import { ServerSettings } from '../components/ServerSettings';
+import { TwoFactorSettings } from '../components/TwoFactorSettings';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { api } from '../lib/api';
@@ -91,6 +92,14 @@ export function SettingsPage() {
         kind: 'error',
         text: error instanceof Error ? error.message : 'Could not create the account.',
       });
+    },
+  });
+
+  const resetTwoFactor = useMutation({
+    mutationFn: (id: string) => api.updateUser(id, { disableTwoFactor: true }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['users'] });
+      setMessage({ kind: 'ok', text: 'Two-step sign-in reset. They can sign in with their password.' });
     },
   });
 
@@ -254,6 +263,8 @@ export function SettingsPage() {
           Save changes
         </button>
       </section>
+
+      <TwoFactorSettings onMessage={(kind, text) => setMessage({ kind, text })} />
 
       {/* ---- Appearance --------------------------------------------------- */}
       <section className="settings-section card">
@@ -491,6 +502,54 @@ export function SettingsPage() {
             <code>npm run restore -w server</code> inside the container — it reports what it finds
             before changing anything.
           </p>
+
+          {stats.dbBackups && (
+            <>
+              <h3 className="settings-subheading">Database backups</h3>
+              <div className="settings-index-head">
+                <span
+                  className={`settings-dot is-${
+                    !stats.dbBackups.available || !stats.dbBackups.latestAt
+                      ? 'pending'
+                      : stats.dbBackups.error ||
+                          Date.now() - new Date(stats.dbBackups.latestAt).getTime() > 2 * 86_400_000
+                        ? 'error'
+                        : 'ready'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="settings-index-state">
+                  {!stats.dbBackups.available
+                    ? 'Backup folder not mapped'
+                    : stats.dbBackups.error
+                      ? `Last backup failed ${new Date(stats.dbBackups.error.at).toLocaleString()}`
+                      : stats.dbBackups.latestAt
+                        ? `Last backup ${new Date(stats.dbBackups.latestAt).toLocaleString()}`
+                        : 'No backups yet'}
+                </span>
+              </div>
+              <p className="settings-hint" style={{ marginBottom: 0 }}>
+                {!stats.dbBackups.available ? (
+                  <>
+                    The <code>platen-db-backup</code> container writes a copy of the database every
+                    night. Map its folder into Platen at <code>/data/db-backups</code> to see it here.
+                  </>
+                ) : stats.dbBackups.error ? (
+                  <>
+                    {stats.dbBackups.error.message} — see <code>docker logs platen-db-backup</code>.
+                  </>
+                ) : (
+                  <>
+                    Accounts, albums, people and settings, copied every night.{' '}
+                    {stats.dbBackups.count.toLocaleString()} kept
+                    {stats.dbBackups.latestBytes !== null &&
+                      ` · newest ${formatBytes(stats.dbBackups.latestBytes)}`}
+                    .
+                  </>
+                )}
+              </p>
+            </>
+          )}
         </section>
       )}
 
@@ -713,6 +772,24 @@ export function SettingsPage() {
                     <span className="settings-user-email">{account.email}</span>
                   </div>
                   <span className="settings-user-usage">{formatBytes(account.usageBytes)}</span>
+                  {account.twoFactorEnabled && account.id !== user.id && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      title="For someone who has lost their phone and recovery codes"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `Turn off two-step sign-in for ${account.name}? They will be able to sign in with just their password.`,
+                          )
+                        ) {
+                          resetTwoFactor.mutate(account.id);
+                        }
+                      }}
+                    >
+                      Reset two-step
+                    </button>
+                  )}
                   {account.id !== user.id && (
                     <button
                       type="button"

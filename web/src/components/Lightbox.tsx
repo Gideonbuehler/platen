@@ -133,6 +133,14 @@ export function Lightbox({
         case '0':
           zoom.reset();
           break;
+        case '+':
+        case '=':
+          zoom.zoomIn();
+          break;
+        case '-':
+        case '_':
+          zoom.zoomOut();
+          break;
         case 'i':
           setShowInfo((v) => !v);
           break;
@@ -248,6 +256,37 @@ export function Lightbox({
         </div>
 
         <div className="lightbox-actions">
+          {asset.type === 'image' && (
+            <div className="lightbox-zoom" role="group" aria-label="Zoom">
+              <button
+                type="button"
+                className="btn btn-icon lightbox-btn"
+                onClick={zoom.zoomOut}
+                disabled={!zoom.isZoomed}
+                aria-label="Zoom out"
+                title="Zoom out (-)"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M8 11h6M20 20l-4-4" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="btn btn-icon lightbox-btn"
+                onClick={zoom.zoomIn}
+                disabled={!zoom.canZoomIn}
+                aria-label="Zoom in"
+                title="Zoom in (+). Scroll, pinch or double-click also zoom."
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M8 11h6M11 8v6M20 20l-4-4" />
+                </svg>
+              </button>
+            </div>
+          )}
+
           {!readOnly && onToggleFavorite && (
             <button
               type="button"

@@ -15,9 +15,13 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps): Promise<
   if (widgetAction === 'WIDGET_DELETED' || widgetAction === 'WIDGET_CLICK') return;
 
   const snapshot = await readSnapshot();
+  // Some launchers report 0x0 until the widget is first resized; draw at the
+  // default cell size rather than as an empty bitmap.
+  const width = widgetInfo.width > 0 ? widgetInfo.width : 160;
+  const height = widgetInfo.height > 0 ? widgetInfo.height : 160;
   if (widgetInfo.widgetName === PHOTO_WIDGET) {
-    renderWidget(<PhotoWidget snapshot={snapshot} width={widgetInfo.width} height={widgetInfo.height} />);
+    renderWidget(<PhotoWidget snapshot={snapshot} width={width} height={height} />);
   } else if (widgetInfo.widgetName === BACKUP_WIDGET) {
-    renderWidget(<BackupWidget snapshot={snapshot} width={widgetInfo.width} />);
+    renderWidget(<BackupWidget snapshot={snapshot} width={widgetInfo.width > 0 ? widgetInfo.width : 250} />);
   }
 }

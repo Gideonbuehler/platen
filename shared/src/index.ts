@@ -34,6 +34,8 @@ export interface User {
   quotaBytes: number | null;
   usageBytes: number;
   createdAt: IsoDate;
+  /** Two-step sign-in with an authenticator app is on. */
+  twoFactorEnabled: boolean;
 }
 
 export interface LoginRequest {
@@ -41,6 +43,25 @@ export interface LoginRequest {
   password: string;
   /** Free-text label so users can identify sessions in settings. */
   deviceName?: string;
+  /**
+   * The authenticator code, or a recovery code, for accounts with two-step
+   * sign-in. Without it such an account gets a 401 with error
+   * "two_factor_required", and the client asks for one.
+   */
+  code?: string;
+}
+
+/** Returned when starting two-step sign-in setup: scan or type the secret. */
+export interface TwoFactorSetup {
+  secret: string;
+  otpauthUrl: string;
+  /** The otpauth URL as an SVG QR code. */
+  qrSvg: string;
+}
+
+export interface TwoFactorStatus {
+  enabled: boolean;
+  recoveryCodesLeft: number;
 }
 
 export interface RegisterRequest {
@@ -332,8 +353,21 @@ export interface CacheStatus {
   hitRate: number;
 }
 
+/** The nightly database backups, as seen in the folder they are written to. */
+export interface DbBackupStatus {
+  /** False when the backup folder is not mapped into the container. */
+  available: boolean;
+  count: number;
+  latestAt: string | null;
+  latestBytes: number | null;
+  /** The last attempt failed, after the newest good backup. */
+  error: { at: string; message: string } | null;
+}
+
 export interface ServerStats {
   cache: CacheStatus;
+  /** Admins only; null for everyone else. */
+  dbBackups: DbBackupStatus | null;
   users: number;
   assets: number;
   photos: number;
