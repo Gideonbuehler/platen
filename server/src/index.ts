@@ -2,6 +2,7 @@ import { buildApp } from './app.js';
 import { config } from './config.js';
 import { closeDatabase, waitForDatabase } from './db/index.js';
 import { migrate } from './db/migrate.js';
+import { backfillEnabledFeatures } from './jobs/backfill.js';
 import { startWorker } from './jobs/worker.js';
 import { ensureStorageDirs } from './lib/storage.js';
 import { hasFfmpeg } from './services/media.js';
@@ -35,6 +36,11 @@ async function start(): Promise<void> {
   const stopWorker = startWorker(app.log);
   void warmUp((msg) => app.log.info(msg));
   void warmUpFaces((msg) => app.log.info(msg));
+  // Photos that arrived while search or faces were off, or before either was
+  // turned on in the container's environment.
+  void backfillEnabledFeatures((msg) => app.log.info(msg)).catch((err) =>
+    app.log.error({ err }, 'could not queue catch-up work for search and faces'),
+  );
 
   await app.listen({ port: config.PORT, host: config.HOST });
   app.log.info(`Platen is ready at ${config.PUBLIC_URL}`);
