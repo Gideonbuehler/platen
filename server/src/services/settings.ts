@@ -7,7 +7,7 @@ import type {
 import { z, type ZodTypeAny } from 'zod';
 import { config, containerConfig, schema, type Config } from '../config.js';
 import { sql } from '../db/index.js';
-import { enqueueMany } from '../jobs/queue.js';
+import { queueMissingEmbeddings, queueUnscannedFaces } from '../jobs/backfill.js';
 import { badRequest } from '../lib/errors.js';
 import { closeCache, initCache } from './cache.js';
 import { warmUpFaces } from './faces.js';
@@ -88,15 +88,8 @@ const DEFINITIONS: Definition[] = [
       'Search photos by describing them. Downloads a ~250 MB model and indexes every photo; turn off on low-power hardware.',
     apply: async (next, log) => {
       void warmUp(log);
-      if (next === true) {
-        // Photos uploaded while search was off have no embedding yet.
-        const missing = await sql<{ id: string }[]>`
-          SELECT a.id FROM assets a
-          WHERE a.deleted_at IS NULL
-            AND NOT EXISTS (SELECT 1 FROM asset_embeddings e WHERE e.asset_id = a.id)
-        `;
-        await enqueueMany('embedding', missing.map((row) => row.id));
-      }
+      // Photos uploaded while search was off have no embedding yet.
+      if (next === true) await queueMissingEmbeddings();
     },
   },
   {
@@ -116,13 +109,7 @@ const DEFINITIONS: Definition[] = [
       'Find faces and group them into people. Another ~190 MB of models and noticeably more CPU per photo.',
     apply: async (next, log) => {
       void warmUpFaces(log);
-      if (next === true) {
-        const unscanned = await sql<{ id: string }[]>`
-          SELECT id FROM assets
-          WHERE deleted_at IS NULL AND type = 'image' AND faces_scanned_at IS NULL
-        `;
-        await enqueueMany('face-detect', unscanned.map((row) => row.id));
-      }
+      if (next === true) await queueUnscannedFaces();
     },
   },
   {
