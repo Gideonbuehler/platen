@@ -329,6 +329,17 @@ await png('branding/platen-mark-512.png', svg(MARK, '192 192 640 640'), 512);
 text('web/public/favicon.svg', svg(MARK, '192 192 640 640'));
 await png('web/public/favicon-32.png', svg(MARK, '192 192 640 640'), 32);
 await png('web/public/apple-touch-icon.png', svg(FULL_BLEED), 180, { flatten: VIOLET });
+// The web app manifest's icons, for installing the site as an app. The
+// maskable one keeps the stack inside the central safe circle, since Android
+// crops it to whatever shape the launcher uses.
+await png('web/public/icon-192.png', svg(FULL_BLEED), 192, { flatten: VIOLET });
+await png('web/public/icon-512.png', svg(FULL_BLEED), 512, { flatten: VIOLET });
+await png(
+  'web/public/icon-maskable-512.png',
+  svg(`${ground('<rect width="1024" height="1024"/>')}${scaled(0.78, STACK)}`),
+  512,
+  { flatten: VIOLET },
+);
 
 // Mobile.
 await png('mobile/assets/icon.png', svg(FULL_BLEED), 1024, { flatten: VIOLET });

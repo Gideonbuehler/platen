@@ -13,10 +13,11 @@
   bottom: 0;
   left: 0;
   z-index: var(--z-sidebar);
-  width: var(--sidebar-width);
+  width: calc(var(--sidebar-width) + var(--safe-left));
   display: flex;
   flex-direction: column;
-  padding: var(--space-4) var(--space-3);
+  padding: calc(var(--space-4) + var(--safe-top)) var(--space-3) calc(var(--space-4) + var(--safe-bottom))
+    calc(var(--space-3) + var(--safe-left));
   background: var(--surface-base);
   border-right: 1px solid var(--border-subtle);
 }
@@ -246,8 +247,8 @@
 
 .shell-uploads {
   position: fixed;
-  right: var(--space-5);
-  bottom: var(--space-5);
+  right: calc(var(--space-5) + var(--safe-right));
+  bottom: calc(var(--space-5) + var(--safe-bottom));
   z-index: var(--z-toast);
   width: min(320px, calc(100vw - var(--space-8)));
   padding: var(--space-4);
@@ -331,7 +332,8 @@
 
   .shell-main {
     margin-left: 0;
-    padding: var(--space-4) var(--space-4) var(--space-8);
+    padding: calc(var(--space-4) + var(--safe-top)) calc(var(--space-4) + var(--safe-right))
+      calc(var(--space-8) + var(--safe-bottom)) calc(var(--space-4) + var(--safe-left));
   }
 
   .shell-main > .shell-menu-toggle {
@@ -348,8 +350,8 @@
   }
 
   .shell-uploads {
-    right: var(--space-4);
-    bottom: var(--space-4);
+    right: calc(var(--space-4) + var(--safe-right));
+    bottom: calc(var(--space-4) + var(--safe-bottom));
   }
 }
 

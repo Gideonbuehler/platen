@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import type { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
@@ -199,14 +199,17 @@ export async function buildApp(
     // HTML, breaking the page with a MIME type error.
     await app.register(fastifyStatic, {
       root: webRoot,
-      // Hashed bundles are immutable; index.html must never be cached or
-      // clients keep loading the previous build's asset names after an update.
+      // Only Vite's content-hashed bundles under /assets are immutable.
+      // Everything else keeps its name between builds — index.html, the
+      // icons, the web app manifest — so it revalidates; cached for a year,
+      // a new icon or manifest would never reach a home screen.
       cacheControl: false,
       setHeaders: (reply, path) => {
-        if (path.endsWith('index.html')) {
-          reply.setHeader('Cache-Control', 'no-cache');
-        } else {
+        const fromRoot = relative(webRoot, path).split(sep);
+        if (fromRoot[0] === 'assets') {
           reply.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else {
+          reply.setHeader('Cache-Control', 'no-cache');
         }
       },
     });
