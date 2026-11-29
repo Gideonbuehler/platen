@@ -1,0 +1,19 @@
+# For Unraid, when the Platen app runs from the Unraid template so the Docker
+# tab can update it (set up by docker/unraid-template.sh), and only the
+# database and cache run from compose.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.unraid.yml up -d platen-db platen-redis
+#
+# The template puts the app on Docker's default "bridge" network, like any
+# other Unraid container. Containers there cannot find each other by name, so
+# the database and cache are published on the bridge's own address: the host's
+# side of docker0, normally 172.17.0.1. Containers and the Unraid host can
+# reach that address; other machines on your LAN cannot. The ports are
+# uncommon ones so they never collide with another Postgres or Redis you run.
+services:
+  platen-db:
+    ports:
+      - "${PLATEN_BRIDGE_IP:-172.17.0.1}:${PLATEN_DB_PORT:-25432}:5432"
+  platen-redis:
+    ports:
+      - "${PLATEN_BRIDGE_IP:-172.17.0.1}:${PLATEN_REDIS_PORT:-26379}:6379"

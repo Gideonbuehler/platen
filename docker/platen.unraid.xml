@@ -8,8 +8,11 @@
   there.)
 
   Platen also needs Postgres 17 with pgvector, and optionally Redis. The
-  compose file runs both, on a Docker network named "platen" that this
-  template joins, so DATABASE_URL and REDIS_URL can use their container names.
+  compose file runs both. This container sits on Docker's default "bridge"
+  network like any other Unraid container, where names do not resolve, so
+  docker-compose.unraid.yml publishes the database and cache on the bridge's
+  own address (normally 172.17.0.1, ports 25432 and 26379). That address is
+  reachable from containers and the Unraid host, not from the LAN.
 
   Already running Platen with docker compose? Run docker/unraid-template.sh
   once. It writes this template with your docker/.env values filled in as
@@ -17,11 +20,9 @@
 
   Starting fresh: copy this file to
   /boot/config/plugins/dockerMan/templates-user/my-platen.xml, start the
-  database with `docker compose -f docker/docker-compose.yml up -d platen-db platen-redis`,
+  database with
+    docker compose -f docker/docker-compose.yml -f docker/docker-compose.unraid.yml up -d platen-db platen-redis
   then add the container from the template.
-
-  Docker > Settings > "Preserve user defined networks" must be Yes, or Unraid
-  removes the "platen" network whenever Docker restarts.
 
   Before submitting to Community Applications, Support still needs a real
   value: CA expects a thread on the Unraid forums, not an issue tracker.
@@ -30,7 +31,7 @@
   <Name>platen</Name>
   <Repository>ghcr.io/gideonbuehler/platen:latest</Repository>
   <Registry>https://github.com/Gideonbuehler/platen/pkgs/container/platen</Registry>
-  <Network>platen</Network>
+  <Network>bridge</Network>
   <MyIP/>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
@@ -40,7 +41,7 @@
     Self-hosted photo and video backup with automatic upload from iOS and
     Android, a justified timeline, albums, public share links and optional
     CLIP-powered natural-language search. Requires a Postgres 17 database with
-    the pgvector extension on the "platen" Docker network.
+    the pgvector extension; docker/docker-compose.yml runs it.
   </Overview>
   <Category>Productivity: MediaApp:Photos</Category>
   <WebUI>http://[IP]:[PORT:3000]/</WebUI>
@@ -52,7 +53,7 @@
   <DateInstalled/>
   <DonateText/>
   <DonateLink/>
-  <Requires>A Postgres 17 container with pgvector (image: pgvector/pgvector:pg17) named platen-db on the "platen" network. docker/docker-compose.yml provides it.</Requires>
+  <Requires>A Postgres 17 container with pgvector (image: pgvector/pgvector:pg17). docker/docker-compose.yml with docker/docker-compose.unraid.yml provides it, published on 172.17.0.1:25432.</Requires>
 
   <Config Name="WebUI Port" Target="3000" Default="2283" Mode="tcp"
           Description="Port for the web interface and the mobile app API."
@@ -78,9 +79,9 @@
           Mode="ro" Description="Existing photo folders to index in place, read-only. Point it at a share you already have; Platen never writes here."
           Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/appdata/platen/external</Config>
 
-  <Config Name="DATABASE_URL" Target="DATABASE_URL" Default="postgres://platen:CHANGEME@platen-db:5432/platen"
+  <Config Name="DATABASE_URL" Target="DATABASE_URL" Default="postgres://platen:CHANGEME@172.17.0.1:25432/platen"
           Mode="" Description="Connection string for the pgvector Postgres container. CHANGEME is POSTGRES_PASSWORD from docker/.env."
-          Type="Variable" Display="always" Required="true" Mask="true">postgres://platen:CHANGEME@platen-db:5432/platen</Config>
+          Type="Variable" Display="always" Required="true" Mask="true">postgres://platen:CHANGEME@172.17.0.1:25432/platen</Config>
 
   <Config Name="JWT_SECRET" Target="JWT_SECRET" Default=""
           Mode="" Description="Secret used to sign login tokens. Generate with: openssl rand -hex 32. Changing it signs everyone out."
@@ -102,9 +103,9 @@
           Mode="" Description="Face detection and people grouping. About 190 MB of models and more CPU per photo. Also changeable in Platen under Settings, Server."
           Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
 
-  <Config Name="REDIS_URL" Target="REDIS_URL" Default="redis://platen-redis:6379"
-          Mode="" Description="Optional thumbnail cache. Caches only regenerable thumbnails, never originals or the database. Leave blank to serve everything from disk."
-          Type="Variable" Display="advanced" Required="false" Mask="false">redis://platen-redis:6379</Config>
+  <Config Name="REDIS_URL" Target="REDIS_URL" Default="redis://172.17.0.1:26379"
+          Mode="" Description="Optional thumbnail cache, e.g. redis://172.17.0.1:26379. Caches only regenerable thumbnails, never originals or the database. Leave blank to serve everything from disk."
+          Type="Variable" Display="advanced" Required="false" Mask="false">redis://172.17.0.1:26379</Config>
 
   <Config Name="JOB_CONCURRENCY" Target="JOB_CONCURRENCY" Default="3"
           Mode="" Description="How many thumbnails or embeddings to process at once. Roughly one per CPU core you are willing to give it."

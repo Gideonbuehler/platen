@@ -8,13 +8,17 @@
 #   1. Writes /boot/config/plugins/dockerMan/templates-user/my-platen.xml from
 #      docker/platen.unraid.xml, with the values from your docker/.env filled
 #      in (paths, port, secrets, settings), so nothing needs retyping.
-#   2. Moves platen-db and platen-redis onto the Docker network "platen",
-#      which the template joins so the app can reach them by name.
-#   3. Removes the app container that docker compose started, to make way for
+#   2. Restarts platen-db and platen-redis with docker-compose.unraid.yml,
+#      which publishes them on the default bridge's own address (normally
+#      172.17.0.1). The template's container sits on that ordinary "bridge"
+#      network, like your other containers, and connects to them there. No
+#      custom Docker network, no Unraid settings to change.
+#   3. Checks the database answers on that address from the bridge network.
+#   4. Removes the app container that docker compose started, to make way for
 #      the one you add from the template.
 #
 # Your photos, database, thumbnails and settings live in mapped folders and
-# are not touched. Platen is offline between step 3 and adding the container
+# are not touched. Platen is offline between step 4 and adding the container
 # from the template, which takes a minute.
 #
 # Testing: PLATEN_TEMPLATE_OUT=/some/file.xml PLATEN_SKIP_DOCKER=1 writes the
@@ -24,7 +28,8 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEMPLATES=/boot/config/plugins/dockerMan/templates-user
 OUT="${PLATEN_TEMPLATE_OUT:-$TEMPLATES/my-platen.xml}"
-NETWORK=platen
+SKIP_DOCKER="${PLATEN_SKIP_DOCKER:-}"
+DEFAULT_BRIDGE_IP=172.17.0.1
 
 fail() { echo "Error: $*" >&2; exit 1; }
 
@@ -32,6 +37,7 @@ fail() { echo "Error: $*" >&2; exit 1; }
   fail "$TEMPLATES does not exist. Run this on the Unraid server."
 [ -f "$DIR/.env" ] || fail "$DIR/.env not found. It holds your secrets and paths."
 [ -f "$DIR/platen.unraid.xml" ] || fail "$DIR/platen.unraid.xml not found. Run 'git pull' first."
+[ -f "$DIR/docker-compose.unraid.yml" ] || fail "$DIR/docker-compose.unraid.yml not found. Run 'git pull' first."
 command -v gawk >/dev/null || fail "gawk not found."
 
 # --- read docker/.env the way docker compose does --------------------------------
@@ -67,8 +73,26 @@ POSTGRES_PASSWORD="$(get POSTGRES_PASSWORD '')"
 [ -n "$JWT_SECRET" ] || fail "JWT_SECRET is empty in docker/.env."
 [ -n "$POSTGRES_PASSWORD" ] || fail "POSTGRES_PASSWORD is empty in docker/.env."
 
-# The compose file uses ${REDIS_URL-...}: set-but-empty means "no Redis".
-if [ "${ENV[REDIS_URL]+set}" = set ]; then REDIS_URL="${ENV[REDIS_URL]}"; else REDIS_URL=redis://platen-redis:6379; fi
+# --- where the app will find the database and cache -----------------------------
+# The host's address on Docker's default bridge. 172.17.0.1 unless Docker was
+# configured otherwise, in which case it is recorded in .env so the compose
+# override publishes on the same address.
+BRIDGE_IP="$(get PLATEN_BRIDGE_IP '')"
+if [ -z "$BRIDGE_IP" ] && [ "$SKIP_DOCKER" != 1 ]; then
+  BRIDGE_IP="$(docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}' 2>/dev/null || true)"
+fi
+BRIDGE_IP="${BRIDGE_IP:-$DEFAULT_BRIDGE_IP}"
+DB_PORT="$(get PLATEN_DB_PORT 25432)"
+REDIS_PORT="$(get PLATEN_REDIS_PORT 26379)"
+
+# The compose file uses ${REDIS_URL-...}: set-but-empty means "no Redis". The
+# compose service name does not resolve from the bridge, so that default moves
+# to the published address; anything else you set is kept.
+if [ "${ENV[REDIS_URL]+set}" != set ] || [ "${ENV[REDIS_URL]}" = redis://platen-redis:6379 ]; then
+  REDIS_URL="redis://$BRIDGE_IP:$REDIS_PORT"
+else
+  REDIS_URL="${ENV[REDIS_URL]}"
+fi
 
 # Template target -> value, matching what docker-compose.yml passes the app.
 PAIRS="$(mktemp)"
@@ -80,7 +104,7 @@ pair /data/thumbs "$(path THUMBS_PATH ./data/thumbs)"
 pair /data/tmp "$(path UPLOAD_TMP_PATH ./data/tmp)"
 pair /data/ml-cache "$(path ML_CACHE_PATH ./data/ml-cache)"
 pair /data/external "$(path EXTERNAL_PATH ./data/external)"
-pair DATABASE_URL "postgres://platen:${POSTGRES_PASSWORD}@platen-db:5432/platen"
+pair DATABASE_URL "postgres://platen:${POSTGRES_PASSWORD}@${BRIDGE_IP}:${DB_PORT}/platen"
 pair JWT_SECRET "$JWT_SECRET"
 pair PUBLIC_URL "$(get PUBLIC_URL http://localhost:2283)"
 pair ALLOW_REGISTRATION "$(get ALLOW_REGISTRATION false)"
@@ -103,7 +127,7 @@ pair TZ "$(get TZ UTC)"
 # start tag is found by skipping quoted attribute values, so nothing in a
 # description can be mistaken for it.
 mkdir -p "$(dirname "$OUT")"
-gawk -v pairs="$PAIRS" -v network="$NETWORK" '
+gawk -v pairs="$PAIRS" '
   function esc(s) { gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s); return s }
   function tag_end(doc, from,    i, c, quoted) {
     quoted = 0
@@ -136,33 +160,49 @@ gawk -v pairs="$PAIRS" -v network="$NETWORK" '
         doc = substr(doc, 1, gt) esc(value[i]) substr(doc, gt + close_at)
       }
     }
-    sub(/<Network>[^<]*<\/Network>/, "<Network>" network "</Network>", doc)
     printf "%s", doc
   }
 ' "$DIR/platen.unraid.xml" > "$OUT.tmp"
 mv "$OUT.tmp" "$OUT"
 echo "Wrote $OUT with the values from docker/.env."
 
-if [ "${PLATEN_SKIP_DOCKER:-}" = 1 ]; then exit 0; fi
+if [ "$SKIP_DOCKER" = 1 ]; then exit 0; fi
 
-# --- 2. database and cache onto the shared network ----------------------------------
+# --- 2. database and cache, published on the bridge address ---------------------------
+if [ "$BRIDGE_IP" != "$DEFAULT_BRIDGE_IP" ] && [ -z "${ENV[PLATEN_BRIDGE_IP]-}" ]; then
+  printf '\n# Docker default bridge address, for docker-compose.unraid.yml.\nPLATEN_BRIDGE_IP=%s\n' "$BRIDGE_IP" >> "$DIR/.env"
+  echo "Recorded PLATEN_BRIDGE_IP=$BRIDGE_IP in docker/.env."
+fi
+
 label() { docker inspect "$1" --format "{{index .Config.Labels \"com.docker.compose.project\"}}" 2>/dev/null || true; }
 PROJECT="$(label platen-db)"
-compose() { docker compose -f "$DIR/docker-compose.yml" ${PROJECT:+-p "$PROJECT"} "$@"; }
+compose() {
+  docker compose -f "$DIR/docker-compose.yml" -f "$DIR/docker-compose.unraid.yml" ${PROJECT:+-p "$PROJECT"} "$@"
+}
 
-echo "Moving platen-db and platen-redis onto the \"$NETWORK\" network..."
+echo "Restarting platen-db and platen-redis, published on $BRIDGE_IP..."
 compose up -d platen-db platen-redis
 
-# --- 3. make way for the template's container ---------------------------------------
+# --- 3. check the app will be able to reach the database ------------------------------
+if docker run --rm --network bridge pgvector/pgvector:pg17 \
+    pg_isready -q -h "$BRIDGE_IP" -p "$DB_PORT" -t 20; then
+  echo "The database answers on $BRIDGE_IP:$DB_PORT from the bridge network."
+else
+  echo "Warning: the database did not answer on $BRIDGE_IP:$DB_PORT from the bridge network." >&2
+  echo "Check 'docker ps' shows platen-db with that port, then run this again." >&2
+  exit 1
+fi
+
+# --- 4. make way for the template's container -----------------------------------------
 if [ -n "$(label platen)" ]; then
   docker rm -f platen >/dev/null
   echo "Removed the app container docker compose had started."
 elif docker inspect platen >/dev/null 2>&1; then
   echo "A container named platen exists that docker compose did not start; left it alone."
 fi
-# The network compose used before it had a fixed name, now empty.
-if [ -n "$PROJECT" ] && [ "${PROJECT}_default" != "$NETWORK" ]; then
-  docker network rm "${PROJECT}_default" >/dev/null 2>&1 || true
+# A network named "platen" from an earlier version of this script, now unused.
+if [ -n "$(docker network inspect platen --format '{{index .Labels "com.docker.compose.project"}}' 2>/dev/null || true)" ]; then
+  docker network rm platen >/dev/null 2>&1 || true
 fi
 
 cat <<EOF
@@ -173,16 +213,6 @@ Done. Now, in the Unraid web UI:
   3. Check the values (filled in from docker/.env) and click Apply.
 
 From then on, update Platen from the Docker tab: Check for Updates, then
-apply update. Start the database and cache from compose with:
-  docker compose -f $DIR/docker-compose.yml up -d platen-db platen-redis
+apply update. If you ever need to start the database and cache by hand:
+  docker compose -f $DIR/docker-compose.yml -f $DIR/docker-compose.unraid.yml up -d platen-db platen-redis
 EOF
-
-if ! grep -qsE '^DOCKER_USER_NETWORKS="?preserve' /boot/config/docker.cfg; then
-  cat <<'EOF'
-
-IMPORTANT: turn on Settings -> Docker -> "Preserve user defined networks"
-(switch to Advanced View; Docker must be stopped to change it). Otherwise
-Unraid deletes the "platen" network whenever Docker restarts, and Platen
-cannot reach its database after a reboot.
-EOF
-fi
