@@ -35,15 +35,21 @@ export default function LibraryScreen() {
   const styles = makeStyles(palette);
 
   const [people, setPeople] = useState<Person[]>([]);
+  const [suggestionCount, setSuggestionCount] = useState(0);
   const [backup, setBackup] = useState<BackupStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const auth = useMediaAuth();
 
   const load = useCallback(async () => {
-    const [peopleResult, statsResult] = await Promise.allSettled([api.people(), getStats()]);
+    const [peopleResult, statsResult, suggestionsResult] = await Promise.allSettled([
+      api.people(),
+      getStats(),
+      api.personSuggestions(),
+    ]);
     if (peopleResult.status === 'fulfilled') setPeople(peopleResult.value);
     if (statsResult.status === 'fulfilled') setBackup(statsResult.value);
+    setSuggestionCount(suggestionsResult.status === 'fulfilled' ? suggestionsResult.value.length : 0);
   }, []);
 
   // Refresh on focus, so returning from the Backup screen shows the new count
@@ -112,6 +118,15 @@ export default function LibraryScreen() {
               </Pressable>
             ))}
           </ScrollView>
+          {suggestionCount > 0 && (
+            <Pressable style={styles.suggestions} onPress={() => router.push('/people-suggestions')}>
+              <Ionicons name="git-merge-outline" size={18} color={palette.accent} />
+              <Text style={styles.suggestionsText}>
+                Same person? {suggestionCount} suggested merge{suggestionCount === 1 ? '' : 's'}
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color={palette.textTertiary} />
+            </Pressable>
+          )}
         </View>
       )}
 
@@ -228,6 +243,17 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       color: p.textPrimary,
     },
     peopleRow: { gap: spacing.md, paddingRight: spacing.md },
+    suggestions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      marginTop: spacing.md,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radius.md,
+      backgroundColor: p.accentMuted,
+    },
+    suggestionsText: { flex: 1, fontSize: fontSize.sm, fontWeight: '600', color: p.textPrimary },
     person: { alignItems: 'center', width: 68, gap: spacing.xs },
     avatar: {
       width: 64,

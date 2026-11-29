@@ -1,6 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { ActivityIndicator, View } from 'react-native';
+import { DarkTheme, DefaultTheme, ThemeProvider, type Theme } from '@react-navigation/native';
 import { Stack, useRouter, useSegments } from 'expo-router';
+import * as SystemUI from 'expo-system-ui';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -18,6 +20,30 @@ function RootNavigator() {
   const { user, loading, palette, isDark } = useSession();
   const segments = useSegments();
   const router = useRouter();
+
+  // Nothing in the app may be white unless the theme says so. The window
+  // behind every screen shows through whenever a screen is not drawn yet, as
+  // when the photo viewer fades away; left alone it is Android's default
+  // white, which is the white screen people saw on the way back.
+  useEffect(() => {
+    void SystemUI.setBackgroundColorAsync(palette.surfaceBase);
+  }, [palette.surfaceBase]);
+
+  // The navigators paint with this theme's background between screens.
+  const navigationTheme = useMemo<Theme>(() => {
+    const base = isDark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        primary: palette.accent,
+        background: palette.surfaceBase,
+        card: palette.surfaceBase,
+        text: palette.textPrimary,
+        border: palette.borderSubtle,
+      },
+    };
+  }, [isDark, palette]);
 
   useEffect(() => {
     if (loading) return;
@@ -45,7 +71,7 @@ function RootNavigator() {
   }
 
   return (
-    <>
+    <ThemeProvider value={navigationTheme}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
@@ -64,13 +90,14 @@ function RootNavigator() {
         <Stack.Screen name="server-settings" options={{ title: 'Server settings' }} />
         <Stack.Screen name="album/[id]" />
         <Stack.Screen name="person/[id]" />
+        <Stack.Screen name="people-suggestions" options={{ title: 'Same person?' }} />
         <Stack.Screen name="collection/[kind]" />
         <Stack.Screen
           name="photo/[id]"
           options={{ title: '', headerTransparent: true, animation: 'fade' }}
         />
       </Stack>
-    </>
+    </ThemeProvider>
   );
 }
 

@@ -272,6 +272,17 @@ export interface Person {
   createdAt: IsoDate;
 }
 
+/**
+ * Two people the face grouping kept apart who look like the same person.
+ * `keep` is the one to merge into: the named one, else the larger.
+ */
+export interface PersonMergeSuggestion {
+  keep: Person;
+  merge: Person;
+  /** Cosine similarity of their average faces, 0..1. */
+  similarity: number;
+}
+
 /** A detected face, positioned relative to the asset's preview (0..1). */
 export interface Face {
   id: string;

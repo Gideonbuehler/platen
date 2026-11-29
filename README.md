@@ -408,6 +408,13 @@ names stable — a global re-cluster reshuffles membership, and a person you hav
 named must not silently absorb someone else because you added a holiday album.
 The cost is order-dependence, which is what the merge tool in the UI is for.
 
+**Same person?** suggestions do most of that merging for you. Each person's
+faces are averaged, and two people whose averages are at least as alike as
+`FACE_MATCH_THRESHOLD` (the bar a single face has to clear to join a group)
+are offered as a pair to merge: at the top of **People** on the web, and under
+**Library** on the phone. People already given different names are never
+paired, and "Not the same" is remembered.
+
 Note the models are published for non-commercial research use. Fine for a
 personal library; check the licence before shipping anything built on it.
 

@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { Face, FaceStatus, Person } from '@platen/shared';
+import type { Face, FaceStatus, Person, PersonMergeSuggestion } from '@platen/shared';
 import { config } from '../config.js';
 import { sql } from '../db/index.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
@@ -176,6 +176,92 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
     }
 
     return toPersonDto(await loadOwnedPerson(id, userId));
+  });
+
+  /**
+   * People the grouping kept apart who look like the same person.
+   *
+   * Each person's faces are averaged; an average smooths out the odd angle
+   * and bad light that kept individual faces from matching, so two averages
+   * at least as alike as FACE_MATCH_THRESHOLD (the bar a single face has to
+   * clear to join a group) are very likely one person. Pairs given different
+   * names, and pairs someone has said are not the same, are left out.
+   */
+  app.get('/suggestions', async (request) => {
+    const { userId } = auth(request);
+
+    const pairs = await sql<{ a: string; b: string; similarity: number }[]>`
+      WITH centroids AS (
+        SELECT p.id, p.name, AVG(f.embedding) AS centroid
+        FROM people p
+        JOIN faces f ON f.person_id = p.id AND f.embedding IS NOT NULL
+        WHERE p.owner_id = ${userId} AND p.is_hidden = false
+        GROUP BY p.id
+        HAVING COUNT(f.id) >= ${config.FACE_MIN_CLUSTER_SIZE} OR p.name IS NOT NULL
+      )
+      SELECT a.id AS a, b.id AS b, (1 - (a.centroid <=> b.centroid))::float8 AS similarity
+      FROM centroids a
+      JOIN centroids b ON a.id < b.id
+      WHERE 1 - (a.centroid <=> b.centroid) >= ${config.FACE_MATCH_THRESHOLD}
+        AND NOT (a.name IS NOT NULL AND b.name IS NOT NULL AND lower(a.name) <> lower(b.name))
+        AND NOT EXISTS (
+          SELECT 1 FROM person_merge_dismissals d WHERE d.person_a = a.id AND d.person_b = b.id
+        )
+      ORDER BY similarity DESC
+      LIMIT 20
+    `;
+    if (pairs.length === 0) return [];
+
+    const ids = [...new Set(pairs.flatMap((pair) => [pair.a, pair.b]))];
+    const rows = await sql<PersonRow[]>`
+      SELECT p.id, p.name, p.cover_face_id, p.is_hidden, p.created_at,
+             COUNT(f.id)::int AS face_count,
+             COUNT(DISTINCT f.asset_id)::int AS asset_count
+      FROM people p
+      LEFT JOIN faces f ON f.person_id = p.id
+      WHERE p.id = ANY(${ids}::uuid[])
+      GROUP BY p.id
+    `;
+    const byId = new Map(rows.map((row) => [row.id, toPersonDto(row)]));
+
+    // A person shows up in at most one suggestion at a time: merging the best
+    // pair changes every other pair that person was in.
+    const used = new Set<string>();
+    const suggestions: PersonMergeSuggestion[] = [];
+    for (const pair of pairs) {
+      if (used.has(pair.a) || used.has(pair.b)) continue;
+      const a = byId.get(pair.a);
+      const b = byId.get(pair.b);
+      if (!a || !b) continue;
+      used.add(pair.a);
+      used.add(pair.b);
+      const aFirst = (a.name !== null) !== (b.name !== null) ? a.name !== null : a.faceCount >= b.faceCount;
+      suggestions.push({
+        keep: aFirst ? a : b,
+        merge: aFirst ? b : a,
+        similarity: Math.round(pair.similarity * 1000) / 1000,
+      });
+    }
+    return suggestions;
+  });
+
+  /** "Not the same person": the pair is not suggested again. */
+  app.post('/suggestions/dismiss', async (request, reply) => {
+    const { userId } = auth(request);
+    const body = z
+      .object({ personIds: z.tuple([z.string().uuid(), z.string().uuid()]) })
+      .parse(request.body);
+    const [a, b] = [...body.personIds].sort() as [string, string];
+    if (a === b) throw badRequest('Those are the same person.');
+
+    const owned = await sql`SELECT 1 FROM people WHERE id = ANY(${[a, b]}::uuid[]) AND owner_id = ${userId}`;
+    if (owned.length !== 2) throw notFound('One of those people no longer exists.');
+
+    await sql`
+      INSERT INTO person_merge_dismissals (person_a, person_b) VALUES (${a}, ${b})
+      ON CONFLICT DO NOTHING
+    `;
+    return reply.code(204).send();
   });
 
   /** Folds other people into this one. */

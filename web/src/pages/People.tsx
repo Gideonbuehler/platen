@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconCheck, IconSpinner, IconUsers } from '../components/Icons';
 import { api, faceThumbnailUrl } from '../lib/api';
 import './People.css';
+import { MergeSuggestions } from '../components/MergeSuggestions';
 
 export function PeoplePage() {
   const queryClient = useQueryClient();
@@ -111,6 +112,8 @@ export function PeoplePage() {
           </span>
         </div>
       )}
+
+      {!merging && <MergeSuggestions />}
 
       {merging && (
         <div className="people-merge-bar">

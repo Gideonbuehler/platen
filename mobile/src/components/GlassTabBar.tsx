@@ -9,6 +9,11 @@ import { fontSize } from '../lib/theme';
 /**
  * The bottom tabs as a floating, frosted pill.
  *
+ * iOS gets a real blur. Android gets the frosted look from a deeper tint and
+ * a light edge instead: Expo's Android blur (dimezisBlurView) is still
+ * experimental, works by capturing the whole window, and arrived in the same
+ * build as a white screen on leaving the photo viewer.
+ *
  * Android 15 draws apps edge to edge, so a bar pinned to the bottom sat under
  * the gesture handle. This one floats above it: the safe-area inset when the
  * system reports one, and never less than 24dp, which clears the handle even
@@ -50,13 +55,12 @@ export function GlassTabBar({ state, descriptors, navigation }: BottomTabBarProp
   return (
     <View style={[styles.wrap, { bottom: bottomOffset(insets.bottom) }]} pointerEvents="box-none">
       <View style={styles.bar}>
-        <BlurView
-          style={StyleSheet.absoluteFill}
-          intensity={isDark ? 50 : 60}
-          tint={isDark ? 'dark' : 'light'}
-          experimentalBlurMethod={Platform.OS === 'android' ? 'dimezisBlurView' : undefined}
-          blurReductionFactor={4}
-        />
+        {Platform.OS === 'ios' ? (
+          <BlurView style={StyleSheet.absoluteFill} intensity={isDark ? 50 : 60} tint={isDark ? 'dark' : 'light'} />
+        ) : (
+          // A soft sheen across the top edge stands in for the blur's glow.
+          <View style={[StyleSheet.absoluteFill, styles.sheen]} />
+        )}
         {/* A tint over the blur: what makes it read as glass rather than fog,
             and what keeps labels legible over a bright photo. */}
         <View style={[StyleSheet.absoluteFill, styles.tint]} />
@@ -120,7 +124,19 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette'], isDark: boolean
       elevation: 12,
     },
     tint: {
-      backgroundColor: isDark ? 'rgba(20,20,24,0.55)' : 'rgba(255,255,255,0.6)',
+      backgroundColor:
+        Platform.OS === 'ios'
+          ? isDark
+            ? 'rgba(20,20,24,0.55)'
+            : 'rgba(255,255,255,0.6)'
+          : isDark
+            ? 'rgba(24,24,30,0.86)'
+            : 'rgba(250,250,248,0.9)',
+    },
+    sheen: {
+      borderTopWidth: 1,
+      borderTopColor: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.9)',
+      borderRadius: BAR_HEIGHT / 2,
     },
     item: {
       flex: 1,

@@ -240,3 +240,92 @@
     flex-wrap: wrap;
   }
 }
+
+
+/* ---- Suggested merges ------------------------------------------------------ */
+
+.merge-suggestions {
+  margin-bottom: var(--space-6);
+}
+
+.merge-suggestions-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.merge-suggestions-head h2 {
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.merge-suggestions-count {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.merge-suggestions ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.merge-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+
+.merge-pair {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+}
+
+.merge-plus {
+  font-size: var(--text-lg);
+  color: var(--text-tertiary);
+}
+
+.merge-face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.merge-face .person-avatar {
+  width: 72px;
+  height: 72px;
+}
+
+.merge-face-name {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.merge-face-count {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.merge-actions {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.merge-more {
+  margin-top: var(--space-2);
+}

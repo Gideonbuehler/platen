@@ -10,6 +10,7 @@ import type {
   Memory,
   Page,
   Person,
+  PersonMergeSuggestion,
   SearchHit,
   SearchStatus,
   ServerInfo,
@@ -331,6 +332,11 @@ export const api = {
   faceStatus: () => request<FaceStatus>('/people/status'),
   people: () => request<Person[]>('/people'),
   person: (id: string) => request<Person>(`/people/${id}`),
+  personSuggestions: () => request<PersonMergeSuggestion[]>('/people/suggestions'),
+  dismissPersonSuggestion: (a: string, b: string) =>
+    request<void>('/people/suggestions/dismiss', { method: 'POST', body: { personIds: [a, b] }, raw: true }),
+  mergePeople: (id: string, personIds: string[]) =>
+    request<{ merged: number }>(`/people/${id}/merge`, { method: 'POST', body: { personIds } }),
   personAssets: (id: string) => request<Page<Asset>>(`/people/${id}/assets`),
   updatePerson: (id: string, body: { name?: string | null }) =>
     request<Person>(`/people/${id}`, { method: 'PATCH', body }),

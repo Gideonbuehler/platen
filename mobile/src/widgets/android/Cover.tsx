@@ -6,6 +6,11 @@ import type { WidgetThumb } from '../snapshot';
  * clipped by its cell, since the widget library stretches an image to
  * whatever size it is given.
  *
+ * The image needs an explicit width and height too. Without them the library
+ * makes it "wrap content", Android measures it no bigger than its cell, and
+ * the default fit-centre scaling shrinks the cover-sized picture back inside,
+ * leaving bars at the edges.
+ *
  * Eight-digit colours in these widgets are CSS order, #RRGGBBAA.
  */
 export function CoverImage({
@@ -42,6 +47,7 @@ export function CoverImage({
         image={`data:image/jpeg;base64,${image.base64}`}
         imageWidth={coverWidth}
         imageHeight={coverHeight}
+        style={{ width: coverWidth, height: coverHeight }}
       />
     </FlexWidget>
   );
