@@ -8,6 +8,11 @@
 # Updating: `docker compose pull && docker compose up -d`, or "Update Stack"
 # in Unraid's Compose Manager. :latest follows the main branch once CI passes.
 #
+# Running the app from the Unraid template instead, so the Docker tab can
+# update it: run docker/unraid-template.sh once. After that, start only the
+# database and cache from here:
+#   docker compose up -d platen-db platen-redis
+#
 # Building from source instead of pulling (for development):
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 #
@@ -156,3 +161,10 @@ services:
 
     expose:
       - "6379"
+
+# A fixed network name, so a Platen app container created from the Unraid
+# template (docker/platen.unraid.xml) can join it and reach platen-db and
+# platen-redis by name. Without `name:` Compose would call it <project>_default.
+networks:
+  default:
+    name: platen

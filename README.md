@@ -117,25 +117,51 @@ by container name: if an older icon sticks after an update, delete
 
 ### Updating
 
-`:latest` is rebuilt every time a change lands on `main` and passes CI, so
-Unraid can tell you when there is something new:
+`:latest` is rebuilt every time a change lands on `main` and passes CI.
 
-- **Unraid template:** the Docker tab shows *update ready* after **Check for
-  Updates**; click **apply update**.
-- **Compose stack (Compose Manager plugin):** use **Update Stack**, which pulls
-  the new image and recreates the container.
-- **Command line:** `docker compose -f docker/docker-compose.yml pull && docker compose -f docker/docker-compose.yml up -d`
-  (or `npm run docker:update`).
+**From the Unraid Docker tab (recommended).** Unraid can only check and apply
+updates for containers it created from a template; a container started with
+`docker compose` on the command line shows up on the Docker tab, but Unraid
+will not update it. Switching the app container over is a one-time step:
+
+1. **Settings → Docker → Preserve user defined networks: Yes** (switch to
+   *Advanced View*; Docker has to be stopped to change it). The database and
+   the app share a Docker network named `platen`, and without this Unraid
+   deletes it whenever Docker restarts.
+2. In the Unraid terminal:
+
+   ```bash
+   cd /mnt/user/appdata/platen
+   git pull
+   bash docker/unraid-template.sh
+   ```
+
+   This writes an Unraid template with the values from your `docker/.env`
+   already filled in, moves the database and cache onto the `platen` network,
+   and removes the compose-run app container.
+3. **Docker → Add Container**, choose **platen** under *User templates*, check
+   the values and click **Apply**.
+
+From then on: **Check for Updates**, then **apply update**. The database and
+cache stay in compose, and rarely need updating; if you ever stop them, start
+them with `docker compose -f docker/docker-compose.yml up -d platen-db platen-redis`
+(not a plain `up -d`, which would try to start a second app container).
+
+**From the command line,** if you keep everything in compose:
+
+```bash
+docker compose -f docker/docker-compose.yml pull
+docker compose -f docker/docker-compose.yml up -d
+```
+
+(or `npm run docker:update`). With the Compose Manager plugin, **Update Stack**
+does the same.
 
 Database migrations run by themselves when the new version starts, and your
 photos, thumbnails and settings live in the mapped folders, so updating never
 touches them. To stay on a fixed version instead, set `PLATEN_TAG` in
-`docker/.env` (for example `0.2`).
-
-> Prefer the Unraid UI? `docker/platen.unraid.xml` is a Community
-> Applications template for the app container. You still need a
-> `pgvector/pgvector:pg17` container alongside it, so the compose file above is
-> the easier path.
+`docker/.env` (for example `0.2`), or the template's repository to
+`ghcr.io/gideonbuehler/platen:0.2`.
 
 ---
 
