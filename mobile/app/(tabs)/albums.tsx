@@ -12,7 +12,9 @@ import {
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { api, getAccessToken, getServerUrl } from '../../src/lib/api';
+import { api } from '../../src/lib/api';
+import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
+import { mediaSource } from '../../src/lib/mediaSource';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Album } from '../../src/types';
@@ -20,7 +22,7 @@ import type { Album } from '../../src/types';
 const COLUMNS = 2;
 
 export default function AlbumsScreen() {
-  const { palette, user } = useSession();
+  const { palette } = useSession();
   const router = useRouter();
   const styles = makeStyles(palette);
 
@@ -28,15 +30,7 @@ export default function AlbumsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [base, setBase] = useState<string | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-
-  useEffect(() => {
-    void (async () => {
-      setBase(await getServerUrl());
-      setToken(await getAccessToken());
-    })();
-  }, [user]);
+  const auth = useMediaAuth();
 
   const load = useCallback(async () => {
     try {
@@ -95,11 +89,10 @@ export default function AlbumsScreen() {
         renderItem={({ item }) => (
           <Pressable style={{ width: size }} onPress={() => router.push(`/album/${item.id}`)}>
             <View style={[styles.cover, { width: size, height: size }]}>
-              {item.coverAssetId && base && token ? (
+              {item.coverAssetId && auth ? (
                 <Image
-                  source={{
-                    uri: `${base}/api/assets/${item.coverAssetId}/thumbnail?token=${token}&v=${item.updatedAt}`,
-                  }}
+                  source={mediaSource(auth, `/assets/${item.coverAssetId}/thumbnail`, item.updatedAt)}
+                  onError={retryMediaAuth}
                   style={styles.coverImage}
                   contentFit="cover"
                   transition={160}

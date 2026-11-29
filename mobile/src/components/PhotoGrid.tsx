@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -9,71 +9,28 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { getAccessToken, getServerUrl } from '../lib/api';
 import { columnsAfterPinch, tileSizeFor, wantsPreview } from '../lib/gridColumns';
+import { buildRows, rowAt, rowOffsets, type GridRow } from '../lib/gridRows';
 import { setGridColumns, useGridColumns } from '../lib/gridSize';
+import { retryMediaAuth, useMediaAuth } from '../lib/mediaAuth';
+import { mediaSource, type MediaAuth } from '../lib/mediaSource';
 import { useSession } from '../lib/session';
 import { setViewerAssets } from '../lib/viewer';
 import { fontSize, radius, spacing } from '../lib/theme';
 import type { Asset } from '../types';
+import { GridScrubber } from './GridScrubber';
 
 const GAP = 2;
-
-interface Section {
-  label: string;
-  assets: Asset[];
-}
-
-/**
- * The camera's wall-clock date, matching what the web client shows.
- *
- * The server stores a true instant plus the offset the file recorded; shifting
- * by that offset and reading UTC fields reproduces the time on the camera, so
- * an evening photo does not slide into the next day for a viewer in another
- * timezone.
- */
-function dayLabel(takenAt: string, offset: string | null): string {
-  const instant = new Date(takenAt);
-  let date = instant;
-
-  if (offset) {
-    const match = /^([+-])(\d{2}):?(\d{2})$/.exec(offset);
-    if (match) {
-      const sign = match[1] === '-' ? -1 : 1;
-      const minutes = sign * (Number(match[2]) * 60 + Number(match[3]));
-      date = new Date(instant.getTime() + minutes * 60_000);
-    }
-  }
-
-  const today = new Date();
-  const isToday =
-    date.getUTCFullYear() === today.getFullYear() &&
-    date.getUTCMonth() === today.getMonth() &&
-    date.getUTCDate() === today.getDate();
-  if (isToday) return 'Today';
-
-  return date.toLocaleDateString(undefined, {
-    month: 'long',
-    day: 'numeric',
-    year: date.getUTCFullYear() === today.getFullYear() ? undefined : 'numeric',
-    timeZone: 'UTC',
-  });
-}
-
-function groupByDay(assets: Asset[]): Section[] {
-  const groups = new Map<string, Asset[]>();
-  for (const asset of assets) {
-    const label = dayLabel(asset.takenAt, asset.takenAtOffset);
-    const bucket = groups.get(label);
-    if (bucket) bucket.push(asset);
-    else groups.set(label, [asset]);
-  }
-  return [...groups.entries()].map(([label, items]) => ({ label, assets: items }));
-}
+/** Day headers have a fixed height too, so every row's position is known. */
+const HEADER_HEIGHT = 44;
+/** The scrollbar appears once the grid is this many screens long. */
+const SCRUBBER_MIN_SCREENS = 3;
 
 function formatDuration(ms: number): string {
   const total = Math.round(ms / 1000);
@@ -94,6 +51,67 @@ export interface PhotoGridProps {
   groupByDate?: boolean;
 }
 
+type Styles = ReturnType<typeof makeStyles>;
+
+/**
+ * One photo. Memoised: scrolling and loading more pages must not re-render
+ * tiles whose photo, size and sign-in have not changed.
+ */
+const Tile = memo(function Tile({
+  asset,
+  size,
+  last,
+  auth,
+  derivative,
+  onOpen,
+  styles,
+}: {
+  asset: Asset;
+  size: number;
+  last: boolean;
+  auth: MediaAuth | null;
+  derivative: 'thumbnail' | 'preview';
+  onOpen: (id: string) => void;
+  styles: Styles;
+}) {
+  return (
+    <Pressable
+      onPress={() => onOpen(asset.id)}
+      // No gap after the last tile of a row, so a row fills the width exactly.
+      style={{ width: size, height: size, marginRight: last ? 0 : GAP }}
+    >
+      <Image
+        source={mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt)}
+        onError={retryMediaAuth}
+        style={styles.tile}
+        contentFit="cover"
+        transition={120}
+        cachePolicy="memory-disk"
+        recyclingKey={asset.id}
+      />
+
+      {asset.type === 'video' && (
+        <View style={styles.videoBadge}>
+          <Text style={styles.videoBadgeText}>
+            {asset.durationMs ? formatDuration(asset.durationMs) : 'Video'}
+          </Text>
+        </View>
+      )}
+
+      {asset.isFavorite && <View style={styles.favouriteDot} />}
+    </Pressable>
+  );
+});
+
+/**
+ * The photo grid: rows of square tiles under day headers.
+ *
+ * Virtualised by row, not by day. A day used to be one list item holding all
+ * of its photos, so a busy day mounted hundreds of images at once and the list
+ * rendered whole days in bursts whenever scrolling paused. Rows have fixed
+ * heights, so positions are computed rather than measured, which is also what
+ * lets the scrollbar jump to any date exactly.
+ */
 export function PhotoGrid({
   assets,
   loading,
@@ -105,27 +123,60 @@ export function PhotoGrid({
   header,
   groupByDate = true,
 }: PhotoGridProps) {
-  const { palette, user } = useSession();
+  const { palette } = useSession();
   const router = useRouter();
-  const styles = makeStyles(palette);
-
-  // expo-image cannot set headers, so tiles need the token in the URL.
-  // Resolved once here rather than awaited inside every cell's render.
-  const [base, setBase] = useState<string | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-
-  useEffect(() => {
-    void (async () => {
-      setBase(await getServerUrl());
-      setToken(await getAccessToken());
-    })();
-  }, [user]);
+  const styles = useMemo(() => makeStyles(palette), [palette]);
+  const auth = useMediaAuth();
 
   const columns = useGridColumns();
   const { width } = useWindowDimensions();
   const tileSize = tileSizeFor(width, columns, GAP);
+  const rowHeight = tileSize + GAP;
   // Two big tiles per row would stretch a 320px thumbnail; use the preview.
   const derivative = wantsPreview(tileSize, PixelRatio.get()) ? 'preview' : 'thumbnail';
+
+  const rows = useMemo(() => buildRows(assets, columns, groupByDate), [assets, columns, groupByDate]);
+  const layout = useMemo(() => rowOffsets(rows, HEADER_HEIGHT, rowHeight), [rows, rowHeight]);
+
+  const listRef = useRef<FlatList<GridRow<Asset>>>(null);
+  const [listHeaderHeight, setListHeaderHeight] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
+
+  useEffect(() => {
+    if (!header) setListHeaderHeight(0);
+  }, [header]);
+
+  // Scroll position goes straight to the scrollbar, not into this component's
+  // state: re-rendering the whole grid on every scroll frame is what makes
+  // long lists stutter.
+  const scrollListeners = useRef(new Set<(offset: number) => void>()).current;
+  const subscribeToScroll = useCallback(
+    (listener: (offset: number) => void) => {
+      scrollListeners.add(listener);
+      return () => {
+        scrollListeners.delete(listener);
+      };
+    },
+    [scrollListeners],
+  );
+  const onScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const offset = event.nativeEvent.contentOffset.y;
+      scrollListeners.forEach((listener) => listener(offset));
+    },
+    [scrollListeners],
+  );
+
+  const assetsRef = useRef(assets);
+  assetsRef.current = assets;
+  const openAsset = useCallback(
+    (id: string) => {
+      setViewerAssets(assetsRef.current);
+      router.push(`/photo/${id}`);
+    },
+    [router],
+  );
 
   // Spread two fingers for fewer, bigger photos; pinch for more. Decided once
   // the fingers lift, so the list is not re-laid out on every frame.
@@ -137,60 +188,79 @@ export function PhotoGrid({
     [columns],
   );
 
-  const sections = useMemo(
-    () => (groupByDate ? groupByDay(assets) : [{ label: '', assets }]),
-    [assets, groupByDate],
+  const getItemLayout = useCallback(
+    (_data: ArrayLike<GridRow<Asset>> | null | undefined, index: number) => ({
+      index,
+      length: rows[index]?.kind === 'header' ? HEADER_HEIGHT : rowHeight,
+      // Offsets count from the top of the scroll content, header included.
+      offset: listHeaderHeight + (layout.offsets[index] ?? 0),
+    }),
+    [rows, rowHeight, layout, listHeaderHeight],
   );
 
-  const renderTile = useCallback(
-    (asset: Asset, index: number) => (
-      <Pressable
-        key={asset.id}
-        onPress={() => {
-          // Hand the viewer the list it should page through. Without this it
-          // only knows the one asset it was addressed with, and swiping has
-          // nowhere to go.
-          setViewerAssets(assets);
-          router.push(`/photo/${asset.id}`);
-        }}
-        // No gap after the last tile of a row: with one, three tiles plus three
-        // gaps overflowed the width and every row wrapped after two.
-        style={{
-          width: tileSize,
-          height: tileSize,
-          marginRight: index % columns === columns - 1 ? 0 : GAP,
-          marginBottom: GAP,
-        }}
-      >
-        <Image
-          source={
-            base && token
-              ? // The version stamp matches the web client: derivative URLs are
-                // stable but their contents are not, so regenerating a
-                // thumbnail must not be masked by a cached copy.
-                { uri: `${base}/api/assets/${asset.id}/${derivative}?token=${token}&v=${asset.updatedAt}` }
-              : undefined
-          }
-          style={styles.tile}
-          contentFit="cover"
-          transition={160}
-          cachePolicy="memory-disk"
-          recyclingKey={asset.id}
-        />
-
-        {asset.type === 'video' && (
-          <View style={styles.videoBadge}>
-            <Text style={styles.videoBadgeText}>
-              {asset.durationMs ? formatDuration(asset.durationMs) : 'Video'}
+  const renderItem = useCallback(
+    ({ item }: { item: GridRow<Asset> }) => {
+      if (item.kind === 'header') {
+        return (
+          <View style={styles.header}>
+            <Text style={styles.headerText} numberOfLines={1}>
+              {item.label}
             </Text>
           </View>
-        )}
-
-        {asset.isFavorite && <View style={styles.favouriteDot} />}
-      </Pressable>
-    ),
-    [base, token, tileSize, columns, derivative, router, styles, assets],
+        );
+      }
+      return (
+        <View style={[styles.row, { height: rowHeight }]}>
+          {item.assets.map((asset, index) => (
+            <Tile
+              key={asset.id}
+              asset={asset}
+              size={tileSize}
+              last={index === columns - 1}
+              auth={auth}
+              derivative={derivative}
+              onOpen={openAsset}
+              styles={styles}
+            />
+          ))}
+        </View>
+      );
+    },
+    [styles, rowHeight, tileSize, columns, auth, derivative, openAsset],
   );
+
+  const labelAt = useCallback(
+    (offset: number) => rows[Math.max(0, rowAt(layout.offsets, offset - listHeaderHeight))]?.label ?? '',
+    [rows, layout, listHeaderHeight],
+  );
+  const scrubTo = useCallback((offset: number) => {
+    listRef.current?.scrollToOffset({ offset, animated: false });
+  }, []);
+
+  const listHeader = useMemo(
+    () =>
+      header ? (
+        <View onLayout={(event) => setListHeaderHeight(event.nativeEvent.layout.height)}>{header}</View>
+      ) : null,
+    [header],
+  );
+  const refreshControl = useMemo(
+    () =>
+      onRefresh ? (
+        <RefreshControl refreshing={refreshing ?? false} onRefresh={onRefresh} tintColor={palette.accent} />
+      ) : undefined,
+    [onRefresh, refreshing, palette.accent],
+  );
+  const footer = useMemo(
+    () =>
+      loadingMore ? (
+        <View style={styles.footer}>
+          <ActivityIndicator color={palette.textTertiary} />
+        </View>
+      ) : null,
+    [loadingMore, styles, palette.textTertiary],
+  );
+  const emptyView = useMemo(() => (empty ? <>{empty}</> : null), [empty]);
 
   if (loading) {
     return (
@@ -200,43 +270,53 @@ export function PhotoGrid({
     );
   }
 
+  const maxOffset = Math.max(0, contentHeight - viewportHeight);
+  const showScrubber = rows.length > 0 && viewportHeight > 0 && contentHeight > viewportHeight * SCRUBBER_MIN_SCREENS;
+
   return (
-    <GestureDetector gesture={pinch}>
-      <View style={styles.fill} collapsable={false}>
-        <FlatList
-          data={sections}
-          keyExtractor={(section, index) => `${section.label}-${index}`}
-          ListHeaderComponent={header ? <>{header}</> : null}
-          refreshControl={
-            onRefresh ? (
-              <RefreshControl
-                refreshing={refreshing ?? false}
-                onRefresh={onRefresh}
-                tintColor={palette.accent}
-              />
-            ) : undefined
-          }
-          onEndReached={onEndReached}
-          onEndReachedThreshold={1.2}
-          ListEmptyComponent={empty ? <>{empty}</> : null}
-          ListFooterComponent={
-            loadingMore ? (
-              <View style={styles.footer}>
-                <ActivityIndicator color={palette.textTertiary} />
-              </View>
-            ) : null
-          }
-          renderItem={({ item }) => (
-            <View style={styles.section}>
-              {item.label.length > 0 && <Text style={styles.sectionTitle}>{item.label}</Text>}
-              <View style={styles.grid}>{item.assets.map(renderTile)}</View>
-            </View>
-          )}
+    <View style={styles.fill}>
+      <GestureDetector gesture={pinch}>
+        <View style={styles.fill} collapsable={false}>
+          <FlatList
+            ref={listRef}
+            data={rows}
+            keyExtractor={rowKey}
+            renderItem={renderItem}
+            getItemLayout={getItemLayout}
+            ListHeaderComponent={listHeader}
+            ListEmptyComponent={emptyView}
+            ListFooterComponent={footer}
+            refreshControl={refreshControl}
+            onEndReached={onEndReached}
+            onEndReachedThreshold={1.5}
+            onScroll={onScroll}
+            scrollEventThrottle={32}
+            onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
+            onContentSizeChange={(_w, height) => setContentHeight(height)}
+            initialNumToRender={Math.ceil(900 / rowHeight) + 4}
+            maxToRenderPerBatch={8}
+            windowSize={9}
+            // Android's default clips off-screen rows by detaching them, which
+            // is known to leave images blank when they come back.
+            removeClippedSubviews={false}
+            showsVerticalScrollIndicator={!showScrubber}
+          />
+        </View>
+      </GestureDetector>
+
+      {showScrubber && (
+        <GridScrubber
+          subscribe={subscribeToScroll}
+          maxOffset={maxOffset}
+          labelAt={labelAt}
+          onScrub={scrubTo}
         />
-      </View>
-    </GestureDetector>
+      )}
+    </View>
   );
 }
+
+const rowKey = (row: GridRow<Asset>) => row.key;
 
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
@@ -247,16 +327,19 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       backgroundColor: p.surfaceBase,
       paddingVertical: spacing.xxl,
     },
-    section: { marginBottom: spacing.lg },
-    sectionTitle: {
+    fill: { flex: 1 },
+    header: {
+      height: HEADER_HEIGHT,
+      justifyContent: 'flex-end',
       paddingHorizontal: spacing.md,
-      paddingVertical: spacing.sm,
+      paddingBottom: spacing.sm,
+    },
+    headerText: {
       fontSize: fontSize.md,
       fontWeight: '600',
       color: p.textPrimary,
     },
-    fill: { flex: 1 },
-    grid: { flexDirection: 'row', flexWrap: 'wrap' },
+    row: { flexDirection: 'row' },
     tile: { width: '100%', height: '100%', backgroundColor: p.surfaceRaised },
     videoBadge: {
       position: 'absolute',

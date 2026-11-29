@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -11,7 +11,9 @@ import {
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { api, getAccessToken, getServerUrl } from '../../src/lib/api';
+import { api } from '../../src/lib/api';
+import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
+import { mediaSource } from '../../src/lib/mediaSource';
 import { getStats, type BackupStats } from '../../src/lib/backup';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
@@ -34,15 +36,7 @@ export default function LibraryScreen() {
   const [backup, setBackup] = useState<BackupStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [base, setBase] = useState<string | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-
-  useEffect(() => {
-    void (async () => {
-      setBase(await getServerUrl());
-      setToken(await getAccessToken());
-    })();
-  }, [user]);
+  const auth = useMediaAuth();
 
   const load = useCallback(async () => {
     const [peopleResult, statsResult] = await Promise.allSettled([api.people(), getStats()]);
@@ -97,9 +91,10 @@ export default function LibraryScreen() {
                 onPress={() => router.push(`/person/${person.id}`)}
               >
                 <View style={styles.avatar}>
-                  {person.coverFaceId && base && token ? (
+                  {person.coverFaceId && auth ? (
                     <Image
-                      source={{ uri: `${base}/api/people/faces/${person.coverFaceId}/thumbnail?token=${token}` }}
+                      source={mediaSource(auth, `/people/faces/${person.coverFaceId}/thumbnail`)}
+                      onError={retryMediaAuth}
                       style={styles.avatarImage}
                       contentFit="cover"
                       transition={160}

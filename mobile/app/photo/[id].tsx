@@ -11,12 +11,14 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Image } from 'expo-image';
+import { Image, type ImageSource } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { api, getAccessToken, getServerUrl } from '../../src/lib/api';
+import { api } from '../../src/lib/api';
+import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
+import { mediaQueryUrl, mediaSource } from '../../src/lib/mediaSource';
 import { getViewerAssets, indexOfAsset } from '../../src/lib/viewer';
 import { Scrim } from '../../src/components/Scrim';
 import { useSession } from '../../src/lib/session';
@@ -60,12 +62,15 @@ function VideoPage({
   height,
 }: {
   uri: string;
-  poster: string;
+  poster: ImageSource | undefined;
   isActive: boolean;
   width: number;
   height: number;
 }) {
-  const player = useVideoPlayer(uri, (instance) => {
+  // The address it started with, so a token refresh mid-video does not hand
+  // the player a new source and restart playback from the beginning.
+  const [source] = useState(uri);
+  const player = useVideoPlayer(source, (instance) => {
     instance.loop = false;
   });
 
@@ -79,7 +84,7 @@ function VideoPage({
       {/* Behind the player so the frame is filled while the stream buffers,
           instead of a black rectangle. */}
       <Image
-        source={{ uri: poster }}
+        source={poster}
         style={StyleSheet.absoluteFill}
         contentFit="contain"
         cachePolicy="memory-disk"
@@ -110,8 +115,7 @@ export default function PhotoScreen() {
   );
   const [index, setIndex] = useState(() => Math.max(0, indexOfAsset(id)));
   const [error, setError] = useState<string | null>(null);
-  const [base, setBase] = useState<string | null>(null);
-  const [token, setToken] = useState<string | null>(null);
+  const auth = useMediaAuth();
 
   /**
    * Chrome and the info sheet are overlays, never layout.
@@ -141,13 +145,6 @@ export default function PhotoScreen() {
       useNativeDriver: true,
     }).start();
   }, [infoOpen, sheet]);
-
-  useEffect(() => {
-    void (async () => {
-      setBase(await getServerUrl());
-      setToken(await getAccessToken());
-    })();
-  }, []);
 
   useEffect(() => {
     if (assets.length > 0) return;
@@ -233,7 +230,7 @@ export default function PhotoScreen() {
     );
   }
 
-  if (!asset || !base || !token) {
+  if (!asset || !auth) {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={palette.accent} />
@@ -259,12 +256,12 @@ export default function PhotoScreen() {
         windowSize={3}
         maxToRenderPerBatch={3}
         renderItem={({ item, index: itemIndex }) => {
-          const preview = `${base}/api/assets/${item.id}/preview?token=${token}&v=${item.updatedAt}`;
+          const preview = mediaSource(auth, `/assets/${item.id}/preview`, item.updatedAt);
 
           if (item.type === 'video') {
             return (
               <VideoPage
-                uri={`${base}/api/assets/${item.id}/original?token=${token}`}
+                uri={mediaQueryUrl(auth, `/assets/${item.id}/original`) ?? ''}
                 poster={preview}
                 isActive={itemIndex === index}
                 width={width}
@@ -279,7 +276,8 @@ export default function PhotoScreen() {
               style={{ width, height }}
             >
               <Image
-                source={{ uri: preview }}
+                source={preview}
+                onError={retryMediaAuth}
                 style={{ width, height }}
                 contentFit="contain"
                 transition={140}

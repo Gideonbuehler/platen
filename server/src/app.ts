@@ -121,7 +121,11 @@ export async function buildApp(
     max: 600,
     timeWindow: '1 minute',
     // Media requests are numerous and cheap; only throttle the mutating API.
-    allowList: (request) => request.method === 'GET' && request.url.includes('/thumbnail'),
+    // Previews count too: large grid tiles load them, and a fast scroll would
+    // otherwise run into the limit and leave tiles blank.
+    allowList: (request) =>
+      request.method === 'GET' &&
+      (request.url.includes('/thumbnail') || request.url.includes('/preview')),
   });
 
   await app.register(multipart, {
