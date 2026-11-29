@@ -16,6 +16,8 @@ import type {
   ServerSettingValue,
   ServerSettingsResponse,
   ServerStats,
+  TwoFactorSetup,
+  TwoFactorStatus,
   ShareLink,
   TimelineBucket,
   UploadCheckResponse,
@@ -285,6 +287,13 @@ export const api = {
   deleteUser: (id: string) => request<void>(`/server/users/${id}`, { method: 'DELETE', raw: true }),
   reindex: (what: 'thumbnails' | 'metadata' | 'embeddings') =>
     request<{ queued: number }>('/server/jobs/reindex', { method: 'POST', body: { what } }),
+  twoFactorStatus: () => request<TwoFactorStatus>('/auth/2fa'),
+  twoFactorSetup: (password: string) =>
+    request<TwoFactorSetup>('/auth/2fa/setup', { method: 'POST', body: { password } }),
+  twoFactorEnable: (code: string) =>
+    request<{ recoveryCodes: string[] }>('/auth/2fa/enable', { method: 'POST', body: { code } }),
+  twoFactorDisable: (password: string, code: string) =>
+    request<void>('/auth/2fa/disable', { method: 'POST', body: { password, code }, raw: true }),
   serverSettings: () => request<ServerSettingsResponse>('/server/settings'),
   updateServerSettings: (values: Record<string, ServerSettingValue | null>) =>
     request<ServerSettingsResponse>('/server/settings', { method: 'PATCH', body: { values } }),
@@ -298,11 +307,11 @@ export const api = {
     request<{ requeued: number }>('/server/jobs/retry', { method: 'POST', body: { type } }),
 
   // --- auth ---
-  async login(email: string, password: string): Promise<User> {
+  async login(email: string, password: string, code?: string): Promise<User> {
     const result = await request<AuthResponse>('/auth/login', {
       method: 'POST',
       anonymous: true,
-      body: { email, password, deviceName: navigator.userAgent.slice(0, 100) },
+      body: { email, password, code: code || undefined, deviceName: navigator.userAgent.slice(0, 100) },
     });
     writeAuth(result);
     announce(true);

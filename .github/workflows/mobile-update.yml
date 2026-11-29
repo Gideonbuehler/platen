@@ -1,0 +1,78 @@
+name: Mobile update
+
+# Publishes the phone app's JavaScript as an over-the-air update after CI
+# passes on main, so installed apps pick it up by themselves: the app checks
+# when it opens and switches to the new version the next time it starts.
+#
+# Needs an EXPO_TOKEN repository secret (expo.dev > Account settings > Access
+# tokens). Without one the job only leaves a note and does nothing.
+#
+# An update reaches only builds with the same native code: the runtime
+# version is a fingerprint of it. A change that needs a new build (a new
+# native module, a permission) publishes an update no installed app takes
+# until you make that build, so nothing ever runs against the wrong native
+# code.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: mobile-update
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    name: Publish phone app update
+    # Only a green CI run for a push to this repository's main.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+
+    steps:
+      - name: Without an Expo token
+        if: env.EXPO_TOKEN == ''
+        run: echo "::notice::Add an EXPO_TOKEN repository secret to publish phone app updates automatically."
+
+      - uses: actions/checkout@v4
+        if: env.EXPO_TOKEN != ''
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 2
+
+      # A merge that touched nothing in mobile/ has nothing to publish.
+      - name: Did the app change?
+        id: changed
+        if: env.EXPO_TOKEN != ''
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || ! git diff --quiet HEAD~1 HEAD -- mobile; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: env.EXPO_TOKEN != '' && steps.changed.outputs.app == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install
+        if: env.EXPO_TOKEN != '' && steps.changed.outputs.app == 'true'
+        working-directory: mobile
+        run: npm ci
+
+      # The "preview" channel is what `eas build --profile preview` installs.
+      - name: Publish
+        if: env.EXPO_TOKEN != '' && steps.changed.outputs.app == 'true'
+        working-directory: mobile
+        run: npx --yes eas-cli@27 update --branch preview --message "$(git log -1 --format=%s)" --non-interactive

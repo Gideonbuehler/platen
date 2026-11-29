@@ -38,6 +38,8 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** The server's machine-readable error, e.g. "two_factor_required". */
+    public code?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -201,12 +203,15 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   if (!response.ok) {
     let message = `Request failed (${response.status}).`;
+    let code: string | undefined;
     try {
-      message = ((await response.json()) as { message?: string }).message ?? message;
+      const body = (await response.json()) as { message?: string; error?: string };
+      message = body.message ?? message;
+      code = body.error;
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, code);
   }
 
   if (options.raw || response.status === 204) return undefined as T;
@@ -238,11 +243,12 @@ export const api = {
   serverInfo: (baseUrl?: string) =>
     request<ServerInfo>('/server/info', { anonymous: true, baseUrl }),
 
-  async login(email: string, password: string, deviceName: string): Promise<User> {
+  /** `code`: the authenticator or recovery code, for accounts with two-step sign-in. */
+  async login(email: string, password: string, deviceName: string, code?: string): Promise<User> {
     const result = await request<AuthResponse>('/auth/login', {
       method: 'POST',
       anonymous: true,
-      body: { email, password, deviceName },
+      body: { email, password, deviceName, code: code || undefined },
     });
     await writeTokens(result);
     return result.user;

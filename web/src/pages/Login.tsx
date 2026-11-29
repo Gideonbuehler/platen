@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { IconLogo, IconSpinner } from '../components/Icons';
 import { useAuth } from '../hooks/useAuth';
+import { ApiRequestError } from '../lib/api';
 import './Login.css';
 
 export function LoginPage() {
@@ -15,6 +16,9 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // Shown once the server says this account uses two-step sign-in.
+  const [needsCode, setNeedsCode] = useState(false);
+  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
 
   const isRegister = onboarding || mode === 'register';
@@ -26,8 +30,13 @@ export function LoginPage() {
 
     try {
       if (isRegister) await register(email, password, name);
-      else await login(email, password);
+      else await login(email, password, needsCode ? code : undefined);
     } catch (err) {
+      if (err instanceof ApiRequestError && err.code === 'two_factor_required') {
+        setNeedsCode(true);
+        setError(null);
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
       setBusy(false);
@@ -99,6 +108,28 @@ export function LoginPage() {
             />
             {isRegister && <p className="login-hint">At least 8 characters.</p>}
           </div>
+
+          {needsCode && !isRegister && (
+            <div>
+              <label className="label" htmlFor="code">
+                Authenticator code
+              </label>
+              <input
+                id="code"
+                className="input"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="123456"
+                autoFocus
+                required
+              />
+              <p className="login-hint">
+                From your authenticator app. Lost your phone? Use one of your recovery codes.
+              </p>
+            </div>
+          )}
 
           {error && (
             <div className="login-error" role="alert">

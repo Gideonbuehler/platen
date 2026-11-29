@@ -412,6 +412,7 @@ function fixedSettings(): FixedServerSetting[] {
     { key: 'THUMBS_PATH', label: 'Thumbnails', value: config.THUMBS_PATH, description: mapping },
     { key: 'UPLOAD_TMP_PATH', label: 'Upload temp', value: config.UPLOAD_TMP_PATH, description: mapping },
     { key: 'EXTERNAL_ROOT', label: 'External libraries', value: config.EXTERNAL_ROOT, description: mapping },
+    { key: 'DB_BACKUP_PATH', label: 'Database backups (read-only)', value: config.DB_BACKUP_PATH, description: mapping },
     {
       key: 'DATABASE_URL',
       label: 'Database',

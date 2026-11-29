@@ -104,6 +104,7 @@ pair /data/thumbs "$(path THUMBS_PATH ./data/thumbs)"
 pair /data/tmp "$(path UPLOAD_TMP_PATH ./data/tmp)"
 pair /data/ml-cache "$(path ML_CACHE_PATH ./data/ml-cache)"
 pair /data/external "$(path EXTERNAL_PATH ./data/external)"
+pair /data/db-backups "$(path DB_BACKUP_PATH ./data/db-backups)"
 pair DATABASE_URL "postgres://platen:${POSTGRES_PASSWORD}@${BRIDGE_IP}:${DB_PORT}/platen"
 pair JWT_SECRET "$JWT_SECRET"
 pair PUBLIC_URL "$(get PUBLIC_URL http://localhost:2283)"
@@ -180,8 +181,8 @@ compose() {
   docker compose -f "$DIR/docker-compose.yml" -f "$DIR/docker-compose.unraid.yml" ${PROJECT:+-p "$PROJECT"} "$@"
 }
 
-echo "Restarting platen-db and platen-redis, published on $BRIDGE_IP..."
-compose up -d platen-db platen-redis
+echo "Restarting platen-db and platen-redis, published on $BRIDGE_IP, and the nightly backups..."
+compose up -d platen-db platen-redis platen-db-backup
 
 # --- 3. check the app will be able to reach the database ------------------------------
 if docker run --rm --network bridge pgvector/pgvector:pg17 \
@@ -214,5 +215,5 @@ Done. Now, in the Unraid web UI:
 
 From then on, update Platen from the Docker tab: Check for Updates, then
 apply update. If you ever need to start the database and cache by hand:
-  docker compose -f $DIR/docker-compose.yml -f $DIR/docker-compose.unraid.yml up -d platen-db platen-redis
+  docker compose -f $DIR/docker-compose.yml -f $DIR/docker-compose.unraid.yml up -d platen-db platen-redis platen-db-backup
 EOF

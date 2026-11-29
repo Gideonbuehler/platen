@@ -24,6 +24,10 @@ export interface UseZoomPanResult {
   state: ZoomState;
   isZoomed: boolean;
   reset: () => void;
+  /** Zoom about the centre of the frame, for buttons and keys. */
+  zoomIn: () => void;
+  zoomOut: () => void;
+  canZoomIn: boolean;
   /** Attach to the element that should receive gestures. */
   handlers: {
     onWheel: (event: React.WheelEvent) => void;
@@ -207,10 +211,25 @@ export function useZoomPan(containerRef: React.RefObject<HTMLElement | null>): U
     return () => element.removeEventListener('wheel', nativeWheel);
   }, [containerRef]);
 
+  const zoomCentre = useCallback(
+    (factor: number) => {
+      const element = containerRef.current;
+      if (!element) return;
+      const rect = element.getBoundingClientRect();
+      zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, factor);
+    },
+    [containerRef, zoomAt],
+  );
+  const zoomIn = useCallback(() => zoomCentre(1.5), [zoomCentre]);
+  const zoomOut = useCallback(() => zoomCentre(1 / 1.5), [zoomCentre]);
+
   return {
     state,
     isZoomed: state.scale > 1.01,
     reset,
+    zoomIn,
+    zoomOut,
+    canZoomIn: state.scale < MAX_SCALE,
     panning,
     handlers: { onWheel, onPointerDown, onDoubleClick },
   };

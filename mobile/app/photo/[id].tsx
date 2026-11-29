@@ -19,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '../../src/lib/api';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaQueryUrl, mediaSource } from '../../src/lib/mediaSource';
+import { ZoomableImage } from '../../src/components/ZoomableImage';
 import { getViewerAssets, indexOfAsset } from '../../src/lib/viewer';
 import { Scrim } from '../../src/components/Scrim';
 import { useSession } from '../../src/lib/session';
@@ -125,6 +126,9 @@ export default function PhotoScreen() {
    * Media now fills the screen and everything else floats above it.
    */
   const [chromeVisible, setChromeVisible] = useState(true);
+  // While a photo is zoomed in, a drag pans it instead of paging.
+  const [zoomed, setZoomed] = useState(false);
+  const toggleChrome = useCallback(() => setChromeVisible((v) => !v), []);
   const [infoOpen, setInfoOpen] = useState(false);
 
   const chrome = useRef(new Animated.Value(1)).current;
@@ -248,6 +252,7 @@ export default function PhotoScreen() {
         keyExtractor={(item) => item.id}
         horizontal
         pagingEnabled
+        scrollEnabled={!zoomed}
         showsHorizontalScrollIndicator={false}
         initialScrollIndex={index}
         getItemLayout={getItemLayout}
@@ -271,20 +276,16 @@ export default function PhotoScreen() {
           }
 
           return (
-            <Pressable
-              onPress={() => setChromeVisible((v) => !v)}
-              style={{ width, height }}
-            >
-              <Image
-                source={preview}
-                onError={retryMediaAuth}
-                style={{ width, height }}
-                contentFit="contain"
-                transition={140}
-                cachePolicy="memory-disk"
-                recyclingKey={item.id}
-              />
-            </Pressable>
+            <ZoomableImage
+              source={preview}
+              width={width}
+              height={height}
+              active={itemIndex === index}
+              recyclingKey={item.id}
+              onTap={toggleChrome}
+              onZoomedChange={setZoomed}
+              onError={retryMediaAuth}
+            />
           );
         }}
       />

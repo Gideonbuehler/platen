@@ -113,6 +113,12 @@ export const schema = z.object({
    */
   REDIS_MAX_VALUE_BYTES: z.coerce.number().int().positive().default(512 * 1024),
 
+  /**
+   * Where the platen-db-backup container's dumps are mapped, read-only, so
+   * Settings can show the last one. Platen never writes here.
+   */
+  DB_BACKUP_PATH: z.string().default('/data/db-backups'),
+
   /** Days a trashed asset survives before the purge job deletes the bytes. */
   TRASH_RETENTION_DAYS: z.coerce.number().int().min(1).default(30),
 

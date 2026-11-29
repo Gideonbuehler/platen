@@ -148,11 +148,11 @@ can reach and the rest of your LAN cannot.
 
 From then on: **Check for Updates**, then **apply update**. The database and
 cache stay in compose and rarely need updating. If you ever start them by hand,
-include the override, and name the two services so compose does not try to
-start a second app container:
+include the override, and name the services so compose does not try to start a
+second app container:
 
 ```bash
-docker compose -f docker/docker-compose.yml -f docker/docker-compose.unraid.yml up -d platen-db platen-redis
+docker compose -f docker/docker-compose.yml -f docker/docker-compose.unraid.yml up -d platen-db platen-redis platen-db-backup
 ```
 
 **From the command line,** if you keep everything in compose:
@@ -196,6 +196,21 @@ installable APK:
 npx eas build --profile preview --platform android
 ```
 
+**After that, updates arrive by themselves.** The app checks for a new version
+each time it opens and switches to it the next time it starts (Settings → Check
+for updates does it on demand). To publish one by hand:
+
+```bash
+npx eas update --branch preview --message "What changed"
+```
+
+To publish automatically, add an `EXPO_TOKEN` repository secret on GitHub
+(expo.dev → Account settings → Access tokens): every merge to `main` that
+touches `mobile/` and passes CI then publishes itself
+(`.github/workflows/mobile-update.yml`). An update only reaches builds with the
+same native code, so a change that adds a native module still needs a new
+`eas build`; until then installed apps simply keep the version they have.
+
 **Locally.** `npx expo run:android` needs a full Android toolchain. Android
 Studio alone is not enough — an older SDK will fail with
 `SDK location not found` or a missing platform. You need:
@@ -205,7 +220,7 @@ Studio alone is not enough — an older SDK will fail with
 | JDK | 17 or 21 | React Native 0.76 |
 | SDK Platform | **android-35** | `compileSdkVersion` |
 | Build-Tools | **35.0.0** | |
-| NDK | **26.1.10909125** | New Architecture compiles C++ |
+| NDK | **26.1.10909125** | Native modules compile C++ |
 
 Install them from Android Studio's **SDK Manager** (tick *Show Package
 Details* to pick exact versions). Then point Gradle at the SDK by creating
@@ -251,6 +266,12 @@ backup run; the widgets never talk to the server themselves. They are native
 code, so they need a fresh build (`npx expo prebuild --clean`, or an EAS build),
 not just a JavaScript update.
 
+The app runs on React Native's older architecture for now
+(`"newArchEnabled": false` in `app.json`). The widget library's release for
+this Expo version starts its background drawing with the old architecture's
+API, so under the new one Android never drew the widgets and they showed up
+transparent. Its newer releases fix that but need Expo 54.
+
 iOS needs two things from your Apple developer account before it will build:
 add your Team ID to `mobile/app.json` as `expo.ios.appleTeamId`, and allow the
 App Group `group.com.platen.app` for the app's bundle ID (EAS Build can set
@@ -270,6 +291,19 @@ Anyone claiming a continuous iOS background uploader is working around this the
 same way — with a foreground sync.
 
 ---
+
+## Signing in
+
+Each person signs in with an email and password. **Settings → Two-step
+sign-in** adds a code from an authenticator app (Google Authenticator,
+1Password, Authy and so on): scan the QR code, type the code it shows, and save
+the ten recovery codes it gives you. Each recovery code signs you in once
+without your phone. If someone loses both, an administrator can switch it off
+for them under **Settings → People → Reset two-step**. Worth turning on if
+Platen is reachable from outside your home.
+
+Two-step sign-in is set up on the web; the phone app asks for the code when you
+sign in.
 
 ## Configuration
 
@@ -453,9 +487,32 @@ forward is safer for a system holding irreplaceable data.
 Platen is where your photos live, so it needs a backup of its own:
 
 - `/data/library` — the originals. Irreplaceable.
-- The Postgres volume — albums, favourites, share links, EXIF, users.
-  `docker exec platen-db pg_dump -U platen platen | gzip > platen.sql.gz`
+- The database — accounts, albums, favourites, people's names, share links,
+  two-step sign-in and settings. Backed up for you every night (below).
 - `/data/thumbs` — skip it. Regenerable in one click.
+
+### Nightly database backups
+
+The `platen-db-backup` container writes a compressed copy of the database to
+`DB_BACKUP_PATH` (in `docker/.env`; put it on the array). It makes one when it
+starts if there is none from the last day, then one every night at
+`DB_BACKUP_HOUR` (3am by default, in the container's `TZ`), and keeps the newest
+`DB_BACKUP_KEEP` (14). It uses the database's own image, so the dump always
+matches the server version. **Settings → Library recovery** shows the latest
+backup, or the error if the last one failed. Logs: `docker logs platen-db-backup`.
+
+Existing installs: after `git pull`, start it with
+`docker compose -f docker/docker-compose.yml up -d platen-db-backup` (add
+`-f docker/docker-compose.unraid.yml` if you switched to the Unraid template).
+
+To restore one, stop Platen, then:
+
+```bash
+docker stop platen
+docker cp /mnt/user/backups/platen-db/platen-2026-11-29_030000.dump platen-db:/tmp/restore.dump
+docker exec platen-db pg_restore -U platen -d platen --clean --if-exists /tmp/restore.dump
+docker start platen
+```
 
 ### If you lose the database
 

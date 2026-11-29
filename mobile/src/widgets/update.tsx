@@ -39,7 +39,9 @@ let inFlight: Promise<void> | null = null;
 export function refreshWidgets(options: { newPhoto?: boolean } = {}): Promise<void> {
   if (!inFlight) {
     inFlight = run(options)
-      .catch(() => {})
+      // Never thrown to the caller, but logged: a widget that silently stays
+      // blank is the hardest kind of bug to chase on a phone.
+      .catch((err: unknown) => console.warn('Platen widgets: refresh failed', err))
       .finally(() => {
         inFlight = null;
       });
@@ -152,11 +154,13 @@ async function publish(snapshot: WidgetSnapshot): Promise<void> {
     await Promise.all([
       requestWidgetUpdate({
         widgetName: PHOTO_WIDGET,
-        renderWidget: (info) => <PhotoWidget snapshot={snapshot} width={info.width} height={info.height} />,
+        renderWidget: (info) => (
+          <PhotoWidget snapshot={snapshot} width={info.width || 160} height={info.height || 160} />
+        ),
       }),
       requestWidgetUpdate({
         widgetName: BACKUP_WIDGET,
-        renderWidget: (info) => <BackupWidget snapshot={snapshot} width={info.width} />,
+        renderWidget: (info) => <BackupWidget snapshot={snapshot} width={info.width || 250} />,
       }),
     ]);
     return;

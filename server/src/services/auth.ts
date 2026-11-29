@@ -159,6 +159,7 @@ export interface UserRow {
   is_admin: boolean;
   quota_bytes: string | null;
   created_at: Date;
+  totp_enabled?: boolean;
 }
 
 export async function toUserDto(row: UserRow): Promise<User> {
@@ -174,5 +175,6 @@ export async function toUserDto(row: UserRow): Promise<User> {
     quotaBytes: row.quota_bytes === null ? null : Number(row.quota_bytes),
     usageBytes: Number(usage?.total ?? 0),
     createdAt: row.created_at.toISOString(),
+    twoFactorEnabled: row.totp_enabled === true,
   };
 }

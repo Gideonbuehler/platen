@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { api, normaliseServerUrl, setServerUrl } from '../src/lib/api';
+import { api, ApiError, normaliseServerUrl, setServerUrl } from '../src/lib/api';
 import { deviceLabel, useSession } from '../src/lib/session';
 import { fontSize, radius, spacing } from '../src/lib/theme';
 import type { ServerInfo } from '../src/types';
@@ -37,6 +37,9 @@ export default function LoginScreen() {
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Shown once the server says this account uses two-step sign-in.
+  const [needsCode, setNeedsCode] = useState(false);
+  const [code, setCode] = useState('');
 
   const styles = makeStyles(palette);
 
@@ -62,9 +65,13 @@ export default function LoginScreen() {
     try {
       const user = info?.needsOnboarding
         ? await api.register(email, password, name, deviceLabel)
-        : await api.login(email, password, deviceLabel);
+        : await api.login(email, password, deviceLabel, needsCode ? code : undefined);
       await signIn(user);
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'two_factor_required') {
+        setNeedsCode(true);
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Sign in failed.');
     } finally {
       setBusy(false);
@@ -170,6 +177,31 @@ export default function LoginScreen() {
               onSubmitEditing={authenticate}
               editable={!busy}
             />
+
+            {needsCode && (
+              <>
+                <Text style={styles.label}>Authenticator code</Text>
+                <TextInput
+                  style={styles.input}
+                  value={code}
+                  onChangeText={setCode}
+                  placeholder="123456"
+                  placeholderTextColor={palette.textTertiary}
+                  keyboardType="default"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  textContentType="oneTimeCode"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  returnKeyType="go"
+                  onSubmitEditing={authenticate}
+                  editable={!busy}
+                />
+                <Text style={styles.hint}>
+                  From your authenticator app, or one of your recovery codes.
+                </Text>
+              </>
+            )}
 
             {error && <Text style={styles.error}>{error}</Text>}
 

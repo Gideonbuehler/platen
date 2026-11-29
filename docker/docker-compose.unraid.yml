@@ -2,7 +2,7 @@
 # tab can update it (set up by docker/unraid-template.sh), and only the
 # database and cache run from compose.
 #
-#   docker compose -f docker-compose.yml -f docker-compose.unraid.yml up -d platen-db platen-redis
+#   docker compose -f docker-compose.yml -f docker-compose.unraid.yml up -d platen-db platen-redis platen-db-backup
 #
 # The template puts the app on Docker's default "bridge" network, like any
 # other Unraid container. Containers there cannot find each other by name, so

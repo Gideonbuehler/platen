@@ -7,7 +7,7 @@
     "orientation": "portrait",
     "scheme": "platen",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
+    "newArchEnabled": false,
     "splash": {
       "image": "./assets/splash-icon.png",
       "backgroundColor": "#0b0b0e",
@@ -133,6 +133,14 @@
       "eas": {
         "projectId": "39b15f2d-2472-49a2-a258-110ae17a3675"
       }
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/39b15f2d-2472-49a2-a258-110ae17a3675",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
     }
   }
 }

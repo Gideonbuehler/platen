@@ -9,8 +9,10 @@ import { auth, requireAdmin, requireAuth } from '../middleware/auth.js';
 import { hashPassword, revokeAllForUser, toUserDto, type UserRow } from '../services/auth.js';
 import { enqueue, enqueueMany, retryFailed, stats as jobStats } from '../jobs/queue.js';
 import { getCacheStatus } from '../services/cache.js';
+import { dbBackupStatus } from '../services/dbBackups.js';
 import { sidecarStatus } from '../services/sidecar.js';
 import { listSettings, updateSettings } from '../services/settings.js';
+import { disable as disableTwoFactor } from '../services/twoFactor.js';
 
 const VERSION = '0.1.0';
 
@@ -72,6 +74,7 @@ export async function serverRoutes(app: FastifyInstance): Promise<void> {
 
     return {
       cache: getCacheStatus(),
+      dbBackups: isAdmin ? await dbBackupStatus(config.DB_BACKUP_PATH) : null,
       users: users?.count ?? 0,
       assets: totals?.assets ?? 0,
       photos: totals?.photos ?? 0,
@@ -101,7 +104,7 @@ export async function serverRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/users', { preHandler: requireAdmin }, async () => {
     const rows = await sql<UserRow[]>`
-      SELECT id, email, name, is_admin, quota_bytes, created_at FROM users ORDER BY created_at
+      SELECT id, email, name, is_admin, quota_bytes, created_at, totp_enabled FROM users ORDER BY created_at
     `;
     return Promise.all(rows.map(toUserDto));
   });
@@ -124,7 +127,7 @@ export async function serverRoutes(app: FastifyInstance): Promise<void> {
     const [row] = await sql<UserRow[]>`
       INSERT INTO users (email, password_hash, name, is_admin, quota_bytes)
       VALUES (${body.email}, ${await hashPassword(body.password)}, ${body.name}, ${body.isAdmin}, ${body.quotaBytes})
-      RETURNING id, email, name, is_admin, quota_bytes, created_at
+      RETURNING id, email, name, is_admin, quota_bytes, created_at, totp_enabled
     `;
     return reply.code(201).send(await toUserDto(row!));
   });
@@ -137,6 +140,8 @@ export async function serverRoutes(app: FastifyInstance): Promise<void> {
         isAdmin: z.boolean().optional(),
         quotaBytes: z.number().int().positive().nullable().optional(),
         password: z.string().min(8).optional(),
+        /** For someone who has lost both their phone and their recovery codes. */
+        disableTwoFactor: z.literal(true).optional(),
       })
       .parse(request.body);
 
@@ -159,13 +164,15 @@ export async function serverRoutes(app: FastifyInstance): Promise<void> {
       await revokeAllForUser(id);
     }
 
+    if (body.disableTwoFactor) await disableTwoFactor(id);
+
     const [row] = await sql<UserRow[]>`
       UPDATE users SET
         name        = COALESCE(${body.name ?? null}, name),
         is_admin    = COALESCE(${body.isAdmin ?? null}, is_admin),
         quota_bytes = ${body.quotaBytes === undefined ? sql`quota_bytes` : body.quotaBytes}
       WHERE id = ${id}
-      RETURNING id, email, name, is_admin, quota_bytes, created_at
+      RETURNING id, email, name, is_admin, quota_bytes, created_at, totp_enabled
     `;
     return toUserDto(row!);
   });
