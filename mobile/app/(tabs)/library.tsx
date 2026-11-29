@@ -18,6 +18,7 @@ import { getStats, type BackupStats } from '../../src/lib/backup';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Person } from '../../src/types';
+import { useTabBarSpace } from '../../src/components/GlassTabBar';
 
 /**
  * The hub tab.
@@ -28,6 +29,7 @@ import type { Person } from '../../src/types';
  * mean nobody ever checks.
  */
 export default function LibraryScreen() {
+  const tabBarSpace = useTabBarSpace();
   const { palette, user } = useSession();
   const router = useRouter();
   const styles = makeStyles(palette);
@@ -66,7 +68,7 @@ export default function LibraryScreen() {
   return (
     <ScrollView
       style={styles.root}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: tabBarSpace }]}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}

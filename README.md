@@ -254,12 +254,19 @@ the grid. Both remember the choice on that device.
 
 ### Home-screen widgets
 
-Two widgets, on Android and on iOS 17+:
+On Android and on iOS 17+:
 
 - **Platen photo** shows a photo from this day in past years, or a favourite
   when there is none, and changes every few hours. Tap it to open the photo.
 - **Platen backup** shows how much of the camera roll is backed up, when it
   last ran, and whether it is waiting for Wi-Fi or a charger.
+
+On Android only, for now:
+
+- **Platen memories**, a collage of up to four photos from this day in past
+  years (or favourites), with how long ago across the bottom.
+- **Platen recent**, your four newest photos in a strip; tap one to open it.
+- **Platen library**, how many photos, videos and people, and the space used.
 
 The app prepares what the widgets show whenever it opens and after every
 backup run; the widgets never talk to the server themselves. They are native

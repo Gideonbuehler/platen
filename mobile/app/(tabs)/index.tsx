@@ -6,8 +6,10 @@ import { api } from '../../src/lib/api';
 import { useSession } from '../../src/lib/session';
 import { fontSize, spacing } from '../../src/lib/theme';
 import type { Asset } from '../../src/types';
+import { useTabBarSpace } from '../../src/components/GlassTabBar';
 
 export default function TimelineScreen() {
+  const tabBarSpace = useTabBarSpace();
   const { palette } = useSession();
   const styles = makeStyles(palette);
 
@@ -54,6 +56,7 @@ export default function TimelineScreen() {
       {error && <Text style={styles.error}>{error}</Text>}
 
       <PhotoGrid
+        bottomSpace={tabBarSpace}
         assets={assets}
         loading={loading}
         refreshing={refreshing}

@@ -225,3 +225,21 @@
     box-shadow: none;
   }
 }
+
+/* A resize glides tiles to their new place and size (set for a moment by
+   PhotoGrid when the photo size changes). */
+.photo-grid.is-resizing .grid-tile,
+.photo-grid.is-resizing .grid-section-header {
+  transition:
+    top 320ms var(--ease),
+    left 320ms var(--ease),
+    width 320ms var(--ease),
+    height 320ms var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-grid.is-resizing .grid-tile,
+  .photo-grid.is-resizing .grid-section-header {
+    transition: none;
+  }
+}

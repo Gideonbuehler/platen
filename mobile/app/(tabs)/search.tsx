@@ -14,6 +14,7 @@ import { api } from '../../src/lib/api';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Asset, SearchStatus } from '../../src/types';
+import { useTabBarSpace } from '../../src/components/GlassTabBar';
 
 /** Teaches what semantic search can do; an empty box teaches nothing. */
 const SUGGESTIONS = [
@@ -26,6 +27,7 @@ const SUGGESTIONS = [
 ];
 
 export default function SearchScreen() {
+  const tabBarSpace = useTabBarSpace();
   const { palette } = useSession();
   const styles = makeStyles(palette);
 
@@ -112,7 +114,7 @@ export default function SearchScreen() {
       {error && <Text style={styles.error}>{error}</Text>}
 
       {query.length === 0 ? (
-        <ScrollView contentContainerStyle={styles.suggestions}>
+        <ScrollView contentContainerStyle={[styles.suggestions, { paddingBottom: tabBarSpace }]}>
           <Text style={styles.suggestionsLabel}>Try searching for…</Text>
           <View style={styles.chips}>
             {SUGGESTIONS.map((suggestion) => (
@@ -131,6 +133,7 @@ export default function SearchScreen() {
         </ScrollView>
       ) : (
         <PhotoGrid
+          bottomSpace={tabBarSpace}
           assets={results}
           // Results are ranked by relevance, so grouping them by date would
           // scatter the best matches down the page.

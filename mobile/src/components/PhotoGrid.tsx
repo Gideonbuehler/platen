@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -13,6 +13,13 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Reanimated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { columnsAfterPinch, tileSizeFor, wantsPreview } from '../lib/gridColumns';
@@ -31,6 +38,9 @@ const GAP = 2;
 const HEADER_HEIGHT = 44;
 /** The scrollbar appears once the grid is this many screens long. */
 const SCRUBBER_MIN_SCREENS = 3;
+/** How far a pinch can stretch the grid before letting go. */
+const PINCH_MIN = 0.5;
+const PINCH_MAX = 2.2;
 
 function formatDuration(ms: number): string {
   const total = Math.round(ms / 1000);
@@ -49,6 +59,8 @@ export interface PhotoGridProps {
   header?: React.ReactNode;
   /** Grouped by day by default; off for search results, which are ranked. */
   groupByDate?: boolean;
+  /** Room at the bottom for the floating tab bar, on screens that have one. */
+  bottomSpace?: number;
 }
 
 type Styles = ReturnType<typeof makeStyles>;
@@ -122,6 +134,7 @@ export function PhotoGrid({
   empty,
   header,
   groupByDate = true,
+  bottomSpace = 0,
 }: PhotoGridProps) {
   const { palette } = useSession();
   const router = useRouter();
@@ -160,9 +173,11 @@ export function PhotoGrid({
     },
     [scrollListeners],
   );
+  const scrollOffsetRef = useRef(0);
   const onScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const offset = event.nativeEvent.contentOffset.y;
+      scrollOffsetRef.current = offset;
       scrollListeners.forEach((listener) => listener(offset));
     },
     [scrollListeners],
@@ -178,15 +193,112 @@ export function PhotoGrid({
     [router],
   );
 
-  // Spread two fingers for fewer, bigger photos; pinch for more. Decided once
-  // the fingers lift, so the list is not re-laid out on every frame.
+  // --- pinch to resize ------------------------------------------------------
+  // While the fingers move, the whole grid scales about them on the UI thread,
+  // so it follows the pinch with no re-layout. When they lift, the column
+  // count changes and the new layout starts at exactly the size the old one
+  // was showing, then settles: one continuous motion rather than a snap. The
+  // photo under the fingers stays where it was.
+  const pinchScale = useSharedValue(1);
+  const focalX = useSharedValue(0);
+  const focalY = useSharedValue(0);
+  const viewWidth = useSharedValue(width);
+  const viewHeight = useSharedValue(0);
+  useEffect(() => {
+    viewWidth.value = width;
+  }, [width, viewWidth]);
+
+  const pending = useRef<{
+    assetId: string;
+    /** Where in its row, 0..1, the fingers were. */
+    fraction: number;
+    focal: number;
+    /** On-screen tile size when the fingers lifted. */
+    shownTile: number;
+  } | null>(null);
+
+  const finishPinch = useCallback(
+    (scale: number, focal: number) => {
+      const next = columnsAfterPinch(columns, scale);
+      if (next === columns) {
+        pinchScale.value = withTiming(1, { duration: 200 });
+        return;
+      }
+
+      // The row under the fingers, in the layout being left.
+      const contentY = scrollOffsetRef.current + focal - listHeaderHeight;
+      let index = Math.max(0, rowAt(layout.offsets, contentY));
+      while (rows[index] && rows[index]!.kind !== 'photos') index++;
+      const row = rows[index];
+      if (row && row.kind === 'photos' && row.assets[0]) {
+        const top = layout.offsets[index] ?? 0;
+        pending.current = {
+          assetId: row.assets[0].id,
+          fraction: Math.min(1, Math.max(0, (contentY - top) / rowHeight)),
+          focal,
+          shownTile: tileSize * scale,
+        };
+      } else {
+        pending.current = null;
+        pinchScale.value = withTiming(1, { duration: 200 });
+      }
+      setGridColumns(next);
+    },
+    [columns, rows, layout, listHeaderHeight, rowHeight, tileSize, pinchScale],
+  );
+
+  // After the new column count has laid out: put that photo back under the
+  // fingers, start from the size it was shown at, and settle to the new size.
+  useLayoutEffect(() => {
+    const anchor = pending.current;
+    if (!anchor) return;
+    pending.current = null;
+
+    const index = rows.findIndex(
+      (row) => row.kind === 'photos' && row.assets.some((asset) => asset.id === anchor.assetId),
+    );
+    if (index >= 0) {
+      const top = listHeaderHeight + (layout.offsets[index] ?? 0);
+      const offset = Math.max(0, top + anchor.fraction * rowHeight - anchor.focal);
+      listRef.current?.scrollToOffset({ offset, animated: false });
+    }
+    pinchScale.value = withSequence(
+      withTiming(anchor.shownTile / tileSize, { duration: 0 }),
+      withTiming(1, { duration: 260 }),
+    );
+    // Only a column change should run this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [columns]);
+
   const pinch = useMemo(
     () =>
       Gesture.Pinch()
-        .runOnJS(true)
-        .onEnd((event) => setGridColumns(columnsAfterPinch(columns, event.scale))),
-    [columns],
+        .onStart((event) => {
+          focalX.value = event.focalX;
+          focalY.value = event.focalY;
+        })
+        .onUpdate((event) => {
+          pinchScale.value = Math.min(PINCH_MAX, Math.max(PINCH_MIN, event.scale));
+        })
+        .onEnd(() => {
+          runOnJS(finishPinch)(pinchScale.value, focalY.value);
+        }),
+    [finishPinch, focalX, focalY, pinchScale],
   );
+
+  const pinchStyle = useAnimatedStyle(() => {
+    const dx = focalX.value - viewWidth.value / 2;
+    const dy = focalY.value - viewHeight.value / 2;
+    return {
+      transform: [
+        { translateX: dx },
+        { translateY: dy },
+        { scale: pinchScale.value },
+        { translateX: -dx },
+        { translateY: -dy },
+      ],
+    };
+  });
 
   const getItemLayout = useCallback(
     (_data: ArrayLike<GridRow<Asset>> | null | undefined, index: number) => ({
@@ -276,7 +388,13 @@ export function PhotoGrid({
   return (
     <View style={styles.fill}>
       <GestureDetector gesture={pinch}>
-        <View style={styles.fill} collapsable={false}>
+        <Reanimated.View
+          style={[styles.fill, pinchStyle]}
+          collapsable={false}
+          onLayout={(event) => {
+            viewHeight.value = event.nativeEvent.layout.height;
+          }}
+        >
           <FlatList
             ref={listRef}
             data={rows}
@@ -299,13 +417,15 @@ export function PhotoGrid({
             // Android's default clips off-screen rows by detaching them, which
             // is known to leave images blank when they come back.
             removeClippedSubviews={false}
+            contentContainerStyle={bottomSpace ? { paddingBottom: bottomSpace } : undefined}
             showsVerticalScrollIndicator={!showScrubber}
           />
-        </View>
+        </Reanimated.View>
       </GestureDetector>
 
       {showScrubber && (
         <GridScrubber
+          bottomInset={bottomSpace}
           subscribe={subscribeToScroll}
           maxOffset={maxOffset}
           labelAt={labelAt}

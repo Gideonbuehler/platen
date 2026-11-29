@@ -19,6 +19,7 @@ const HIDE_AFTER_MS = 1500;
 const EDGE = 4;
 
 export function GridScrubber({
+  bottomInset = 0,
   subscribe,
   maxOffset,
   labelAt,
@@ -31,6 +32,8 @@ export function GridScrubber({
   /** The date shown in the bubble for a scroll position. */
   labelAt: (offset: number) => string;
   onScrub: (offset: number) => void;
+  /** Keeps the track above a floating tab bar. */
+  bottomInset?: number;
 }) {
   const { palette } = useSession();
   const styles = makeStyles(palette);
@@ -100,7 +103,7 @@ export function GridScrubber({
 
   return (
     <Animated.View
-      style={[styles.track, { opacity }]}
+      style={[styles.track, { opacity, bottom: spacing.sm + bottomInset }]}
       onLayout={(event) => setTrackHeight(event.nativeEvent.layout.height)}
       pointerEvents="box-none"
     >

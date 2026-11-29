@@ -12,6 +12,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 export const APP_GROUP = 'group.com.platen.app';
 export const PHOTO_WIDGET = 'PlatenPhoto';
 export const BACKUP_WIDGET = 'PlatenBackup';
+export const MEMORIES_WIDGET = 'PlatenMemories';
+export const RECENT_WIDGET = 'PlatenRecent';
+export const STATS_WIDGET = 'PlatenStats';
 
 const KEY = 'platen.widget.snapshot';
 
@@ -38,10 +41,34 @@ export interface WidgetBackup {
   waitingFor: string | null;
 }
 
+/** A small image for the collage and recent widgets, about 300px wide. */
+export interface WidgetThumb {
+  assetId: string;
+  base64: string;
+  width: number;
+  height: number;
+}
+
+export interface WidgetCollage {
+  title: string;
+  photos: WidgetThumb[];
+  slot: number;
+}
+
+export interface WidgetStats {
+  photos: number;
+  videos: number;
+  usageBytes: number;
+  people: number | null;
+}
+
 export interface WidgetSnapshot {
   signedIn: boolean;
   photo: WidgetPhoto | null;
   backup: WidgetBackup | null;
+  collage: WidgetCollage | null;
+  recent: WidgetThumb[];
+  stats: WidgetStats | null;
   updatedAt: string;
 }
 
@@ -49,6 +76,9 @@ export const EMPTY_SNAPSHOT: WidgetSnapshot = {
   signedIn: false,
   photo: null,
   backup: null,
+  collage: null,
+  recent: [],
+  stats: null,
   updatedAt: new Date(0).toISOString(),
 };
 
