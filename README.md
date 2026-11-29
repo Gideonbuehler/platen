@@ -94,6 +94,11 @@ DB_PATH=/mnt/user/appdata/platen/db
 docker compose -f docker/docker-compose.yml up -d
 ```
 
+This pulls the published image, `ghcr.io/gideonbuehler/platen:latest`. To
+build from this checkout instead, add the build override:
+`docker compose -f docker/docker-compose.yml -f docker/docker-compose.build.yml up -d --build`
+(a locally built image cannot be checked for updates).
+
 Open `http://tower.local:2283`. The first account you create becomes the
 administrator. Self-registration is off by default — invite everyone else from
 **Settings → People**.
@@ -104,6 +109,28 @@ else on your shares. Earlier builds ran as root: on the first start after
 upgrading, the container hands the library, thumbnail and temp folders to that
 user. That is a one-off recursive `chown`, so a large library on spinning disks
 can take a few minutes to come up that once.
+
+The compose file labels the containers for Unraid, so the Docker tab shows the
+Platen icon and a **WebUI** entry in the container's menu. Unraid caches icons
+by container name: if an older icon sticks after an update, delete
+`/var/lib/docker/unraid/images/platen-icon.png` and reload the Docker tab.
+
+### Updating
+
+`:latest` is rebuilt every time a change lands on `main` and passes CI, so
+Unraid can tell you when there is something new:
+
+- **Unraid template:** the Docker tab shows *update ready* after **Check for
+  Updates**; click **apply update**.
+- **Compose stack (Compose Manager plugin):** use **Update Stack**, which pulls
+  the new image and recreates the container.
+- **Command line:** `docker compose -f docker/docker-compose.yml pull && docker compose -f docker/docker-compose.yml up -d`
+  (or `npm run docker:update`).
+
+Database migrations run by themselves when the new version starts, and your
+photos, thumbnails and settings live in the mapped folders, so updating never
+touches them. To stay on a fixed version instead, set `PLATEN_TAG` in
+`docker/.env` (for example `0.2`).
 
 > Prefer the Unraid UI? `docker/platen.unraid.xml` is a Community
 > Applications template for the app container. You still need a
@@ -171,6 +198,31 @@ answer.
 Search falls back to filenames and camera details when the server has
 `ENABLE_ML=false`, so the tab is never simply dead.
 
+**Photo size.** Pinch any photo grid to show fewer, bigger photos or more,
+smaller ones (2 to 6 per row), or set it under **Settings → Photos per row**.
+On the web, use the size slider above the timeline or pinch / Ctrl+scroll over
+the grid. Both remember the choice on that device.
+
+### Home-screen widgets
+
+Two widgets, on Android and on iOS 17+:
+
+- **Platen photo** shows a photo from this day in past years, or a favourite
+  when there is none, and changes every few hours. Tap it to open the photo.
+- **Platen backup** shows how much of the camera roll is backed up, when it
+  last ran, and whether it is waiting for Wi-Fi or a charger.
+
+The app prepares what the widgets show whenever it opens and after every
+backup run; the widgets never talk to the server themselves. They are native
+code, so they need a fresh build (`npx expo prebuild --clean`, or an EAS build),
+not just a JavaScript update.
+
+iOS needs two things from your Apple developer account before it will build:
+add your Team ID to `mobile/app.json` as `expo.ios.appleTeamId`, and allow the
+App Group `group.com.platen.app` for the app's bundle ID (EAS Build can set
+this up when it creates the provisioning profiles). The widget lives in
+`mobile/targets/widget/`.
+
 ### How reliable is background backup, honestly?
 
 - **Android** — genuinely automatic. Backup runs on a periodic WorkManager job,
@@ -186,6 +238,15 @@ same way — with a foreground sync.
 ---
 
 ## Configuration
+
+Most of these can also be changed while Platen is running, from **Settings →
+Server** on the web or **Settings → Server settings** in the app (admins only).
+A value saved there is stored in the database and wins over the container's
+environment variable; **Reset** goes back to the container's value. Trusted
+proxies and the search model are read once at startup, so those two take effect
+after a container restart. Secrets, the database URL, ports, path mappings and
+`PUID`/`PGID` stay on the container, since the server needs them before it can
+read anything else.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -392,9 +453,10 @@ detection and name the groups again. The tool prints the old names to work from.
 
 ## Branding
 
-The mark is a split P: a bar for the plate and a separate frame for the film
-pressed against it, with a 3:2 opening, the proportions of a 35mm frame. Every
-icon (app, adaptive, themed, splash, favicon, the Unraid template's) is
+The mark is a small illustration: three instant-film prints fanned on a violet
+ground, the front one holding a sun over two ranges of hills, with soft
+shadows for depth. Every icon (app, adaptive, themed, splash, favicon, the
+in-app logo, the Unraid template's) and the Android widget-picker previews are
 generated from one set of coordinates in `branding/render.mjs`:
 
 ```bash
@@ -402,7 +464,7 @@ npm run brand
 ```
 
 Change the geometry there and regenerate rather than editing the PNGs. The web
-logo in `web/src/components/Icons.tsx` carries a copy of the same path.
+app's logo shows the generated `web/public/favicon.svg`, so it follows along.
 
 ## Licence
 
@@ -410,13 +472,23 @@ MIT. See [LICENSE](LICENSE).
 
 ## Releases
 
-Images are published to the GitHub Container Registry when a `v*` tag is
-pushed:
+Images are published to the GitHub Container Registry by
+`.github/workflows/release.yml`:
+
+| Tag | Published when | Use it for |
+| --- | --- | --- |
+| `latest` | a commit on `main` passes CI | following along; what Unraid checks for updates |
+| `sha-<commit>` | the same | going back to one exact build |
+| `X.Y.Z`, `X.Y` | a `v*` tag is pushed (`git tag v0.2.0 && git push origin v0.2.0`) | pinning a version |
 
 ```bash
 docker pull ghcr.io/gideonbuehler/platen:latest
 ```
 
-Each release also publishes `X.Y.Z` and `X.Y`, so pinning to a minor version
-picks up patches without ever jumping a minor version unasked. Builds are
+Tags never move `latest`, which always follows `main`. Builds are
 `linux/amd64` only, which is what Unraid runs.
+
+The package has to be **public** for Unraid to check it without signing in.
+GitHub makes new container packages private, so after the first publish go to
+your profile → **Packages** → **platen** → **Package settings** → **Change
+visibility** → **Public**.

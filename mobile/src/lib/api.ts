@@ -13,6 +13,8 @@ import type {
   SearchHit,
   SearchStatus,
   ServerInfo,
+  ServerSettingValue,
+  ServerSettingsResponse,
   User,
 } from '../types';
 
@@ -329,6 +331,11 @@ export const api = {
   album: (id: string) => request<Album>(`/albums/${id}`),
   createAlbum: (name: string, assetIds?: string[]) =>
     request<Album>('/albums', { method: 'POST', body: { name, assetIds } }),
+
+  // --- server settings (admin) ---
+  serverSettings: () => request<ServerSettingsResponse>('/server/settings'),
+  updateServerSettings: (values: Record<string, ServerSettingValue | null>) =>
+    request<ServerSettingsResponse>('/server/settings', { method: 'PATCH', body: { values } }),
 
   /** Which of these checksums does the server already have? */
   checkUploads: (checksums: string[]) =>

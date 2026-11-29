@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from '../src/lib/session';
 import '../src/lib/backgroundTask'; // registers the TaskManager task definition
@@ -60,6 +61,7 @@ function RootNavigator() {
         <Stack.Screen name="login" options={{ headerShown: false }} />
         <Stack.Screen name="backup" options={{ title: 'Backup' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+        <Stack.Screen name="server-settings" options={{ title: 'Server settings' }} />
         <Stack.Screen name="album/[id]" />
         <Stack.Screen name="person/[id]" />
         <Stack.Screen name="collection/[kind]" />
@@ -73,11 +75,14 @@ function RootNavigator() {
 }
 
 export default function RootLayout() {
+  // Gestures (the grid's pinch-to-resize) need this at the root.
   return (
-    <SafeAreaProvider>
-      <SessionProvider>
-        <RootNavigator />
-      </SessionProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <SessionProvider>
+          <RootNavigator />
+        </SessionProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

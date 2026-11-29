@@ -5,19 +5,32 @@
 #   2. Copy .env.example next to it as .env and fill in the two secrets
 #   3. docker compose up -d
 #
+# Updating: `docker compose pull && docker compose up -d`, or "Update Stack"
+# in Unraid's Compose Manager. :latest follows the main branch once CI passes.
+#
+# Building from source instead of pulling (for development):
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+#
 # The APPDATA_PATH / LIBRARY_PATH variables let you keep the database on fast
 # cache storage while the photos themselves live on the array.
 
 services:
   platen:
-    # Build locally. To run a published release instead, delete the `build`
-    # block below and set `image: ghcr.io/gideonbuehler/platen:latest`.
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
-    image: platen:latest
+    # The published image, so Unraid can check it for updates. Set
+    # PLATEN_TAG to pin a release (e.g. 0.2.0, or 0.2 to take its patches).
+    image: ghcr.io/gideonbuehler/platen:${PLATEN_TAG:-latest}
     container_name: platen
     restart: unless-stopped
+
+    # Unraid's Docker tab reads these for the icon and the WebUI menu entry.
+    # Containers started from a compose file have no template, so without them
+    # Platen shows a blank icon and no WebUI link. Unraid fills in [IP] with the
+    # server's address and [PORT:3000] with whichever host port 3000 is
+    # published on, so they stay right if WEBUI_PORT changes.
+    labels:
+      net.unraid.docker.icon: https://raw.githubusercontent.com/Gideonbuehler/platen/main/branding/platen-mark-512.png
+      net.unraid.docker.webui: http://[IP]:[PORT:3000]/
+      net.unraid.docker.shell: sh
 
     ports:
       - "${WEBUI_PORT:-2283}:3000"
@@ -90,6 +103,9 @@ services:
     image: pgvector/pgvector:pg17
     container_name: platen-db
     restart: unless-stopped
+    labels:
+      net.unraid.docker.icon: https://raw.githubusercontent.com/docker-library/docs/master/postgres/logo.png
+      net.unraid.docker.shell: bash
 
     environment:
       POSTGRES_USER: platen
@@ -122,6 +138,9 @@ services:
     image: redis:7-alpine
     container_name: platen-redis
     restart: unless-stopped
+    labels:
+      net.unraid.docker.icon: https://raw.githubusercontent.com/docker-library/docs/master/redis/logo.png
+      net.unraid.docker.shell: sh
 
     # A hard ceiling with LRU eviction is what makes this safe beside everything
     # else on a NAS: Redis discards the coldest thumbnails rather than growing

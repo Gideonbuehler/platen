@@ -1,6 +1,23 @@
 name: Release
 
+# Publishes the server image to the GitHub Container Registry.
+#
+#   - Every commit on main that passes CI becomes :latest (and :sha-<commit>).
+#     :latest is what the Unraid template and the compose stack run, so this
+#     is what makes "check for updates" light up after a merge. Waiting for CI
+#     means a commit that breaks the tests never reaches anyone's server.
+#   - A v* tag publishes that version as :X.Y.Z and :X.Y, for pinning. Tags do
+#     not move :latest, which always follows main.
+#   - Run it by hand to publish any tag name you like.
+#
+# The package must be public for Unraid to check it without signing in:
+# GitHub > your profile > Packages > platen > Package settings > Change visibility.
+
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   push:
     tags: ['v*']
   workflow_dispatch:
@@ -9,53 +26,69 @@ on:
         description: 'Image tag to publish (e.g. v0.2.0)'
         required: true
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+# Two quick merges: the newer run cancels the older, so an older build can
+# never finish last and put stale code back on :latest.
+concurrency:
+  group: release-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_run' }}
 
 jobs:
   publish:
     name: Build and publish to GHCR
+    # From workflow_run, only a green CI run for a push to this repository's
+    # main; never a pull request, and never a fork's branch that happens to be
+    # called main.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-
     permissions:
       contents: read
-      # Required to push to the GitHub Container Registry. Without it the
-      # login succeeds and the push fails at the last step.
       packages: write
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The commit CI actually tested, not whatever main has moved to since.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Image name and commit
+        id: ref
+        run: |
+          # Registry paths must be lower-case; the repository owner is not.
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # v1.2.3 publishes 1.2.3, 1.2 and latest, so an Unraid template pinned to
-      # :1.2 picks up patches without ever jumping a minor version unasked.
       - name: Derive tags
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          images: ${{ steps.ref.outputs.image }}
+          flavor: |
+            latest=false
           tags: |
+            type=raw,value=latest,enable=${{ github.event_name == 'workflow_run' }}
+            type=raw,value=sha-${{ steps.ref.outputs.short }},enable=${{ github.event_name == 'workflow_run' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=${{ inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' }}
           labels: |
             org.opencontainers.image.title=Platen
             org.opencontainers.image.description=Self-hosted photo and video backup
+            org.opencontainers.image.revision=${{ steps.ref.outputs.sha }}
 
-      # linux/amd64 only, deliberately. Unraid is x86_64, which is the whole
-      # audience, and an arm64 build would cross-compile sharp, onnxruntime and
-      # the CLIP runtime under QEMU for the better part of an hour to serve
-      # nobody. Worth revisiting if ARM NAS users ever ask.
       - name: Build and push
         uses: docker/build-push-action@v6
         with:

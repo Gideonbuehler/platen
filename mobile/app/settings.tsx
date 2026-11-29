@@ -3,6 +3,8 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { useRouter } from 'expo-router';
 import { api } from '../src/lib/api';
 import { unregisterBackgroundBackup } from '../src/lib/backgroundTask';
+import { COLUMN_CHOICES } from '../src/lib/gridColumns';
+import { setGridColumns, useGridColumns } from '../src/lib/gridSize';
 import { useSession } from '../src/lib/session';
 import { fontSize, radius, spacing } from '../src/lib/theme';
 
@@ -18,6 +20,7 @@ export default function SettingsScreen() {
   const { palette, user, serverUrl, signOut } = useSession();
   const router = useRouter();
   const styles = makeStyles(palette);
+  const columns = useGridColumns();
 
   const [stats, setStats] = useState<{ assets: number; usageBytes: number } | null>(null);
 
@@ -79,12 +82,42 @@ export default function SettingsScreen() {
         </View>
       </View>
 
+      <View style={styles.card}>
+        <Text style={styles.sectionLabel}>Photos per row</Text>
+        <View style={styles.segments} accessibilityRole="radiogroup">
+          {COLUMN_CHOICES.map((choice) => (
+            <Pressable
+              key={choice}
+              style={[styles.segment, choice === columns && styles.segmentActive]}
+              onPress={() => setGridColumns(choice)}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: choice === columns }}
+              accessibilityLabel={`${choice} photos per row`}
+            >
+              <Text style={[styles.segmentText, choice === columns && styles.segmentTextActive]}>
+                {choice}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={styles.linkSubtitle}>You can also pinch any photo grid to resize it.</Text>
+      </View>
+
       <Pressable style={styles.card} onPress={() => router.push('/backup')}>
         <Text style={styles.linkTitle}>Backup settings</Text>
         <Text style={styles.linkSubtitle}>
-          Automatic upload, Wi-Fi only, videos, and troubleshooting.
+          Automatic upload, Wi-Fi only, charging only, videos, and troubleshooting.
         </Text>
       </Pressable>
+
+      {user?.isAdmin && (
+        <Pressable style={styles.card} onPress={() => router.push('/server-settings')}>
+          <Text style={styles.linkTitle}>Server settings</Text>
+          <Text style={styles.linkSubtitle}>
+            Search, face grouping, sign-ups, trash, upload limits, jobs and cache.
+          </Text>
+        </Pressable>
+      )}
 
       <Pressable style={[styles.card, styles.danger]} onPress={confirmSignOut}>
         <Text style={styles.dangerText}>Sign out</Text>
@@ -122,6 +155,17 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     rowValue: { flexShrink: 1, fontSize: fontSize.sm, color: p.textPrimary, textAlign: 'right' },
     linkTitle: { fontSize: fontSize.md, fontWeight: '600', color: p.textPrimary },
     linkSubtitle: { fontSize: fontSize.xs, color: p.textSecondary, lineHeight: 17 },
+    segments: { flexDirection: 'row', gap: spacing.xs },
+    segment: {
+      flex: 1,
+      alignItems: 'center',
+      paddingVertical: spacing.sm,
+      borderRadius: radius.md,
+      backgroundColor: p.surfaceHover,
+    },
+    segmentActive: { backgroundColor: p.accent },
+    segmentText: { fontSize: fontSize.md, fontWeight: '600', color: p.textSecondary },
+    segmentTextActive: { color: p.accentContrast },
     danger: { alignItems: 'center', backgroundColor: p.dangerMuted, borderColor: 'transparent' },
     dangerText: { fontSize: fontSize.md, fontWeight: '600', color: p.danger },
     footnote: { textAlign: 'center', fontSize: fontSize.xs, color: p.textTertiary },

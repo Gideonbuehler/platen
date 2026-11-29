@@ -31,6 +31,7 @@ import {
 import { auth, MEDIA_ROUTE, requireAuth } from '../middleware/auth.js';
 import { getCached, previewKey, setCached, thumbKey } from '../services/cache.js';
 import { enqueue } from '../jobs/queue.js';
+import { config } from '../config.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -162,7 +163,9 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
   app.post('/upload', async (request, reply) => {
     const { userId } = auth(request);
 
-    const data = await request.file();
+    // Passed per request because the plugin's own limit is fixed at boot,
+    // and the largest-upload setting can change from the settings screen.
+    const data = await request.file({ limits: { fileSize: config.MAX_UPLOAD_BYTES } });
     if (!data) throw badRequest('No file was included in the request.');
 
     // Client-supplied fields ride alongside the file part.

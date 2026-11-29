@@ -1,8 +1,10 @@
 node_modules/
 .expo/
 dist/
-android/
-ios/
+# The native projects `expo prebuild` generates. Anchored to this folder:
+# unanchored, these also hid src/widgets/android, which is source.
+/android/
+/ios/
 *.log
 
 # @generated expo-cli sync-2b81b286409207a5da26e14c78851eb30d8ccbdb

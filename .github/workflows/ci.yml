@@ -10,6 +10,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # onnxruntime-node's install script fetches optional CUDA (GPU) binaries on
+  # Linux x64, and that download now 404s, failing `npm ci`. Platen runs the
+  # CPU build only, so skip it.
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 jobs:
   server-web:
     name: Server and web

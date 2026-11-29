@@ -8,13 +8,20 @@ import { hasFfmpeg } from './services/media.js';
 import { warmUp } from './services/ml.js';
 import { warmUpFaces } from './services/faces.js';
 import { closeCache, initCache } from './services/cache.js';
+import { loadStoredSettings } from './services/settings.js';
 
 async function start(): Promise<void> {
-  const app = await buildApp();
-
   await ensureStorageDirs();
   await waitForDatabase();
   await migrate();
+
+  // Settings saved from the UI go on top of the environment before anything
+  // reads them, including the HTTP server's trusted-proxy list.
+  const settingsLog: string[] = [];
+  await loadStoredSettings((message) => settingsLog.push(message));
+
+  const app = await buildApp();
+  for (const message of settingsLog) app.log.info(message);
 
   if (!(await hasFfmpeg())) {
     app.log.warn(

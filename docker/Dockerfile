@@ -20,6 +20,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 make g++ ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# onnxruntime-node would otherwise download optional CUDA (GPU) binaries,
+# which Platen never uses, from a URL that now returns 404 and fails the build.
+ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
+
 RUN npm ci --include=optional
 
 COPY shared ./shared
@@ -82,6 +86,18 @@ COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/platen-entrypoint
 VOLUME ["/data"]
 
 EXPOSE 3000
+
+# Unraid's Docker tab reads these for the icon and the WebUI menu entry when a
+# container has no template — a compose stack, or a plain `docker run`. Baked
+# into the image so the icon shows however Platen was started; the template
+# and compose file set the same values explicitly.
+LABEL org.opencontainers.image.title="Platen" \
+      org.opencontainers.image.description="Self-hosted photo and video backup" \
+      org.opencontainers.image.source="https://github.com/Gideonbuehler/platen" \
+      org.opencontainers.image.licenses="MIT" \
+      net.unraid.docker.icon="https://raw.githubusercontent.com/Gideonbuehler/platen/main/branding/platen-mark-512.png" \
+      net.unraid.docker.webui="http://[IP]:[PORT:3000]/" \
+      net.unraid.docker.shell="sh"
 
 # Unraid shows the container as unhealthy if the API or database is down, which
 # is far more useful than "running" while uploads are silently failing.

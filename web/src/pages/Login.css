@@ -45,7 +45,7 @@
   margin-bottom: var(--space-2);
 }
 
-.login-brand svg {
+.login-brand .icon-logo {
   color: var(--accent);
 }
 

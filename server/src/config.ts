@@ -5,7 +5,7 @@ import { z } from 'zod';
  * starts with a bad LIBRARY_PATH and only notices on the first upload is a
  * server that loses photos.
  */
-const schema = z.object({
+export const schema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('production'),
   PORT: z.coerce.number().int().positive().default(3000),
   HOST: z.string().default('0.0.0.0'),
@@ -131,7 +131,21 @@ if (!parsed.success) {
   process.exit(1);
 }
 
+/**
+ * The running configuration. Mutable on purpose: settings an admin changes in
+ * the web or mobile UI are written over these values (see services/settings),
+ * and every reader looks them up at the moment it needs them.
+ */
 export const config = parsed.data;
+
+export type Config = typeof config;
+
+/**
+ * What the container's environment, or the built-in default, says — before
+ * any override saved from the UI. "Reset" in the settings screen returns a
+ * value to this.
+ */
+export const containerConfig: Readonly<Config> = Object.freeze({ ...parsed.data });
 
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60; // 1 hour
 export const REFRESH_TOKEN_TTL_DAYS = 60;

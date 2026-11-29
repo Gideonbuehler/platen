@@ -12,6 +12,7 @@ import { api, getServerUrl, isSignedIn } from './api';
 import { getSettings, runBackup, syncLedgerFromServer } from './backup';
 import { registerBackgroundBackup } from './backgroundTask';
 import { dark, light, type Palette } from './theme';
+import { clearWidgets, refreshWidgets } from '../widgets/update';
 import type { User } from '../types';
 
 interface SessionValue {
@@ -72,7 +73,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const sync = async () => {
       if (running) return;
       const settings = await getSettings();
-      if (!settings.enabled) return;
+      if (!settings.enabled) {
+        // The photo widget is worth keeping fresh even without backup.
+        void refreshWidgets();
+        return;
+      }
 
       running = true;
       try {
@@ -82,6 +87,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // shows the real state.
       } finally {
         running = false;
+        void refreshWidgets();
       }
     };
 
@@ -103,10 +109,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
     const settings = await getSettings();
     if (settings.enabled) await registerBackgroundBackup().catch(() => {});
+    void refreshWidgets({ newPhoto: true });
   }, []);
 
   const signOut = useCallback(async () => {
     await api.logout();
+    await clearWidgets();
     setUser(null);
   }, []);
 

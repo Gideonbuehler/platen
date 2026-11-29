@@ -1,0 +1,123 @@
+/**
+ * Which photo the home-screen widget shows, and what it says about it.
+ *
+ * Pure so it can be tested; update.ts fetches the candidates.
+ */
+
+export interface PhotoCandidate {
+  id: string;
+  type: 'image' | 'video';
+  takenAt: string;
+  takenAtOffset: string | null;
+}
+
+export interface MemoryCandidates {
+  yearsAgo: number;
+  assets: PhotoCandidate[];
+}
+
+export interface WidgetPhotoChoice {
+  assetId: string;
+  /** "3 years ago today", "Favourite", "From your library". */
+  title: string;
+  /** The camera's local date, e.g. "June 4, 2021". */
+  subtitle: string;
+}
+
+/** Stills first: a video's poster frame is often a blur. */
+function preferStills<T extends PhotoCandidate>(items: T[]): T[] {
+  const stills = items.filter((item) => item.type === 'image');
+  return stills.length > 0 ? stills : items;
+}
+
+/**
+ * Picks the same photo for a whole `slot` (say, a few hours), so the widget
+ * does not change every time the app is opened, but a new one each slot.
+ */
+function pickBySlot<T>(items: T[], slot: number): T | undefined {
+  if (items.length === 0) return undefined;
+  // Spread consecutive slots across the list rather than walking it in order.
+  const index = Math.abs(Math.imul(slot + 1, 2654435761)) % items.length;
+  return items[index];
+}
+
+export function captureDateLabel(takenAt: string, offset: string | null, locale?: string): string {
+  let date = new Date(takenAt);
+  const match = offset ? /^([+-])(\d{2}):?(\d{2})$/.exec(offset) : null;
+  if (match) {
+    const sign = match[1] === '-' ? -1 : 1;
+    date = new Date(date.getTime() + sign * (Number(match[2]) * 60 + Number(match[3])) * 60_000);
+    return date.toLocaleDateString(locale, { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  }
+  return date.toLocaleDateString(locale, { month: 'long', day: 'numeric', year: 'numeric' });
+}
+
+export function choosePhoto(
+  sources: {
+    memories: MemoryCandidates[];
+    favorites: PhotoCandidate[];
+    recent: PhotoCandidate[];
+  },
+  slot: number,
+  locale?: string,
+): WidgetPhotoChoice | null {
+  // "On this day" wins whenever there is one: it is what makes a photo widget
+  // worth glancing at.
+  const memoryPhotos = sources.memories.flatMap((memory) =>
+    memory.assets.map((asset) => ({ ...asset, yearsAgo: memory.yearsAgo })),
+  );
+  const memory = pickBySlot(preferStills(memoryPhotos), slot);
+  if (memory) {
+    return {
+      assetId: memory.id,
+      title: memory.yearsAgo === 1 ? '1 year ago today' : `${memory.yearsAgo} years ago today`,
+      subtitle: captureDateLabel(memory.takenAt, memory.takenAtOffset, locale),
+    };
+  }
+
+  const favorite = pickBySlot(preferStills(sources.favorites), slot);
+  if (favorite) {
+    return {
+      assetId: favorite.id,
+      title: 'Favourite',
+      subtitle: captureDateLabel(favorite.takenAt, favorite.takenAtOffset, locale),
+    };
+  }
+
+  const recent = pickBySlot(preferStills(sources.recent), slot);
+  if (recent) {
+    return {
+      assetId: recent.id,
+      title: 'From your library',
+      subtitle: captureDateLabel(recent.takenAt, recent.takenAtOffset, locale),
+    };
+  }
+
+  return null;
+}
+
+/** Backup progress as the widget shows it. */
+export function backupSummary(stats: { pending: number; total: number }): {
+  percent: number;
+  headline: string;
+} {
+  const done = Math.max(0, stats.total - stats.pending);
+  const percent = stats.total > 0 ? Math.floor((done / stats.total) * 100) : 100;
+  const headline =
+    stats.pending === 0
+      ? 'All backed up'
+      : `${stats.pending.toLocaleString()} left to back up`;
+  return { percent, headline };
+}
+
+/** "Just now", "12 min ago", "3 h ago", "2 days ago". */
+export function relativeTime(iso: string | null, now: Date): string {
+  if (!iso) return 'Not run yet';
+  const minutes = Math.round((now.getTime() - new Date(iso).getTime()) / 60_000);
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? '1 day ago' : `${days} days ago`;
+}

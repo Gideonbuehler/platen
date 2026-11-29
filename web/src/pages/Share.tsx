@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { GridSizeControl } from '../components/GridSizeControl';
 import { useParams } from 'react-router-dom';
 import type { Asset } from '@platen/shared';
 import { IconLogo, IconSpinner } from '../components/Icons';
@@ -146,6 +147,7 @@ export function SharePage() {
           {assets.length} {assets.length === 1 ? 'item' : 'items'}
           {!contents.allowDownload && ' · downloads disabled'}
         </p>
+        {assets.length > 0 && <GridSizeControl />}
       </header>
 
       <PhotoGrid

@@ -1,6 +1,7 @@
 import * as BackgroundFetch from 'expo-background-fetch';
 import * as TaskManager from 'expo-task-manager';
 import { getSettings, runBackup } from './backup';
+import { refreshWidgets } from '../widgets/update';
 
 export const BACKUP_TASK = 'platen-backup';
 
@@ -29,6 +30,8 @@ TaskManager.defineTask(BACKUP_TASK, async () => {
     if (!settings.enabled) return BackgroundFetch.BackgroundFetchResult.NoData;
 
     const result = await runBackup({ maxItems: BACKGROUND_BATCH_SIZE });
+    // On Android this is also what rotates the widget photo through the day.
+    await refreshWidgets();
 
     return result.uploaded > 0
       ? BackgroundFetch.BackgroundFetchResult.NewData

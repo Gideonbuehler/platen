@@ -10,6 +10,7 @@ import { hashPassword, revokeAllForUser, toUserDto, type UserRow } from '../serv
 import { enqueue, enqueueMany, retryFailed, stats as jobStats } from '../jobs/queue.js';
 import { getCacheStatus } from '../services/cache.js';
 import { sidecarStatus } from '../services/sidecar.js';
+import { listSettings, updateSettings } from '../services/settings.js';
 
 const VERSION = '0.1.0';
 
@@ -84,6 +85,19 @@ export async function serverRoutes(app: FastifyInstance): Promise<void> {
   // -------------------------------------------------------------------------
   // Admin
   // -------------------------------------------------------------------------
+
+  /** Every setting the UI can change, plus the container-level ones it cannot. */
+  app.get('/settings', { preHandler: requireAdmin }, async () => listSettings());
+
+  app.patch('/settings', { preHandler: requireAdmin }, async (request) => {
+    const { userId } = auth(request);
+    const { values } = z
+      .object({
+        values: z.record(z.union([z.boolean(), z.number(), z.string().max(2000), z.null()])),
+      })
+      .parse(request.body);
+    return updateSettings(values, userId, (message) => request.log.info(message));
+  });
 
   app.get('/users', { preHandler: requireAdmin }, async () => {
     const rows = await sql<UserRow[]>`

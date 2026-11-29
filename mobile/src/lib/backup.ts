@@ -1,8 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import NetInfo from '@react-native-community/netinfo';
+import * as Battery from 'expo-battery';
 import * as FileSystem from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library';
 import { Platform } from 'react-native';
 import { getAccessToken, getServerUrl } from './api';
+import { uploadBlockedReason, type DeviceState } from './conditions';
 import { guessMimeType } from './mime';
 
 /**
@@ -25,6 +28,7 @@ import { guessMimeType } from './mime';
 const KEYS = {
   enabled: 'platen.backup.enabled',
   wifiOnly: 'platen.backup.wifiOnly',
+  chargingOnly: 'platen.backup.chargingOnly',
   includeVideos: 'platen.backup.includeVideos',
   ledger: 'platen.backup.ledger',
   deviceId: 'platen.backup.deviceId',
@@ -35,6 +39,8 @@ const KEYS = {
 export interface BackupSettings {
   enabled: boolean;
   wifiOnly: boolean;
+  /** Only upload while plugged in, so a big backlog never drains the battery. */
+  chargingOnly: boolean;
   includeVideos: boolean;
 }
 
@@ -57,15 +63,17 @@ export interface BackupProgress {
 // --- settings ---------------------------------------------------------------
 
 export async function getSettings(): Promise<BackupSettings> {
-  const [enabled, wifiOnly, includeVideos] = await Promise.all([
+  const [enabled, wifiOnly, chargingOnly, includeVideos] = await Promise.all([
     AsyncStorage.getItem(KEYS.enabled),
     AsyncStorage.getItem(KEYS.wifiOnly),
+    AsyncStorage.getItem(KEYS.chargingOnly),
     AsyncStorage.getItem(KEYS.includeVideos),
   ]);
   return {
     enabled: enabled === 'true',
     // Default on: nobody wants to discover their holiday videos ate a data plan.
     wifiOnly: wifiOnly === null ? true : wifiOnly === 'true',
+    chargingOnly: chargingOnly === 'true',
     includeVideos: includeVideos === null ? true : includeVideos === 'true',
   };
 }
@@ -74,10 +82,38 @@ export async function setSettings(patch: Partial<BackupSettings>): Promise<void>
   const entries: [string, string][] = [];
   if (patch.enabled !== undefined) entries.push([KEYS.enabled, String(patch.enabled)]);
   if (patch.wifiOnly !== undefined) entries.push([KEYS.wifiOnly, String(patch.wifiOnly)]);
+  if (patch.chargingOnly !== undefined) {
+    entries.push([KEYS.chargingOnly, String(patch.chargingOnly)]);
+  }
   if (patch.includeVideos !== undefined) {
     entries.push([KEYS.includeVideos, String(patch.includeVideos)]);
   }
   if (entries.length > 0) await AsyncStorage.multiSet(entries);
+}
+
+// --- device conditions ----------------------------------------------------------
+
+async function readDeviceState(): Promise<DeviceState> {
+  const [network, battery] = await Promise.all([
+    NetInfo.fetch(),
+    Battery.getBatteryStateAsync().catch(() => Battery.BatteryState.UNKNOWN),
+  ]);
+  const details = network.details as { isConnectionExpensive?: boolean } | null;
+  return {
+    networkType: network.isConnected === false ? 'none' : network.type,
+    metered: typeof details?.isConnectionExpensive === 'boolean' ? details.isConnectionExpensive : null,
+    // FULL still means plugged in. UNKNOWN (simulators, some tablets) counts
+    // as unplugged: the person asked not to run on battery.
+    charging:
+      battery === Battery.BatteryState.CHARGING || battery === Battery.BatteryState.FULL,
+  };
+}
+
+/** Why a backup would wait right now under these settings, or null if it would run. */
+export async function getBlockedReason(settings?: BackupSettings): Promise<string | null> {
+  const rules = settings ?? (await getSettings());
+  if (!rules.wifiOnly && !rules.chargingOnly) return null;
+  return uploadBlockedReason(rules, await readDeviceState());
 }
 
 // --- device identity --------------------------------------------------------
@@ -268,6 +304,8 @@ export interface RunOptions {
   /** Caps a background run so the OS does not kill us mid-upload. */
   maxItems?: number;
   signal?: { cancelled: boolean };
+  /** Upload even off Wi-Fi or on battery: the person tapped "Back up anyway". */
+  ignoreConditions?: boolean;
 }
 
 export interface RunResult {
@@ -275,6 +313,8 @@ export interface RunResult {
   skipped: number;
   failed: number;
   remaining: number;
+  /** Set when the run stopped, or never started, for Wi-Fi or charging. */
+  blocked?: string;
 }
 
 /**
@@ -285,7 +325,7 @@ export interface RunResult {
  * off rather than starting over.
  */
 export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
-  const { onProgress, maxItems, signal } = options;
+  const { onProgress, maxItems, signal, ignoreConditions } = options;
 
   const [settings, base, token, deviceId] = await Promise.all([
     getSettings(),
@@ -297,6 +337,11 @@ export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
   if (!base || !token) return { uploaded: 0, skipped: 0, failed: 0, remaining: 0 };
   if (!(await ensurePermission())) return { uploaded: 0, skipped: 0, failed: 0, remaining: 0 };
 
+  // Checked before listing the roll, which is itself real work on a big one.
+  const checkConditions = () => (ignoreConditions ? null : getBlockedReason(settings));
+  const blockedAtStart = await checkConditions();
+  if (blockedAtStart) return { uploaded: 0, skipped: 0, failed: 0, remaining: 0, blocked: blockedAtStart };
+
   const ledger = await readLedger();
   const assets = await listDeviceAssets(settings.includeVideos);
   const queue = assets.filter((asset) => !ledger.has(asset.id));
@@ -306,9 +351,22 @@ export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
   let uploaded = 0;
   let skipped = 0;
   let failed = 0;
+  let blocked: string | undefined;
+  let attempted = 0;
 
   for (let i = 0; i < batch.length; i++) {
     if (signal?.cancelled) break;
+
+    // Unplugging or walking out of Wi-Fi range mid-run stops at the next file
+    // rather than finishing a backlog that could be thousands long.
+    if (i > 0) {
+      const reason = await checkConditions();
+      if (reason) {
+        blocked = reason;
+        break;
+      }
+    }
+    attempted++;
 
     const asset = batch[i]!;
     onProgress?.({ current: i + 1, total: batch.length, filename: asset.filename });
@@ -335,7 +393,13 @@ export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
     [KEYS.stats, JSON.stringify({ uploaded, skipped, failed })],
   ]);
 
-  return { uploaded, skipped, failed, remaining: queue.length - batch.length };
+  return {
+    uploaded,
+    skipped,
+    failed,
+    remaining: queue.length - attempted,
+    ...(blocked ? { blocked } : {}),
+  };
 }
 
 /** Clears the local ledger so the next run re-offers everything. The server
