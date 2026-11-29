@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { api, getAccessToken, getServerUrl } from '../lib/api';
+import { api } from '../lib/api';
+import { retryMediaAuth, useMediaAuth } from '../lib/mediaAuth';
+import { mediaSource } from '../lib/mediaSource';
 import { useSession } from '../lib/session';
 import { setViewerAssets } from '../lib/viewer';
 import { Scrim } from './Scrim';
@@ -23,13 +25,10 @@ export function MemoriesRow() {
   const styles = makeStyles(palette);
 
   const [memories, setMemories] = useState<Memory[]>([]);
-  const [base, setBase] = useState<string | null>(null);
-  const [token, setToken] = useState<string | null>(null);
+  const auth = useMediaAuth();
 
   useEffect(() => {
     void (async () => {
-      setBase(await getServerUrl());
-      setToken(await getAccessToken());
       try {
         setMemories(await api.memories());
       } catch {
@@ -50,7 +49,7 @@ export function MemoriesRow() {
     [router],
   );
 
-  if (memories.length === 0 || !base || !token) return null;
+  if (memories.length === 0 || !auth) return null;
 
   return (
     <View style={styles.root}>
@@ -68,9 +67,8 @@ export function MemoriesRow() {
           return (
             <Pressable key={memory.year} style={styles.card} onPress={() => open(memory)}>
               <Image
-                source={{
-                  uri: `${base}/api/assets/${cover.id}/thumbnail?token=${token}&v=${cover.updatedAt}`,
-                }}
+                source={mediaSource(auth, `/assets/${cover.id}/thumbnail`, cover.updatedAt)}
+                onError={retryMediaAuth}
                 style={StyleSheet.absoluteFill}
                 contentFit="cover"
                 transition={160}
