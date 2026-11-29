@@ -72,10 +72,13 @@ export function PhotoWidget({
           overflow: 'hidden',
         }}
       >
+        {/* An explicit size, or the library shrinks it to fit and leaves bars
+            at the edges; see Cover.tsx. */}
         <ImageWidget
           image={`data:image/jpeg;base64,${photo.base64}`}
           imageWidth={coverWidth}
           imageHeight={coverHeight}
+          style={{ width: coverWidth, height: coverHeight }}
         />
       </FlexWidget>
 

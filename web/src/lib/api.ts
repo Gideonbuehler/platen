@@ -7,6 +7,7 @@ import type {
   FaceStatus,
   Memory,
   Person,
+  PersonMergeSuggestion,
   AuthResponse,
   AuthTokens,
   CreateAlbumRequest,
@@ -511,6 +512,13 @@ export const api = {
   faceStatus: () => request<FaceStatus>('/people/status'),
   people: () => request<Person[]>('/people'),
   person: (id: string) => request<Person>(`/people/${id}`),
+  personSuggestions: () => request<PersonMergeSuggestion[]>('/people/suggestions'),
+  dismissPersonSuggestion: (a: string, b: string) =>
+    request<void>('/people/suggestions/dismiss', {
+      method: 'POST',
+      body: { personIds: [a, b] },
+      raw: true,
+    }),
   personAssets: (id: string) => request<Page<Asset>>(`/people/${id}/assets`),
   updatePerson: (id: string, body: { name?: string | null; isHidden?: boolean; coverFaceId?: string }) =>
     request<Person>(`/people/${id}`, { method: 'PATCH', body }),

@@ -107,6 +107,13 @@ export interface Person {
   createdAt: string;
 }
 
+/** Two people who look like the same person; merge `merge` into `keep`. */
+export interface PersonMergeSuggestion {
+  keep: Person;
+  merge: Person;
+  similarity: number;
+}
+
 export interface SearchHit {
   asset: Asset;
   /** Cosine similarity, 0..1. */
