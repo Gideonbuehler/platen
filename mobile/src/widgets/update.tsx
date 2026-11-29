@@ -3,23 +3,32 @@ import * as FileSystem from 'expo-file-system';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { Platform } from 'react-native';
 import { requestWidgetUpdate } from 'react-native-android-widget';
-import { api, getAccessToken, previewUrl } from '../lib/api';
+import { api, getAccessToken, previewUrl, thumbnailUrl } from '../lib/api';
 import { getBlockedReason, getSettings, getStats } from '../lib/backup';
 import type { Asset } from '../types';
 import { BackupWidget } from './android/BackupWidget';
 import { PhotoWidget } from './android/PhotoWidget';
-import { backupSummary, choosePhoto, type PhotoCandidate } from './pick';
+import { backupSummary, chooseCollage, choosePhoto, chooseRecent, type PhotoCandidate } from './pick';
 import {
   APP_GROUP,
   BACKUP_WIDGET,
   EMPTY_SNAPSHOT,
   PHOTO_WIDGET,
+  MEMORIES_WIDGET,
   readSnapshot,
+  RECENT_WIDGET,
+  STATS_WIDGET,
   writeSnapshot,
   type WidgetBackup,
+  type WidgetCollage,
   type WidgetPhoto,
   type WidgetSnapshot,
+  type WidgetStats,
+  type WidgetThumb,
 } from './snapshot';
+import { MemoriesWidget } from './android/MemoriesWidget';
+import { RecentWidget } from './android/RecentWidget';
+import { StatsWidget } from './android/StatsWidget';
 
 /**
  * Refreshes what the home-screen widgets show.
@@ -33,6 +42,13 @@ import {
 
 const PHOTO_SLOT_MS = 4 * 60 * 60 * 1000;
 const PHOTO_EDGE = 720;
+const THUMB_EDGE = 300;
+
+interface Sources {
+  memories: { yearsAgo: number; assets: PhotoCandidate[] }[];
+  favorites: PhotoCandidate[];
+  recent: PhotoCandidate[];
+}
 
 let inFlight: Promise<void> | null = null;
 
@@ -65,12 +81,33 @@ async function run({ newPhoto }: { newPhoto?: boolean }): Promise<void> {
     return;
   }
 
-  const [backup, photo] = await Promise.all([
+  // The photo lists are fetched once per refresh and shared by the photo,
+  // collage and recent widgets.
+  let sources: Promise<Sources> | null = null;
+  const loadSources = () => (sources ??= fetchSources());
+
+  // Thumbnails already on hand, by photo, so a refresh downloads only what is new.
+  const known = new Map<string, WidgetThumb>();
+  for (const item of [...(previous.collage?.photos ?? []), ...previous.recent]) known.set(item.assetId, item);
+
+  const force = newPhoto === true;
+  const [backup, photo, collage, recent, stats] = await Promise.all([
     readBackup().catch(() => previous.backup),
-    readPhoto(previous.photo, newPhoto === true).catch(() => previous.photo),
+    readPhoto(previous.photo, force, loadSources).catch(() => previous.photo),
+    readCollage(previous.collage, force, loadSources, known).catch(() => previous.collage),
+    readRecent(loadSources, known).catch(() => previous.recent),
+    readStats().catch(() => previous.stats),
   ]);
 
-  const snapshot: WidgetSnapshot = { signedIn, backup, photo, updatedAt: new Date().toISOString() };
+  const snapshot: WidgetSnapshot = {
+    signedIn,
+    backup,
+    photo,
+    collage,
+    recent,
+    stats,
+    updatedAt: new Date().toISOString(),
+  };
   await writeSnapshot(snapshot);
   await publish(snapshot);
 }
@@ -96,24 +133,31 @@ const toCandidate = (asset: Asset): PhotoCandidate => ({
   takenAtOffset: asset.takenAtOffset,
 });
 
-async function readPhoto(previous: WidgetPhoto | null, force: boolean): Promise<WidgetPhoto | null> {
-  const slot = Math.floor(Date.now() / PHOTO_SLOT_MS) + (force ? Math.floor(Math.random() * 1000) : 0);
-  if (!force && previous && previous.slot === slot) return previous;
-
+async function fetchSources(): Promise<Sources> {
   const [memories, favorites, recent] = await Promise.all([
     api.memories().catch(() => []),
     api.favorites().then((page) => page.items).catch(() => []),
     api.timeline(undefined, 60).then((page) => page.items).catch(() => []),
   ]);
+  return {
+    memories: memories.map((memory) => ({ yearsAgo: memory.yearsAgo, assets: memory.assets.map(toCandidate) })),
+    favorites: favorites.map(toCandidate),
+    recent: recent.map(toCandidate),
+  };
+}
 
-  const choice = choosePhoto(
-    {
-      memories: memories.map((memory) => ({ yearsAgo: memory.yearsAgo, assets: memory.assets.map(toCandidate) })),
-      favorites: favorites.map(toCandidate),
-      recent: recent.map(toCandidate),
-    },
-    slot,
-  );
+const slotNow = (force: boolean) =>
+  Math.floor(Date.now() / PHOTO_SLOT_MS) + (force ? Math.floor(Math.random() * 1000) : 0);
+
+async function readPhoto(
+  previous: WidgetPhoto | null,
+  force: boolean,
+  loadSources: () => Promise<Sources>,
+): Promise<WidgetPhoto | null> {
+  const slot = slotNow(force);
+  if (!force && previous && previous.slot === slot) return previous;
+
+  const choice = choosePhoto(await loadSources(), slot);
   if (!choice) return null;
   if (previous && previous.assetId === choice.assetId) return { ...previous, ...choice, slot };
 
@@ -148,6 +192,63 @@ async function readPhoto(previous: WidgetPhoto | null, force: boolean): Promise<
   }
 }
 
+/** A thumbnail, shrunk and encoded for a widget; reused if already on hand. */
+async function thumb(assetId: string, known: Map<string, WidgetThumb>): Promise<WidgetThumb> {
+  const have = known.get(assetId);
+  if (have) return have;
+
+  const target = `${FileSystem.cacheDirectory}widget-thumb-${assetId}`;
+  const download = await FileSystem.downloadAsync(await thumbnailUrl(assetId), target);
+  if (download.status !== 200) throw new Error(`Thumbnail download failed (${download.status})`);
+  try {
+    const image = await manipulateAsync(download.uri, [{ resize: { width: THUMB_EDGE } }], {
+      compress: 0.75,
+      format: SaveFormat.JPEG,
+      base64: true,
+    });
+    if (!image.base64) throw new Error('Could not encode a widget thumbnail');
+    const made = { assetId, base64: image.base64, width: image.width, height: image.height };
+    known.set(assetId, made);
+    return made;
+  } finally {
+    await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => {});
+  }
+}
+
+/** Thumbnails for several photos; one that fails is left out rather than failing the rest. */
+async function thumbs(ids: string[], known: Map<string, WidgetThumb>): Promise<WidgetThumb[]> {
+  const results = await Promise.allSettled(ids.map((id) => thumb(id, known)));
+  return results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+}
+
+async function readCollage(
+  previous: WidgetCollage | null,
+  force: boolean,
+  loadSources: () => Promise<Sources>,
+  known: Map<string, WidgetThumb>,
+): Promise<WidgetCollage | null> {
+  const slot = slotNow(force);
+  if (!force && previous && previous.slot === slot) return previous;
+  const choice = chooseCollage(await loadSources(), slot);
+  if (!choice) return null;
+  return { title: choice.title, photos: await thumbs(choice.assetIds, known), slot };
+}
+
+async function readRecent(
+  loadSources: () => Promise<Sources>,
+  known: Map<string, WidgetThumb>,
+): Promise<WidgetThumb[]> {
+  return thumbs(chooseRecent((await loadSources()).recent), known);
+}
+
+async function readStats(): Promise<WidgetStats> {
+  const [library, people] = await Promise.all([
+    api.libraryStats(),
+    api.people().then((list) => list.length).catch(() => null),
+  ]);
+  return { photos: library.photos, videos: library.videos, usageBytes: library.usageBytes, people };
+}
+
 /** Hands the snapshot to whichever widget system this platform has. */
 async function publish(snapshot: WidgetSnapshot): Promise<void> {
   if (Platform.OS === 'android') {
@@ -157,6 +258,22 @@ async function publish(snapshot: WidgetSnapshot): Promise<void> {
         renderWidget: (info) => (
           <PhotoWidget snapshot={snapshot} width={info.width || 160} height={info.height || 160} />
         ),
+      }),
+      requestWidgetUpdate({
+        widgetName: MEMORIES_WIDGET,
+        renderWidget: (info) => (
+          <MemoriesWidget snapshot={snapshot} width={info.width || 250} height={info.height || 160} />
+        ),
+      }),
+      requestWidgetUpdate({
+        widgetName: RECENT_WIDGET,
+        renderWidget: (info) => (
+          <RecentWidget snapshot={snapshot} width={info.width || 250} height={info.height || 90} />
+        ),
+      }),
+      requestWidgetUpdate({
+        widgetName: STATS_WIDGET,
+        renderWidget: (info) => <StatsWidget snapshot={snapshot} width={info.width || 160} />,
       }),
       requestWidgetUpdate({
         widgetName: BACKUP_WIDGET,

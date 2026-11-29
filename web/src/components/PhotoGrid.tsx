@@ -157,6 +157,20 @@ export function PhotoGrid({
     window.scrollTo({ top: element.offsetTop + next.headerTop + fraction * nextSpan });
   }, [layout, scale]);
 
+  // --- glide to the new size -------------------------------------------------
+  // For a moment after the size changes, tiles transition their position and
+  // size, so a resize reads as the grid zooming rather than jumping. Only
+  // then: the same transition while new pages load would make tiles drift.
+  const [resizing, setResizing] = useState(false);
+  const lastScale = useRef(scale);
+  useEffect(() => {
+    if (lastScale.current === scale) return;
+    lastScale.current = scale;
+    setResizing(true);
+    const timer = window.setTimeout(() => setResizing(false), 380);
+    return () => window.clearTimeout(timer);
+  }, [scale]);
+
   // --- pinch / Ctrl+scroll to resize ---------------------------------------
   // Trackpad pinches reach the page as wheel events with ctrlKey set. Taking
   // them here stops the browser zooming the whole page instead.
@@ -266,7 +280,7 @@ export function PhotoGrid({
   return (
     <div
       ref={containerRef}
-      className="photo-grid"
+      className={`photo-grid${resizing ? ' is-resizing' : ''}`}
       style={{ height: layout.totalHeight }}
       role="grid"
       aria-label="Photo timeline"

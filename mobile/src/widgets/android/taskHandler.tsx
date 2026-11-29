@@ -1,7 +1,17 @@
 import type { WidgetTaskHandlerProps } from 'react-native-android-widget';
-import { BACKUP_WIDGET, PHOTO_WIDGET, readSnapshot } from '../snapshot';
+import {
+  BACKUP_WIDGET,
+  MEMORIES_WIDGET,
+  PHOTO_WIDGET,
+  readSnapshot,
+  RECENT_WIDGET,
+  STATS_WIDGET,
+} from '../snapshot';
 import { BackupWidget } from './BackupWidget';
+import { MemoriesWidget } from './MemoriesWidget';
 import { PhotoWidget } from './PhotoWidget';
+import { RecentWidget } from './RecentWidget';
+import { StatsWidget } from './StatsWidget';
 
 /**
  * Android calls this, in a headless JS task, when a widget is added, resized
@@ -21,6 +31,12 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps): Promise<
   const height = widgetInfo.height > 0 ? widgetInfo.height : 160;
   if (widgetInfo.widgetName === PHOTO_WIDGET) {
     renderWidget(<PhotoWidget snapshot={snapshot} width={width} height={height} />);
+  } else if (widgetInfo.widgetName === MEMORIES_WIDGET) {
+    renderWidget(<MemoriesWidget snapshot={snapshot} width={widgetInfo.width || 250} height={widgetInfo.height || 160} />);
+  } else if (widgetInfo.widgetName === RECENT_WIDGET) {
+    renderWidget(<RecentWidget snapshot={snapshot} width={widgetInfo.width || 250} height={widgetInfo.height || 90} />);
+  } else if (widgetInfo.widgetName === STATS_WIDGET) {
+    renderWidget(<StatsWidget snapshot={snapshot} width={widgetInfo.width || 160} />);
   } else if (widgetInfo.widgetName === BACKUP_WIDGET) {
     renderWidget(<BackupWidget snapshot={snapshot} width={widgetInfo.width > 0 ? widgetInfo.width : 250} />);
   }

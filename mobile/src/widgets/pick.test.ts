@@ -1,6 +1,14 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
-import { backupSummary, choosePhoto, relativeTime, type PhotoCandidate } from './pick';
+import {
+  backupSummary,
+  chooseCollage,
+  choosePhoto,
+  chooseRecent,
+  formatBytes,
+  relativeTime,
+  type PhotoCandidate,
+} from './pick';
 
 const photo = (id: string, type: 'image' | 'video' = 'image'): PhotoCandidate => ({
   id,
@@ -60,5 +68,41 @@ describe('backup summary', () => {
     assert.equal(relativeTime('2026-01-01T11:48:00Z', now), '12 min ago');
     assert.equal(relativeTime('2026-01-01T09:00:00Z', now), '3 h ago');
     assert.equal(relativeTime('2025-12-30T12:00:00Z', now), '2 days ago');
+  });
+});
+
+describe('collage and recent', () => {
+  const ids = (n: number, prefix: string) => Array.from({ length: n }, (_, i) => photo(`${prefix}${i}`));
+
+  it('fills the collage from memories first, titled by how long ago', () => {
+    const collage = chooseCollage(
+      { memories: [{ yearsAgo: 2, assets: ids(6, 'm') }], favorites: ids(4, 'f'), recent: [] },
+      3,
+    );
+    assert.equal(collage?.title, '2 years ago today');
+    assert.equal(collage?.assetIds.length, 4);
+    assert.ok(collage?.assetIds.every((id) => id.startsWith('m')));
+    assert.equal(new Set(collage?.assetIds).size, 4, 'no photo twice');
+  });
+
+  it('says "On this day" across several years, and falls back to favourites', () => {
+    const several = chooseCollage(
+      { memories: [{ yearsAgo: 1, assets: [photo('a')] }, { yearsAgo: 3, assets: [photo('b')] }], favorites: [], recent: [] },
+      0,
+    );
+    assert.equal(several?.title, 'On this day');
+    assert.deepEqual(several?.assetIds.sort(), ['a', 'b']);
+    assert.equal(chooseCollage({ memories: [], favorites: ids(2, 'f'), recent: [] }, 0)?.title, 'Favourites');
+    assert.equal(chooseCollage({ memories: [], favorites: [], recent: [] }, 0), null);
+  });
+
+  it('shows the newest stills in the recent strip', () => {
+    assert.deepEqual(chooseRecent([photo('v', 'video'), ...ids(6, 'r')]), ['r0', 'r1', 'r2', 'r3']);
+  });
+
+  it('formats storage', () => {
+    assert.equal(formatBytes(0), '0 B');
+    assert.equal(formatBytes(1536), '1.5 KB');
+    assert.equal(formatBytes(182 * 1024 ** 3), '182 GB');
   });
 });

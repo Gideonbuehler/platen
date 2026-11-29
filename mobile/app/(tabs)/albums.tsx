@@ -18,10 +18,12 @@ import { mediaSource } from '../../src/lib/mediaSource';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Album } from '../../src/types';
+import { useTabBarSpace } from '../../src/components/GlassTabBar';
 
 const COLUMNS = 2;
 
 export default function AlbumsScreen() {
+  const tabBarSpace = useTabBarSpace();
   const { palette } = useSession();
   const router = useRouter();
   const styles = makeStyles(palette);
@@ -63,7 +65,7 @@ export default function AlbumsScreen() {
         data={albums}
         numColumns={COLUMNS}
         keyExtractor={(album) => album.id}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingBottom: tabBarSpace }]}
         columnWrapperStyle={styles.row}
         refreshControl={
           <RefreshControl

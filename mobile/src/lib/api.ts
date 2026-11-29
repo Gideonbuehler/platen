@@ -340,6 +340,10 @@ export const api = {
   createAlbum: (name: string, assetIds?: string[]) =>
     request<Album>('/albums', { method: 'POST', body: { name, assetIds } }),
 
+  /** The signed-in person's library totals. */
+  libraryStats: () =>
+    request<{ photos: number; videos: number; usageBytes: number }>('/server/stats'),
+
   // --- server settings (admin) ---
   serverSettings: () => request<ServerSettingsResponse>('/server/settings'),
   updateServerSettings: (values: Record<string, ServerSettingValue | null>) =>

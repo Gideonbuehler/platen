@@ -223,6 +223,80 @@ const BACKUP_PREVIEW = (() => {
   };
 })();
 
+/**
+ * The landscape again, filling a w x h cell, shifted in hue so a grid of them
+ * reads as several different photos.
+ */
+const sceneCell = (x, y, w, h, hue, radius) => `<g transform="translate(${x} ${y})">
+    <clipPath id="cell-${x}-${y}"><path d="${rr(0, 0, w, h, radius)}"/></clipPath>
+    <g clip-path="url(#cell-${x}-${y})" style="filter: hue-rotate(${hue}deg)">
+      <g transform="scale(${w / WIN.w} ${h / WIN.h}) translate(${-WIN.x} ${-WIN.y})">${scene}</g>
+    </g>
+  </g>`;
+
+const MEMORIES_PREVIEW = (() => {
+  const w = 660;
+  const h = 440;
+  const g = 6;
+  const cw = (w - g) / 2;
+  const ch = (h - g) / 2;
+  return {
+    w,
+    h,
+    markup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}">
+  <defs>${defs}
+    <clipPath id="widget"><path d="${rr(0, 0, w, h, 44)}"/></clipPath>
+    <linearGradient id="caption" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.55"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#widget)">
+    <rect width="${w}" height="${h}" fill="${SURFACE}"/>
+    ${sceneCell(0, 0, cw, ch, 0, 0)}
+    ${sceneCell(cw + g, 0, cw, ch, 40, 0)}
+    ${sceneCell(0, ch + g, cw, ch, -30, 0)}
+    ${sceneCell(cw + g, ch + g, cw, ch, 80, 0)}
+    <rect width="${w}" height="${h}" fill="url(#caption)"/>
+    <rect x="28" y="${h - 56}" width="220" height="22" rx="11" fill="#ffffff"/>
+  </g>
+</svg>`,
+  };
+})();
+
+const RECENT_PREVIEW = (() => {
+  const w = 660;
+  const h = 180;
+  const pad = 16;
+  const g = 12;
+  const cw = (w - pad * 2 - g * 3) / 4;
+  const ch = h - pad * 2;
+  return {
+    w,
+    h,
+    markup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}">
+  <defs>${defs}</defs>
+  <path d="${rr(0, 0, w, h, 44)}" fill="${SURFACE}"/>
+  ${[0, 1, 2, 3].map((i) => sceneCell(pad + i * (cw + g), pad, cw, ch, i * 35 - 30, 28)).join('\n  ')}
+</svg>`,
+  };
+})();
+
+const STATS_PREVIEW = (() => {
+  const size = 440;
+  const bar = (y, width, colour) => `<rect x="44" y="${y}" width="${width}" height="24" rx="12" fill="${colour}"/>`;
+  return {
+    size,
+    markup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">
+  <path d="${rr(0, 0, size, size, 44)}" fill="${SURFACE}"/>
+  ${bar(70, 120, VIOLET)}
+  ${bar(140, 280, '#f4f4f6')}
+  ${bar(200, 230, '#f4f4f6')}
+  ${bar(260, 190, '#a1a1ad')}
+  ${bar(320, 250, '#a1a1ad')}
+</svg>`,
+  };
+})();
+
 // --- output ------------------------------------------------------------------------
 const outputs = [];
 
@@ -272,5 +346,12 @@ await png('mobile/assets/widget-preview-photo.png', PHOTO_PREVIEW.markup, PHOTO_
 await png('mobile/assets/widget-preview-backup.png', BACKUP_PREVIEW.markup, BACKUP_PREVIEW.w, {
   height: BACKUP_PREVIEW.h,
 });
+await png('mobile/assets/widget-preview-memories.png', MEMORIES_PREVIEW.markup, MEMORIES_PREVIEW.w, {
+  height: MEMORIES_PREVIEW.h,
+});
+await png('mobile/assets/widget-preview-recent.png', RECENT_PREVIEW.markup, RECENT_PREVIEW.w, {
+  height: RECENT_PREVIEW.h,
+});
+await png('mobile/assets/widget-preview-stats.png', STATS_PREVIEW.markup, STATS_PREVIEW.size);
 
 console.log(`Wrote ${outputs.length} files:\n  ${outputs.join('\n  ')}`);

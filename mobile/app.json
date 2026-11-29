@@ -117,6 +117,48 @@
               "resizeMode": "horizontal|vertical",
               "updatePeriodMillis": 1800000,
               "previewImage": "./assets/widget-preview-backup.png"
+            },
+            {
+              "name": "PlatenMemories",
+              "label": "Platen memories",
+              "description": "Up to four photos from this day in past years, or favourites.",
+              "minWidth": "250dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "maxResizeWidth": "480dp",
+              "maxResizeHeight": "420dp",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000,
+              "previewImage": "./assets/widget-preview-memories.png"
+            },
+            {
+              "name": "PlatenRecent",
+              "label": "Platen recent",
+              "description": "Your four newest photos. Tap one to open it.",
+              "minWidth": "250dp",
+              "minHeight": "70dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 1,
+              "maxResizeWidth": "480dp",
+              "maxResizeHeight": "160dp",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000,
+              "previewImage": "./assets/widget-preview-recent.png"
+            },
+            {
+              "name": "PlatenStats",
+              "label": "Platen library",
+              "description": "How many photos, videos and people, and the space they use.",
+              "minWidth": "110dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 2,
+              "targetCellHeight": 2,
+              "maxResizeWidth": "320dp",
+              "maxResizeHeight": "320dp",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000,
+              "previewImage": "./assets/widget-preview-stats.png"
             }
           ]
         }

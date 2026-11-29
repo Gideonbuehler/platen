@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
+import { GlassTabBar } from '../../src/components/GlassTabBar';
 import { useSession } from '../../src/lib/session';
 
 /**
@@ -8,23 +9,21 @@ import { useSession } from '../../src/lib/session';
  * Four destinations, matching the web sidebar's top level. Backup and Settings
  * deliberately sit behind the Library tab rather than taking a slot of their
  * own: they are things you configure once, not places you go.
+ *
+ * The bar itself is GlassTabBar: floating above the gesture handle, over the
+ * content, so each tab pads its own bottom with useTabBarSpace().
  */
 export default function TabsLayout() {
   const { palette } = useSession();
 
   return (
     <Tabs
+      tabBar={(props) => <GlassTabBar {...props} />}
       screenOptions={{
         headerStyle: { backgroundColor: palette.surfaceBase },
         headerTintColor: palette.textPrimary,
         headerTitleStyle: { fontWeight: '600' },
         headerShadowVisible: false,
-        tabBarStyle: {
-          backgroundColor: palette.surfaceBase,
-          borderTopColor: palette.borderSubtle,
-        },
-        tabBarActiveTintColor: palette.accent,
-        tabBarInactiveTintColor: palette.textTertiary,
         sceneStyle: { backgroundColor: palette.surfaceBase },
       }}
     >

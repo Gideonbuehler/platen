@@ -121,3 +121,57 @@ export function relativeTime(iso: string | null, now: Date): string {
   const days = Math.round(hours / 24);
   return days === 1 ? '1 day ago' : `${days} days ago`;
 }
+
+
+/** Up to `count` photos for the collage widget, from the same source as the photo widget. */
+export function chooseCollage(
+  sources: {
+    memories: MemoryCandidates[];
+    favorites: PhotoCandidate[];
+    recent: PhotoCandidate[];
+  },
+  slot: number,
+  count = 4,
+): { title: string; assetIds: string[] } | null {
+  const pickSeveral = <T extends PhotoCandidate>(items: T[]): T[] => {
+    const pool = preferStills(items);
+    if (pool.length <= count) return pool;
+    // A window that moves with the slot, so the collage changes through the day.
+    const start = Math.abs(Math.imul(slot + 7, 2654435761)) % pool.length;
+    return Array.from({ length: count }, (_, i) => pool[(start + i) % pool.length]!);
+  };
+
+  const memoryPhotos = sources.memories.flatMap((memory) =>
+    memory.assets.map((asset) => ({ ...asset, yearsAgo: memory.yearsAgo })),
+  );
+  if (memoryPhotos.length > 0) {
+    const picked = pickSeveral(memoryPhotos);
+    const years = new Set(picked.map((p) => p.yearsAgo));
+    const only = [...years][0]!;
+    return {
+      title: years.size === 1 ? (only === 1 ? '1 year ago today' : `${only} years ago today`) : 'On this day',
+      assetIds: picked.map((p) => p.id),
+    };
+  }
+  if (sources.favorites.length > 0) {
+    return { title: 'Favourites', assetIds: pickSeveral(sources.favorites).map((p) => p.id) };
+  }
+  if (sources.recent.length > 0) {
+    return { title: 'From your library', assetIds: pickSeveral(sources.recent).map((p) => p.id) };
+  }
+  return null;
+}
+
+/** The newest `count` stills, for the recent-photos strip. */
+export function chooseRecent(recent: PhotoCandidate[], count = 4): string[] {
+  return preferStills(recent).slice(0, count).map((p) => p.id);
+}
+
+/** "1.4 GB", "820 MB". */
+export function formatBytes(bytes: number): string {
+  if (bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / 1024 ** index;
+  return `${value < 10 && index > 0 ? value.toFixed(1) : Math.round(value)} ${units[index]}`;
+}
