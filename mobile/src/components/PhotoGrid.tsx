@@ -12,13 +12,12 @@ import {
   Text,
   useWindowDimensions,
   View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   runOnJS,
   useAnimatedRef,
+  useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
   withSequence,
@@ -41,7 +40,7 @@ import {
   rememberAspect,
   setHiddenTile,
   setTileLocator,
-  useHiddenTile,
+  useIsHiddenTile,
   zoomOpen,
   type Rect,
 } from '../lib/zoomTransition';
@@ -121,8 +120,8 @@ const Tile = memo(function Tile({
   selecting,
   selected,
   fromPhone,
-  hidden,
   onPress,
+  onPressIn,
   styles,
 }: {
   asset: Asset;
@@ -134,14 +133,17 @@ const Tile = memo(function Tile({
   selected: boolean;
   /** Draw the phone's own file rather than Platen's thumbnail. */
   fromPhone: boolean;
-  /** Its photo is on its way to or from the viewer: the tile stands empty meanwhile. */
-  hidden: boolean;
   onPress: (id: string) => void;
+  /** A finger came down: a tap may follow, so the full-size photo starts loading. */
+  onPressIn: (id: string) => void;
   styles: Styles;
 }) {
+  // Its photo is on its way to or from the viewer: the tile stands empty meanwhile.
+  const hidden = useIsHiddenTile(asset.id);
   return (
     <Pressable
       onPress={() => onPress(asset.id)}
+      onPressIn={() => onPressIn(asset.id)}
       // No gap after the last tile of a row, so a row fills the width exactly.
       style={{ width: size, height: size, marginRight: last ? 0 : GAP, opacity: hidden ? 0 : 1 }}
       accessibilityState={selecting ? { selected } : undefined}
@@ -311,23 +313,18 @@ export function PhotoGrid({
     if (!header) setListHeaderHeight(0);
   }, [header]);
 
-  // Scroll position goes to the scrollbar as a shared value, not into this
-  // component's state: re-rendering the whole grid on every scroll frame is
-  // what makes long lists stutter.
+  // Scroll position goes to the scrollbar as a shared value, written on the
+  // UI thread as the list moves. Through React it arrived late whenever the
+  // JavaScript thread was busy laying out rows, which is exactly while
+  // scrolling, so the scrollbar trailed the photos. Code here reads it back
+  // with `scrollY.value`, which is always current.
   const scrollY = useSharedValue(0);
-  const scrollOffsetRef = useRef(0);
-  const onScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const offset = event.nativeEvent.contentOffset.y;
-      scrollOffsetRef.current = offset;
-      scrollY.value = offset;
-    },
-    [scrollY],
-  );
+  const onScroll = useAnimatedScrollHandler((event) => {
+    scrollY.value = event.contentOffset.y;
+  });
 
   const assetsRef = useRef(shown);
   assetsRef.current = shown;
-  const hiddenId = useHiddenTile();
   const fromPhoneFor = useCallback(
     (asset: Asset) => !!asset.local && (preferPhoneFiles || isLocalOnly(asset) || !auth),
     [preferPhoneFiles, auth],
@@ -348,7 +345,28 @@ export function PhotoGrid({
     viewport: Math.max(rowHeight, viewportHeight - bottomSpace),
     maxScroll: Math.max(0, contentHeight - viewportHeight),
   };
-  const locate = useCallback(async (id: string): Promise<Rect | null> => {
+  /**
+   * Where the grid's top-left corner is on screen, as last measured while the
+   * grid was showing. The photo shrinking back from the viewer lands using
+   * this one: measured while the viewer still covers the grid, Android can
+   * report the grid without the space above it, and the photo landed short of
+   * its tile and then jumped.
+   */
+  const gridOrigin = useRef<{ x: number; y: number } | null>(null);
+  const measureOrigin = useCallback(
+    () =>
+      new Promise<{ x: number; y: number } | null>((resolve) => {
+        if (!gridView.current) resolve(null);
+        else
+          gridView.current.measureInWindow((x, y) => {
+            gridOrigin.current = { x, y };
+            resolve(gridOrigin.current);
+          });
+      }),
+    [],
+  );
+
+  const locate = useCallback(async (id: string, measure = false): Promise<Rect | null> => {
     const now = placement.current;
     const rowIndex = now.rows.findIndex((row) => row.kind === 'photos' && row.assets.some((asset) => asset.id === id));
     const row = now.rows[rowIndex];
@@ -356,17 +374,14 @@ export function PhotoGrid({
     const column = row.assets.findIndex((asset) => asset.id === id);
     const top = now.listHeaderHeight + (now.offsets[rowIndex] ?? 0);
 
-    let scroll = scrollOffsetRef.current;
+    let scroll = scrollY.value;
     if (top < scroll || top + now.rowHeight > scroll + now.viewport) {
       scroll = Math.min(now.maxScroll, Math.max(0, top - now.viewport / 3));
       listRef.current?.scrollToOffset({ offset: scroll, animated: false });
-      scrollOffsetRef.current = scroll;
+      scrollY.value = scroll;
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }
-    const origin = await new Promise<{ x: number; y: number } | null>((resolve) => {
-      if (!gridView.current) resolve(null);
-      else gridView.current.measureInWindow((x, y) => resolve({ x, y }));
-    });
+    const origin = measure || !gridOrigin.current ? await measureOrigin() : gridOrigin.current;
     if (!origin) return null;
     return {
       x: origin.x + column * (now.tileSize + GAP),
@@ -374,7 +389,7 @@ export function PhotoGrid({
       width: now.tileSize,
       height: now.tileSize,
     };
-  }, [listRef]);
+  }, [listRef, measureOrigin, scrollY]);
   useEffect(() => () => clearTileLocator(locate), [locate]);
 
   const openAsset = useCallback(
@@ -382,18 +397,27 @@ export function PhotoGrid({
       setViewerAssets(assetsRef.current);
       setTileLocator(locate);
       const asset = assetsRef.current.find((item) => item.id === id);
-      const from = asset ? await locate(id) : null;
+      // The grid is on screen now, so this is the moment to measure it.
+      const from = asset ? await locate(id, true) : null;
       if (!asset || !from) {
         router.push(`/photo/${id}`);
         return;
       }
       const screen = Dimensions.get('window');
-      const source = fromPhoneFor(asset)
+      // Grows from the tile's thumbnail, which is already in memory, into the
+      // same full-size version the viewer shows; that one started loading when
+      // the finger came down, so it is usually ready before the photo has
+      // finished growing, and the viewer opens on it rather than on a
+      // stretched thumbnail.
+      const fromPhone = fromPhoneFor(asset);
+      const tile = fromPhone
         ? { uri: asset.local!.uri }
         : mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt);
+      const full = fromPhone ? tile : mediaSource(auth, `/assets/${asset.id}/preview`, asset.updatedAt);
       setHiddenTile(id);
       zoomOpen({
-        source: source ?? { uri: '' },
+        source: full ?? tile ?? { uri: '' },
+        placeholder: tile,
         from,
         to: fitRect(aspectOf(id, asset.width, asset.height), screen.width, screen.height),
         onExpanded: () => router.push(`/photo/${id}`),
@@ -409,6 +433,19 @@ export function PhotoGrid({
   const selecting = selected.size > 0;
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+
+  // A tap opens the full-size version; start fetching it as the finger lands,
+  // a tenth of a second or so before the tap is even recognised.
+  const warmTile = useCallback(
+    (id: string) => {
+      if (selectedRef.current.size > 0) return;
+      const asset = assetsRef.current.find((item) => item.id === id);
+      if (!asset || asset.type !== 'image' || fromPhoneFor(asset)) return;
+      const full = mediaSource(auth, `/assets/${asset.id}/preview`, asset.updatedAt);
+      if (full?.uri) void Image.prefetch(full.uri, { headers: full.headers, cachePolicy: 'memory-disk' }).catch(() => {});
+    },
+    [auth, fromPhoneFor],
+  );
   const clearSelection = useCallback(() => setSelected(new Set()), []);
 
   // A long press ends with the finger lifting, which the tile would otherwise
@@ -514,7 +551,7 @@ export function PhotoGrid({
     haptic('tick');
     const now = latest.current;
     // The row under the fingers, in the layout being left.
-    const contentY = scrollOffsetRef.current + focal - now.listHeaderHeight;
+    const contentY = scrollY.value + focal - now.listHeaderHeight;
     let index = Math.max(0, rowAt(now.layout.offsets, contentY));
     while (now.rows[index] && now.rows[index]!.kind !== 'photos') index++;
     const row = now.rows[index];
@@ -526,7 +563,7 @@ export function PhotoGrid({
       shownTile: now.tileSize * shown,
     };
     setGridColumns(next);
-  }, []);
+  }, [scrollY]);
 
   // Once a new column count has laid out: put the photo back under the
   // fingers and carry on from the size the old layout was showing.
@@ -636,7 +673,7 @@ export function PhotoGrid({
 
   const positionAt = (x: number, y: number): number => {
     const info = dragInfo.current;
-    const contentY = y + scrollOffsetRef.current - info.listHeaderHeight;
+    const contentY = y + scrollY.value - info.listHeaderHeight;
     const asset = assetAtPoint(info.rows, info.offsets, x, contentY, info.tileSize, GAP);
     return asset ? (info.positionOf.get(asset.id) ?? -1) : -1;
   };
@@ -672,9 +709,9 @@ export function PhotoGrid({
         if (dragState.current !== state) return;
         const edge = edgeInfo.current;
         const step = state.y < edge.top ? -EDGE_SPEED : state.y > edge.bottom ? EDGE_SPEED : 0;
-        const offset = Math.min(edge.maxScroll, Math.max(0, scrollOffsetRef.current + step));
-        if (step !== 0 && offset !== scrollOffsetRef.current) {
-          scrollOffsetRef.current = offset;
+        const offset = Math.min(edge.maxScroll, Math.max(0, scrollY.value + step));
+        if (step !== 0 && offset !== scrollY.value) {
+          scrollY.value = offset;
           listRef.current?.scrollToOffset({ offset, animated: false });
           applyDrag();
         }
@@ -791,15 +828,15 @@ export function PhotoGrid({
               selecting={selecting}
               selected={selecting && selected.has(asset.id)}
               fromPhone={fromPhoneFor(asset)}
-              hidden={hiddenId === asset.id}
               onPress={pressTile}
+              onPressIn={warmTile}
               styles={styles}
             />
           ))}
         </View>
       );
     },
-    [styles, rowHeight, tileSize, columns, auth, derivative, pressTile, selecting, selected, toggleDay, palette, fromPhoneFor, hiddenId],
+    [styles, rowHeight, tileSize, columns, auth, derivative, pressTile, warmTile, selecting, selected, toggleDay, palette, fromPhoneFor],
   );
 
   const labelAt = useCallback(
@@ -866,7 +903,7 @@ export function PhotoGrid({
             onEndReached={onEndReached}
             onEndReachedThreshold={1.5}
             onScroll={onScroll}
-            scrollEventThrottle={32}
+            scrollEventThrottle={16}
             onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
             onContentSizeChange={(_w, height) => setContentHeight(height)}
             initialNumToRender={Math.ceil(900 / rowHeight) + 4}

@@ -5,9 +5,34 @@ import Reanimated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
-import { clampScale, clampTranslate, DOUBLE_TAP_SCALE, zoomAbout } from '../lib/zoomMath';
+import {
+  clampScale,
+  clampTranslate,
+  dismissProgress,
+  dismissScale,
+  draggedRect,
+  DOUBLE_TAP_SCALE,
+  shouldDismiss,
+  zoomAbout,
+} from '../lib/zoomMath';
+import { fitRect, type Rect } from '../lib/zoomTransition';
+
+/** Swiping down to close: what the viewer around the photo needs to follow along. */
+export interface DismissHandlers {
+  /** 0 at rest, 1 when dragged well down; the viewer fades its backdrop with it. */
+  progress: SharedValue<number>;
+  onStart: () => void;
+  /** Let go too early: the photo has gone back to where it was. */
+  onCancel: () => void;
+  /** Let go far enough down: close from where the photo is now. */
+  onDismiss: (from: Rect) => void;
+}
+
+const SPRING_BACK = { damping: 22, stiffness: 260 };
 
 /**
  * A full-screen photo you can zoom into.
@@ -28,6 +53,9 @@ export function ZoomableImage({
   onZoomedChange,
   onError,
   onLoad,
+  placeholder,
+  aspect = 1,
+  dismiss,
 }: {
   source: ImageSource | undefined;
   width: number;
@@ -40,6 +68,12 @@ export function ZoomableImage({
   onError?: () => void;
   /** The image has been drawn. */
   onLoad?: () => void;
+  /** Shown until `source` has loaded: the grid's thumbnail, already in memory. */
+  placeholder?: ImageSource;
+  /** Width over height of the photo, to know where it sits when closed by a swipe. */
+  aspect?: number;
+  /** Swipe down to close; off when not given. */
+  dismiss?: DismissHandlers;
 }) {
   const scale = useSharedValue(1);
   const x = useSharedValue(0);
@@ -48,6 +82,10 @@ export function ZoomableImage({
   const startX = useSharedValue(0);
   const startY = useSharedValue(0);
   const [zoomed, setZoomed] = useState(false);
+  // The swipe down, applied over the zoom: the whole frame follows the finger.
+  const dragX = useSharedValue(0);
+  const dragY = useSharedValue(0);
+  const dragScale = useSharedValue(1);
 
   const report = useCallback(
     (next: boolean) => {
@@ -125,26 +163,73 @@ export function ZoomableImage({
     if (success) runOnJS(onTap)();
   });
 
-  const gesture = Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(doubleTap, singleTap));
+  // Where the photo rests when not dragged, for working out where it is mid-drag.
+  const rest = fitRect(aspect, width, height);
+  const progress = dismiss?.progress;
+  const onDismissStart = dismiss?.onStart;
+  const onDismissCancel = dismiss?.onCancel;
+  const onDismiss = dismiss?.onDismiss;
+
+  // Down only, and only at normal size: zoomed in, a drag looks around the
+  // photo; sideways, it pages to the next one.
+  const swipeDown = Gesture.Pan()
+    .enabled(!!dismiss && !zoomed)
+    .activeOffsetY(14)
+    .failOffsetX([-14, 14])
+    .maxPointers(1)
+    .onStart(() => {
+      if (onDismissStart) runOnJS(onDismissStart)();
+    })
+    .onUpdate((event) => {
+      const amount = dismissProgress(event.translationY, height);
+      dragX.value = event.translationX;
+      // Above the resting place it resists, so it is clear up is not a way out.
+      dragY.value = event.translationY > 0 ? event.translationY : event.translationY * 0.25;
+      dragScale.value = dismissScale(amount);
+      if (progress) progress.value = amount;
+    })
+    .onEnd((event, success) => {
+      if (success && shouldDismiss(dragY.value, event.velocityY, height)) {
+        const from = draggedRect(rest, width, height, dragX.value, dragY.value, dragScale.value);
+        if (onDismiss) runOnJS(onDismiss)(from);
+        return;
+      }
+      dragX.value = withSpring(0, SPRING_BACK);
+      dragY.value = withSpring(0, SPRING_BACK);
+      dragScale.value = withSpring(1, SPRING_BACK);
+      if (progress) progress.value = withTiming(0, { duration: 200 });
+      if (onDismissCancel) runOnJS(onDismissCancel)();
+    });
+
+  const gesture = Gesture.Simultaneous(pinch, pan, swipeDown, Gesture.Exclusive(doubleTap, singleTap));
 
   const transform = useAnimatedStyle(() => ({
     transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }],
   }));
+  const dragStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: dragX.value }, { translateY: dragY.value }, { scale: dragScale.value }],
+  }));
 
   return (
     <GestureDetector gesture={gesture}>
-      <Reanimated.View style={{ width, height, overflow: 'hidden' }} collapsable={false}>
-        <Reanimated.View style={[{ width, height }, transform]}>
-          <Image
-            source={source}
-            onError={onError}
-            onLoad={onLoad}
-            style={{ width, height }}
-            contentFit="contain"
-            transition={140}
-            cachePolicy="memory-disk"
-            recyclingKey={recyclingKey}
-          />
+      <Reanimated.View style={[{ width, height }, dragStyle]} collapsable={false}>
+        <Reanimated.View style={{ width, height, overflow: 'hidden' }} collapsable={false}>
+          <Reanimated.View style={[{ width, height }, transform]}>
+            {/* No fade: the placeholder is the same photo, and a cross-fade from
+                soft to sharp is exactly the "low resolution first" look. */}
+            <Image
+              source={source}
+              placeholder={placeholder}
+              placeholderContentFit="contain"
+              onError={onError}
+              onLoad={onLoad}
+              style={{ width, height }}
+              contentFit="contain"
+              transition={0}
+              cachePolicy="memory-disk"
+              recyclingKey={recyclingKey}
+            />
+          </Reanimated.View>
         </Reanimated.View>
       </Reanimated.View>
     </GestureDetector>

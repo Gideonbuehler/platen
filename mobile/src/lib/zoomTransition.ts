@@ -23,7 +23,10 @@ export type ZoomJob =
   | {
       kind: 'open';
       id: number;
+      /** The full-screen version, drawn as soon as it has loaded. */
       source: ImageSource;
+      /** The tile's own thumbnail, already in memory: shown until `source` arrives. */
+      placeholder?: ImageSource;
       from: Rect;
       to: Rect;
       /** Once the photo fills the screen: show the viewer under it. */
@@ -36,6 +39,8 @@ export type ZoomJob =
       from: Rect;
       /** The tile to land in, or null to fade away where it is. */
       to: Rect | null;
+      /** How dark the backdrop already is (a swipe down has been fading it); 1 by default. */
+      backdrop?: number;
       onDone: () => void;
     };
 
@@ -119,10 +124,14 @@ const subscribeHidden = (listener: () => void) => {
     hiddenListeners.delete(listener);
   };
 };
-const hiddenSnapshot = () => hidden;
 
-export function useHiddenTile(): string | null {
-  return useSyncExternalStore(subscribeHidden, hiddenSnapshot, hiddenSnapshot);
+/**
+ * Whether this one tile is standing empty. A tile asks about itself, so only
+ * the two tiles whose answer changes re-render, not every row of the grid.
+ */
+export function useIsHiddenTile(id: string): boolean {
+  const snapshot = () => hidden === id;
+  return useSyncExternalStore(subscribeHidden, snapshot, snapshot);
 }
 
 // --- the shape of each photo, as its thumbnail showed it ------------------------------

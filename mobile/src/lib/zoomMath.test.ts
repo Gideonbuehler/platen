@@ -1,6 +1,15 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
-import { clampScale, clampTranslate, MAX_SCALE, zoomAbout } from './zoomMath';
+import {
+  clampScale,
+  clampTranslate,
+  dismissProgress,
+  dismissScale,
+  draggedRect,
+  MAX_SCALE,
+  shouldDismiss,
+  zoomAbout,
+} from './zoomMath';
 
 describe('zoom maths', () => {
   it('keeps the scale between fit and the maximum', () => {
@@ -26,5 +35,35 @@ describe('zoom maths', () => {
     assert.equal(translate + 100 * 2, 100);
     // Zooming about the centre needs no movement.
     assert.equal(zoomAbout(0, 0, 1, 3), 0);
+  });
+});
+
+describe('swiping down to close', () => {
+  it('grows from 0 to 1 over the first part of the screen and stays there', () => {
+    assert.equal(dismissProgress(0, 800), 0);
+    assert.equal(dismissProgress(-50, 800), 0, 'dragging up is not closing');
+    assert.equal(dismissProgress(180, 800), 0.5);
+    assert.equal(dismissProgress(2000, 800), 1);
+  });
+
+  it('shrinks the photo, but not to nothing', () => {
+    assert.equal(dismissScale(0), 1);
+    assert.ok(Math.abs(dismissScale(1) - 0.6) < 1e-9);
+  });
+
+  it('closes on a long enough drag or a downward flick, not on a nudge', () => {
+    assert.equal(shouldDismiss(150, 0, 800), true);
+    assert.equal(shouldDismiss(60, 0, 800), false);
+    assert.equal(shouldDismiss(40, 1500, 800), true, 'a quick flick');
+    assert.equal(shouldDismiss(10, 1500, 800), false, 'a flick that barely moved');
+    assert.equal(shouldDismiss(150, -2000, 800) && shouldDismiss(60, -2000, 800), false);
+  });
+
+  it('reports where the shrunken, moved photo is, for the close to start from', () => {
+    // A 400x300 photo centred in a 400x800 frame, at half size, moved 10 right and 100 down.
+    const rest = { x: 0, y: 250, width: 400, height: 300 };
+    assert.deepEqual(draggedRect(rest, 400, 800, 10, 100, 0.5), { x: 110, y: 425, width: 200, height: 150 });
+    // At rest it is where it was.
+    assert.deepEqual(draggedRect(rest, 400, 800, 0, 0, 1), rest);
   });
 });
