@@ -19,6 +19,7 @@ import { publicShareRoutes, shareAdminRoutes } from './routes/share.js';
 import { searchRoutes } from './routes/search.js';
 import { serverRoutes } from './routes/server.js';
 import { peopleRoutes } from './routes/people.js';
+import { groupRoutes } from './routes/groups.js';
 import { libraryRoutes } from './routes/libraries.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -185,6 +186,7 @@ export async function buildApp(
   await app.register(shareAdminRoutes, { prefix: '/api/shares' });
   await app.register(searchRoutes, { prefix: '/api/search' });
   await app.register(peopleRoutes, { prefix: '/api/people' });
+  await app.register(groupRoutes, { prefix: '/api/groups' });
   await app.register(libraryRoutes, { prefix: '/api/libraries' });
   await app.register(publicShareRoutes, { prefix: '/api/public' });
 

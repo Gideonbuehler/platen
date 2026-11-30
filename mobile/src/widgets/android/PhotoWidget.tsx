@@ -1,5 +1,5 @@
 import { FlexWidget, ImageWidget, OverlapWidget, TextWidget } from 'react-native-android-widget';
-import type { WidgetSnapshot } from '../snapshot';
+import type { WidgetPhoto, WidgetSnapshot } from '../snapshot';
 
 /**
  * Home-screen photo: "on this day", else a favourite. Tapping opens it.
@@ -16,14 +16,17 @@ const BACKGROUND = '#141418';
 
 export function PhotoWidget({
   snapshot,
+  photo: chosen,
   width,
   height,
 }: {
   snapshot: WidgetSnapshot;
+  /** This widget's photo, when it shows a person or group; else on this day. */
+  photo?: WidgetPhoto | null;
   width: number;
   height: number;
 }) {
-  const photo = snapshot.photo;
+  const photo = chosen === undefined ? snapshot.photo : chosen;
 
   if (!snapshot.signedIn || !photo) {
     return (

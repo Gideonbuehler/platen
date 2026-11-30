@@ -7,9 +7,12 @@
  */
 import 'expo-router/entry';
 import { Platform } from 'react-native';
-import { registerWidgetTaskHandler } from 'react-native-android-widget';
+import { registerWidgetConfigurationScreen, registerWidgetTaskHandler } from 'react-native-android-widget';
 import { widgetTaskHandler } from './src/widgets/android/taskHandler';
+import { WidgetConfigurationScreen } from './src/widgets/android/WidgetConfiguration';
 
 if (Platform.OS === 'android') {
   registerWidgetTaskHandler(widgetTaskHandler);
+  // Choosing what a photo widget shows: a person, a group, or on this day.
+  registerWidgetConfigurationScreen(WidgetConfigurationScreen);
 }

@@ -16,7 +16,7 @@ import { mediaSource } from '../../src/lib/mediaSource';
 import { getStats, type BackupStats } from '../../src/lib/backup';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
-import type { Person } from '../../src/types';
+import type { PeopleGroup, Person } from '../../src/types';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
 import { PressableScale } from '../../src/components/PressableScale';
 
@@ -35,6 +35,7 @@ export default function LibraryScreen() {
   const styles = makeStyles(palette);
 
   const [people, setPeople] = useState<Person[]>([]);
+  const [groups, setGroups] = useState<PeopleGroup[]>([]);
   const [suggestionCount, setSuggestionCount] = useState(0);
   const [backup, setBackup] = useState<BackupStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -42,12 +43,14 @@ export default function LibraryScreen() {
   const auth = useMediaAuth();
 
   const load = useCallback(async () => {
-    const [peopleResult, statsResult, suggestionsResult] = await Promise.allSettled([
+    const [peopleResult, statsResult, suggestionsResult, groupsResult] = await Promise.allSettled([
       api.people(),
       getStats(),
       api.personSuggestions(),
+      api.groups(),
     ]);
     if (peopleResult.status === 'fulfilled') setPeople(peopleResult.value);
+    if (groupsResult.status === 'fulfilled') setGroups(groupsResult.value);
     if (statsResult.status === 'fulfilled') setBackup(statsResult.value);
     setSuggestionCount(suggestionsResult.status === 'fulfilled' ? suggestionsResult.value.length : 0);
   }, []);
@@ -127,6 +130,43 @@ export default function LibraryScreen() {
               <Ionicons name="chevron-forward" size={16} color={palette.textTertiary} />
             </PressableScale>
           )}
+        </View>
+      )}
+
+      {/* ---- Groups of people ------------------------------------------- */}
+      {people.length > 0 && (
+        <View>
+          <Text style={styles.sectionTitle}>Groups</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.peopleRow}>
+            {groups.map((group) => (
+              <PressableScale key={group.id} style={styles.group} onPress={() => router.push(`/group/${group.id}`)}>
+                <View style={styles.groupCover}>
+                  {group.coverAssetId && auth ? (
+                    <Image
+                      source={mediaSource(auth, `/assets/${group.coverAssetId}/thumbnail`)}
+                      onError={retryMediaAuth}
+                      style={styles.avatarImage}
+                      contentFit="cover"
+                      transition={160}
+                      cachePolicy="memory-disk"
+                    />
+                  ) : (
+                    <Ionicons name="people" size={26} color={palette.textTertiary} />
+                  )}
+                </View>
+                <Text style={styles.groupName} numberOfLines={1}>
+                  {group.name}
+                </Text>
+                <Text style={styles.groupCount}>{group.assetCount}</Text>
+              </PressableScale>
+            ))}
+            <PressableScale style={styles.group} onPress={() => router.push('/group-edit')}>
+              <View style={[styles.groupCover, styles.groupNew]}>
+                <Ionicons name="add" size={28} color={palette.accent} />
+              </View>
+              <Text style={styles.groupName}>New group</Text>
+            </PressableScale>
+          </ScrollView>
         </View>
       )}
 
@@ -258,6 +298,20 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       backgroundColor: p.accentMuted,
     },
     suggestionsText: { flex: 1, fontSize: fontSize.sm, fontWeight: '600', color: p.textPrimary },
+    group: { width: 104 },
+    groupCover: {
+      width: 104,
+      height: 104,
+      borderRadius: radius.lg,
+      overflow: 'hidden',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: p.surfaceRaised,
+      marginBottom: spacing.xs,
+    },
+    groupNew: { backgroundColor: p.accentMuted },
+    groupName: { fontSize: fontSize.sm, fontWeight: '500', color: p.textPrimary },
+    groupCount: { fontSize: fontSize.xs, color: p.textSecondary },
     person: { alignItems: 'center', width: 68, gap: spacing.xs },
     avatar: {
       width: 64,

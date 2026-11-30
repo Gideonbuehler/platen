@@ -135,3 +135,52 @@
   font-size: var(--text-sm);
   line-height: 1.5;
 }
+
+/* People and groups whose name matches, above the photos. */
+.search-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.search-person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 4px var(--space-3) 4px 4px;
+  border-radius: var(--radius-full);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  transition: background var(--duration-fast) var(--ease);
+}
+
+.search-person:hover {
+  background: var(--surface-overlay);
+}
+
+.search-person-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  background: var(--surface-overlay);
+  color: var(--text-tertiary);
+}
+
+.search-person-face img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.search-group .search-person-face {
+  background: var(--accent-muted, var(--surface-overlay));
+  color: var(--accent);
+}

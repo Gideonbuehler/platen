@@ -8,6 +8,7 @@ import type {
   Memory,
   Person,
   PersonMergeSuggestion,
+  PeopleGroup,
   PlacePoint,
   AuthResponse,
   AuthTokens,
@@ -372,6 +373,15 @@ export const api = {
   asset: (id: string) => request<Asset>(`/assets/${id}`),
   /** Every located photo, for the map. */
   places: () => request<PlacePoint[]>('/assets/places'),
+
+  groups: () => request<PeopleGroup[]>('/groups'),
+  group: (id: string) => request<PeopleGroup>(`/groups/${id}`),
+  groupAssets: (id: string) => request<{ items: Asset[]; nextCursor: string | null }>(`/groups/${id}/assets`),
+  createGroup: (body: { name: string; personIds: string[]; matchAll?: boolean }) =>
+    request<PeopleGroup>('/groups', { method: 'POST', body }),
+  updateGroup: (id: string, body: { name?: string; personIds?: string[]; matchAll?: boolean }) =>
+    request<PeopleGroup>(`/groups/${id}`, { method: 'PATCH', body }),
+  deleteGroup: (id: string) => request<void>(`/groups/${id}`, { method: 'DELETE', raw: true }),
   /** Chosen photos by id, at most 2000 at a time. */
   lookupAssets: (ids: string[]) => request<Asset[]>('/assets/lookup', { method: 'POST', body: { ids } }),
   updateAsset: (id: string, body: { isFavorite?: boolean; isArchived?: boolean }) =>

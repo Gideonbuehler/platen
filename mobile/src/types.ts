@@ -159,6 +159,21 @@ export interface Person {
   createdAt: string;
 }
 
+/**
+ * A named group of people ("Family"). Its photos are the ones with any of its
+ * people in them, or with `matchAll`, only those with all of them together.
+ */
+export interface PeopleGroup {
+  id: string;
+  name: string;
+  matchAll: boolean;
+  people: { id: string; name: string | null; coverFaceId: string | null }[];
+  assetCount: number;
+  coverAssetId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** Two people who look like the same person; merge `merge` into `keep`. */
 export interface PersonMergeSuggestion {
   keep: Person;

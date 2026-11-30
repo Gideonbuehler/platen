@@ -5,7 +5,9 @@ import {
   chooseCollage,
   choosePhoto,
   chooseRecent,
+  chooseRotation,
   formatBytes,
+  rotationIndex,
   relativeTime,
   type PhotoCandidate,
 } from './pick';
@@ -104,5 +106,33 @@ describe('collage and recent', () => {
     assert.equal(formatBytes(0), '0 B');
     assert.equal(formatBytes(1536), '1.5 KB');
     assert.equal(formatBytes(182 * 1024 ** 3), '182 GB');
+  });
+});
+
+describe('a widget rotating through a person or group', () => {
+  const photo = (i: number, type: 'image' | 'video' = 'image') => ({
+    id: `p${i}`,
+    type,
+    takenAt: '2024-01-01T00:00:00Z',
+    takenAtOffset: null,
+  });
+
+  it('spreads its picks across all of their photos, differently each slot', () => {
+    const all = Array.from({ length: 40 }, (_, i) => photo(i));
+    const picks = chooseRotation(all, 7, 6).map((p) => p.id);
+    assert.equal(new Set(picks).size, 6);
+    assert.notDeepEqual(chooseRotation(all, 8, 6).map((p) => p.id), picks);
+  });
+
+  it('takes every photo when there are few, and stills over videos', () => {
+    assert.deepEqual(chooseRotation([photo(1), photo(2, 'video'), photo(3)], 1, 6).map((p) => p.id), ['p1', 'p3']);
+  });
+
+  it('moves to the next photo every period, round and round', () => {
+    const half = 30 * 60 * 1000;
+    assert.equal(rotationIndex(4, 0, half), 0);
+    assert.equal(rotationIndex(4, half, half), 1);
+    assert.equal(rotationIndex(4, 4 * half, half), 0);
+    assert.equal(rotationIndex(0, half, half), -1);
   });
 });

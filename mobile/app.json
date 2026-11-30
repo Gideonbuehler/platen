@@ -101,7 +101,8 @@
             {
               "name": "PlatenPhoto",
               "label": "Platen photo",
-              "description": "A photo from this day in past years, or one of your favourites.",
+              "description": "Photos of someone, or a group of people, in turn. Or this day in past years.",
+              "widgetFeatures": "reconfigurable|configuration_optional",
               "minWidth": "110dp",
               "minHeight": "110dp",
               "targetCellWidth": 2,

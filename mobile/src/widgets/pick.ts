@@ -175,3 +175,21 @@ export function formatBytes(bytes: number): string {
   const value = bytes / 1024 ** index;
   return `${value < 10 && index > 0 ? value.toFixed(1) : Math.round(value)} ${units[index]}`;
 }
+
+/**
+ * A rotation for a widget showing one person or group: up to `count` photos
+ * spread across all of theirs, a different spread each slot.
+ */
+export function chooseRotation<T extends PhotoCandidate>(items: T[], slot: number, count: number): T[] {
+  const pool = preferStills(items);
+  if (pool.length <= count) return pool;
+  const start = Math.abs(Math.imul(slot + 1, 2654435761)) % pool.length;
+  const step = Math.floor(pool.length / count);
+  return Array.from({ length: count }, (_, i) => pool[(start + i * step) % pool.length]!);
+}
+
+/** Which of a rotation's photos to show at `now`: the next one every `everyMs`. */
+export function rotationIndex(length: number, now: number, everyMs: number): number {
+  if (length <= 0) return -1;
+  return Math.floor(now / everyMs) % length;
+}

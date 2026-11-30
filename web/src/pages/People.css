@@ -329,3 +329,95 @@
 .merge-more {
   margin-top: var(--space-2);
 }
+
+/* ---------------------------------------------------------------------------
+ * Groups of people
+ * ------------------------------------------------------------------------ */
+
+.people-group-bar {
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.people-group-name {
+  flex: 1 1 220px;
+}
+
+.people-group-together {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+}
+
+.people-groups h2 {
+  margin: var(--space-2) 0 var(--space-3);
+  font-size: var(--text-lg);
+}
+
+.people-groups-row {
+  display: flex;
+  gap: var(--space-4);
+  overflow-x: auto;
+  padding-bottom: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.group-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 140px;
+  flex-shrink: 0;
+}
+
+.group-cover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 140px;
+  height: 140px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--surface-overlay);
+  color: var(--text-tertiary);
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.group-card:hover .group-cover {
+  transform: translateY(-2px);
+}
+
+.group-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.group-detail-faces {
+  display: flex;
+}
+
+.group-detail-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-left: -14px;
+  border-radius: var(--radius-full);
+  border: 3px solid var(--surface-base);
+  overflow: hidden;
+  background: var(--surface-overlay);
+  color: var(--text-tertiary);
+}
+
+.group-detail-face:first-child {
+  margin-left: 0;
+}
+
+.group-detail-face img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
