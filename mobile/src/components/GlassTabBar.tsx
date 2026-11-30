@@ -3,14 +3,8 @@ import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { BlurView } from 'expo-blur';
 import { useEffect } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import Reanimated, {
-  Easing,
-  interpolate,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
+import Reanimated, { interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { duration, easeInOut, easeOut } from '../lib/motion';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAnyGridSelecting } from '../lib/selectionMode';
 import { useSession } from '../lib/session';
@@ -62,9 +56,9 @@ export function useTabBarBottom(): number {
   return bottomOffset(insets.bottom);
 }
 
-const SPRING = { damping: 18, stiffness: 260, mass: 0.7 };
+const SETTLE = { duration: duration.base, easing: easeOut };
 
-/** One tab. The active one's pill grows in behind its icon, and the icon gives a little when pressed. */
+/** One tab. The active one's pill fades in behind its icon, and the icon gives a little when pressed. */
 function TabItem({
   focused,
   icon,
@@ -85,15 +79,15 @@ function TabItem({
   const active = useSharedValue(focused ? 1 : 0);
   const pressed = useSharedValue(0);
   useEffect(() => {
-    active.value = withSpring(focused ? 1 : 0, SPRING);
+    active.value = withTiming(focused ? 1 : 0, SETTLE);
   }, [focused, active]);
 
   const pillStyle = useAnimatedStyle(() => ({
     opacity: active.value,
-    transform: [{ scaleX: interpolate(active.value, [0, 1], [0.5, 1]) }],
+    transform: [{ scaleX: interpolate(active.value, [0, 1], [0.85, 1]) }],
   }));
   const iconStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: interpolate(pressed.value, [0, 1], [1, 0.86]) }],
+    transform: [{ scale: interpolate(pressed.value, [0, 1], [1, 0.94]) }],
   }));
 
   return (
@@ -101,10 +95,10 @@ function TabItem({
       onPress={onPress}
       onLongPress={onLongPress}
       onPressIn={() => {
-        pressed.value = withTiming(1, { duration: 80 });
+        pressed.value = withTiming(1, { duration: 110, easing: easeOut });
       }}
       onPressOut={() => {
-        pressed.value = withSpring(0, SPRING);
+        pressed.value = withTiming(0, SETTLE);
       }}
       style={styles.item}
       accessibilityRole="tab"
@@ -127,18 +121,16 @@ export function GlassTabBar({ state, descriptors, navigation }: BottomTabBarProp
   const insets = useSafeAreaInsets();
   const styles = makeStyles(palette, isDark);
 
-  // Slides away while photos are being selected; the selection bar takes its place.
+  // Fades out while photos are being selected, as the selection bar fades in
+  // in its place.
   const selecting = useAnyGridSelecting();
   const away = useSharedValue(selecting ? 1 : 0);
   useEffect(() => {
-    away.value = selecting
-      ? withTiming(1, { duration: 220, easing: Easing.in(Easing.cubic) })
-      : withSpring(0, SPRING);
+    away.value = withTiming(selecting ? 1 : 0, { duration: duration.base, easing: easeInOut });
   }, [selecting, away]);
-  const hide = bottomOffset(insets.bottom) + BAR_HEIGHT + 24;
   const wrapStyle = useAnimatedStyle(() => ({
-    opacity: 1 - away.value * 0.6,
-    transform: [{ translateY: away.value * hide }],
+    opacity: 1 - away.value,
+    transform: [{ translateY: away.value * 10 }],
   }));
 
   return (

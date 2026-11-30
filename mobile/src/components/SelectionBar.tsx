@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text } from 'react-native';
-import Reanimated, { SlideInDown, SlideOutDown } from 'react-native-reanimated';
+import Reanimated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
 import { getGalleryLinks } from '../lib/backup';
@@ -16,6 +16,7 @@ import { fontSize, radius, spacing } from '../lib/theme';
 import type { Asset } from '../types';
 import { AlbumPicker } from './AlbumPicker';
 import { PressableScale } from './PressableScale';
+import { duration } from '../lib/motion';
 
 type Busy = 'share' | 'favourite' | null;
 
@@ -109,12 +110,12 @@ export function SelectionBar({
   return (
     <>
       <Reanimated.View
-        entering={SlideInDown.springify().damping(18).stiffness(220)}
-        exiting={SlideOutDown.duration(180)}
+        entering={FadeIn.duration(duration.base)}
+        exiting={FadeOut.duration(duration.quick)}
         style={[styles.bar, { bottom }]}
       >
         <PressableScale onPress={onClose} hitSlop={10} style={styles.button} accessibilityLabel="Clear selection">
-          <Ionicons name="close" size={22} color={palette.textPrimary} />
+          <Ionicons name="close" size={20} color={palette.textPrimary} />
         </PressableScale>
         <Text style={styles.count} numberOfLines={1}>
           {selected.length} selected
@@ -173,7 +174,6 @@ function BarButton({
       onPress={onPress}
       disabled={busy}
       hitSlop={6}
-      scaleTo={0.85}
       style={styles.button}
       accessibilityLabel={label}
       accessibilityRole="button"
@@ -181,7 +181,7 @@ function BarButton({
       {busy ? (
         <ActivityIndicator size="small" color={palette.accent} />
       ) : (
-        <Ionicons name={icon} size={22} color={tint ?? palette.textPrimary} />
+        <Ionicons name={icon} size={20} color={tint ?? palette.textPrimary} />
       )}
     </PressableScale>
   );
@@ -193,7 +193,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       position: 'absolute',
       left: spacing.md,
       right: spacing.md,
-      height: 56,
+      height: 50,
       flexDirection: 'row',
       alignItems: 'center',
       paddingHorizontal: spacing.sm,
@@ -201,12 +201,12 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       backgroundColor: p.surfaceOverlay,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: p.borderSubtle,
-      elevation: 8,
+      elevation: 6,
       shadowColor: '#000',
-      shadowOpacity: 0.25,
+      shadowOpacity: 0.18,
       shadowRadius: 12,
       shadowOffset: { width: 0, height: 4 },
     },
-    count: { flex: 1, fontSize: fontSize.md, fontWeight: '600', color: p.textPrimary, marginLeft: spacing.xs },
-    button: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+    count: { flex: 1, fontSize: fontSize.sm + 1, fontWeight: '600', color: p.textPrimary, marginLeft: spacing.xs },
+    button: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   });

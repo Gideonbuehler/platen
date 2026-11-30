@@ -20,7 +20,6 @@ import Reanimated, {
   useAnimatedStyle,
   useSharedValue,
   withSequence,
-  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { Image } from 'expo-image';
@@ -42,6 +41,7 @@ import type { Asset } from '../types';
 import { GridScrubber } from './GridScrubber';
 import { useTabBarBottom } from './GlassTabBar';
 import { SelectionBar } from './SelectionBar';
+import { duration, easeOut } from '../lib/motion';
 
 const GAP = 2;
 /** Day headers have a fixed height too, so every row's position is known. */
@@ -56,9 +56,8 @@ const EDGE_ZONE = 64;
 const EDGE_SPEED = 14;
 /** Room the selection bar takes at the bottom of a screen with no tab bar. */
 const SELECTION_BAR_SPACE = 72;
-/** A selected tile shrinks back from its neighbours, the way a gallery app's does. */
-const TILE_SPRING = { damping: 16, stiffness: 280, mass: 0.6 };
-const SELECTED_SCALE = 0.86;
+/** A selected tile draws back a little from its neighbours. */
+const SELECTED_SCALE = 0.9;
 
 function formatDuration(ms: number): string {
   const total = Math.round(ms / 1000);
@@ -115,23 +114,23 @@ const Tile = memo(function Tile({
   const picked = useSharedValue(selected ? 1 : 0);
   const mode = useSharedValue(selecting ? 1 : 0);
   useEffect(() => {
-    picked.value = withSpring(selected ? 1 : 0, TILE_SPRING);
+    picked.value = withTiming(selected ? 1 : 0, { duration: duration.base, easing: easeOut });
   }, [selected, picked]);
   useEffect(() => {
-    mode.value = withTiming(selecting ? 1 : 0, { duration: 160 });
+    mode.value = withTiming(selecting ? 1 : 0, { duration: duration.base, easing: easeOut });
   }, [selecting, mode]);
 
   const photoStyle = useAnimatedStyle(() => ({
-    borderRadius: picked.value * 12,
+    borderRadius: picked.value * 8,
     transform: [{ scale: 1 - picked.value * (1 - SELECTED_SCALE) }],
   }));
   const ringStyle = useAnimatedStyle(() => ({
     opacity: mode.value,
-    transform: [{ scale: 0.6 + mode.value * 0.4 }],
+    transform: [{ scale: 0.85 + mode.value * 0.15 }],
   }));
   const fillStyle = useAnimatedStyle(() => ({
     opacity: picked.value,
-    transform: [{ scale: 0.3 + picked.value * 0.7 }],
+    transform: [{ scale: 0.7 + picked.value * 0.3 }],
   }));
   const backdropStyle = useAnimatedStyle(() => ({ opacity: picked.value }));
 

@@ -4,14 +4,16 @@ import {
   Dimensions,
   FlatList,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
+import { readPhoneFolders, type PhoneFolder } from '../../src/lib/localLibrary';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaSource } from '../../src/lib/mediaSource';
 import { useSession } from '../../src/lib/session';
@@ -22,6 +24,10 @@ import { PressableScale } from '../../src/components/PressableScale';
 
 const COLUMNS = 2;
 
+/**
+ * Albums: the phone's own folders (Camera, Screenshots, WhatsApp…) along the
+ * top, as a gallery app shows them, then the albums in Platen.
+ */
 export default function AlbumsScreen() {
   const tabBarSpace = useTabBarSpace();
   const { palette } = useSession();
@@ -32,7 +38,17 @@ export default function AlbumsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [folders, setFolders] = useState<PhoneFolder[]>([]);
   const auth = useMediaAuth();
+
+  // From the phone, not the server: read on every visit, so new photos and
+  // folders show, and never waited on.
+  const loadFolders = useCallback(() => {
+    void readPhoneFolders()
+      .then(setFolders)
+      .catch(() => {});
+  }, []);
+  useFocusEffect(loadFolders);
 
   const load = useCallback(async () => {
     try {
@@ -72,11 +88,50 @@ export default function AlbumsScreen() {
             refreshing={refreshing}
             onRefresh={async () => {
               setRefreshing(true);
+              loadFolders();
               await load();
               setRefreshing(false);
             }}
             tintColor={palette.accent}
           />
+        }
+        ListHeaderComponent={
+          <>
+            {folders.length > 0 && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>On this phone</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.folders}
+                  style={styles.foldersScroller}
+                >
+                  {folders.map((folder) => (
+                    <PressableScale
+                      key={folder.id}
+                      style={styles.folder}
+                      onPress={() =>
+                        router.push({ pathname: '/phone-album/[id]', params: { id: folder.id, title: folder.title } })
+                      }
+                    >
+                      <Image
+                        source={{ uri: folder.coverUri ?? undefined }}
+                        style={styles.folderCover}
+                        contentFit="cover"
+                        transition={200}
+                        cachePolicy="memory-disk"
+                      />
+                      <Text style={styles.name} numberOfLines={1}>
+                        {folder.title}
+                      </Text>
+                      <Text style={styles.count}>{folder.count}</Text>
+                    </PressableScale>
+                  ))}
+                </ScrollView>
+              </View>
+            )}
+            {folders.length > 0 && albums.length > 0 && <Text style={styles.sectionTitle}>In Platen</Text>}
+          </>
         }
         ListEmptyComponent={
           <View style={styles.empty}>
@@ -130,6 +185,13 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       backgroundColor: p.surfaceBase,
     },
     list: { padding: spacing.md, gap: spacing.lg },
+    section: { marginBottom: spacing.sm },
+    sectionTitle: { fontSize: fontSize.md, fontWeight: '600', color: p.textPrimary, marginBottom: spacing.sm },
+    // Runs to the screen's edges while the rest of the page keeps its margin.
+    foldersScroller: { marginHorizontal: -spacing.md },
+    folders: { gap: spacing.md, paddingHorizontal: spacing.md },
+    folder: { width: 104 },
+    folderCover: { width: 104, height: 104, borderRadius: radius.lg, backgroundColor: p.surfaceRaised },
     row: { gap: spacing.md },
     cover: {
       borderRadius: radius.lg,

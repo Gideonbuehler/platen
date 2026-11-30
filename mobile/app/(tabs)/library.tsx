@@ -14,7 +14,6 @@ import { api } from '../../src/lib/api';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaSource } from '../../src/lib/mediaSource';
 import { getStats, type BackupStats } from '../../src/lib/backup';
-import { readPhoneFolders, type PhoneFolder } from '../../src/lib/localLibrary';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Person } from '../../src/types';
@@ -38,16 +37,11 @@ export default function LibraryScreen() {
   const [people, setPeople] = useState<Person[]>([]);
   const [suggestionCount, setSuggestionCount] = useState(0);
   const [backup, setBackup] = useState<BackupStats | null>(null);
-  const [folders, setFolders] = useState<PhoneFolder[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const auth = useMediaAuth();
 
   const load = useCallback(async () => {
-    // The phone's folders come from the phone, not the server: no waiting on it.
-    void readPhoneFolders()
-      .then(setFolders)
-      .catch(() => {});
     const [peopleResult, statsResult, suggestionsResult] = await Promise.allSettled([
       api.people(),
       getStats(),
@@ -133,36 +127,6 @@ export default function LibraryScreen() {
               <Ionicons name="chevron-forward" size={16} color={palette.textTertiary} />
             </PressableScale>
           )}
-        </View>
-      )}
-
-      {/* ---- The phone's own folders ------------------------------------ */}
-      {folders.length > 0 && (
-        <View>
-          <Text style={styles.sectionTitle}>On this phone</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.peopleRow}>
-            {folders.map((folder) => (
-              <PressableScale
-                key={folder.id}
-                style={styles.folder}
-                onPress={() =>
-                  router.push({ pathname: '/phone-album/[id]', params: { id: folder.id, title: folder.title } })
-                }
-              >
-                <Image
-                  source={{ uri: folder.coverUri ?? undefined }}
-                  style={styles.folderCover}
-                  contentFit="cover"
-                  transition={160}
-                  cachePolicy="memory-disk"
-                />
-                <Text style={styles.folderName} numberOfLines={1}>
-                  {folder.title}
-                </Text>
-                <Text style={styles.folderCount}>{folder.count}</Text>
-              </PressableScale>
-            ))}
-          </ScrollView>
         </View>
       )}
 
@@ -291,16 +255,6 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     },
     suggestionsText: { flex: 1, fontSize: fontSize.sm, fontWeight: '600', color: p.textPrimary },
     person: { alignItems: 'center', width: 68, gap: spacing.xs },
-    folder: { width: 104 },
-    folderCover: {
-      width: 104,
-      height: 104,
-      borderRadius: radius.lg,
-      backgroundColor: p.surfaceRaised,
-      marginBottom: spacing.xs,
-    },
-    folderName: { fontSize: fontSize.sm, fontWeight: '500', color: p.textPrimary },
-    folderCount: { fontSize: fontSize.xs, color: p.textSecondary },
     avatar: {
       width: 64,
       height: 64,

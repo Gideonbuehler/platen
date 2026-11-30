@@ -1,15 +1,15 @@
 import { Pressable, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
-import Reanimated, { interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import Reanimated, { interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { duration, easeOut } from '../lib/motion';
 
 const AnimatedPressable = Reanimated.createAnimatedComponent(Pressable);
 
 /**
- * A Pressable that gives a little under the finger: it shrinks quickly on
- * press and springs back on release, on the UI thread, so it feels the same
- * however busy the app is.
+ * A Pressable that gives a little under the finger and eases back on
+ * release, on the UI thread, so it feels the same however busy the app is.
  */
 export function PressableScale({
-  scaleTo = 0.95,
+  scaleTo = 0.97,
   style,
   onPressIn,
   onPressOut,
@@ -29,11 +29,11 @@ export function PressableScale({
     <AnimatedPressable
       {...rest}
       onPressIn={(event) => {
-        pressed.value = withTiming(1, { duration: 90 });
+        pressed.value = withTiming(1, { duration: 110, easing: easeOut });
         onPressIn?.(event);
       }}
       onPressOut={(event) => {
-        pressed.value = withSpring(0, { damping: 14, stiffness: 320, mass: 0.6 });
+        pressed.value = withTiming(0, { duration: duration.quick, easing: easeOut });
         onPressOut?.(event);
       }}
       style={[style, animated]}

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
-import Reanimated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { api } from '../lib/api';
 import { showError } from '../lib/dialog';
 import { useMediaAuth } from '../lib/mediaAuth';
@@ -73,7 +72,7 @@ export function AlbumPicker({
             <Text style={styles.title}>Add to album</Text>
 
             {naming ? (
-              <Reanimated.View entering={FadeInDown.duration(180)} style={styles.newRow}>
+              <View style={styles.newRow}>
                 <TextInput
                   value={name}
                   onChangeText={setName}
@@ -91,7 +90,7 @@ export function AlbumPicker({
                 >
                   <Text style={styles.createText}>Create</Text>
                 </PressableScale>
-              </Reanimated.View>
+              </View>
             ) : (
               <PressableScale scaleTo={0.98} style={styles.row} onPress={() => setNaming(true)}>
                 <View style={[styles.cover, styles.newCover]}>
@@ -109,8 +108,8 @@ export function AlbumPicker({
                 keyExtractor={(album) => album.id}
                 style={styles.list}
                 keyboardShouldPersistTaps="handled"
-                renderItem={({ item, index }) => (
-                  <Reanimated.View entering={FadeIn.delay(Math.min(index, 8) * 30).duration(200)}>
+                renderItem={({ item }) => (
+                  <View>
                     <PressableScale scaleTo={0.98} style={styles.row} onPress={() => void add(item)}>
                       <View style={styles.cover}>
                         {item.coverAssetId && auth ? (
@@ -134,7 +133,7 @@ export function AlbumPicker({
                         </Text>
                       </View>
                     </PressableScale>
-                  </Reanimated.View>
+                  </View>
                 )}
               />
             )}
@@ -148,8 +147,8 @@ export function AlbumPicker({
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
     title: {
-      fontSize: fontSize.lg,
-      fontWeight: '700',
+      fontSize: fontSize.md,
+      fontWeight: '600',
       color: p.textPrimary,
       paddingHorizontal: spacing.lg,
       paddingBottom: spacing.sm,
@@ -164,8 +163,8 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     },
     rowText: { flex: 1 },
     cover: {
-      width: 52,
-      height: 52,
+      width: 44,
+      height: 44,
       borderRadius: radius.lg,
       overflow: 'hidden',
       alignItems: 'center',
@@ -174,7 +173,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     },
     coverImage: { width: '100%', height: '100%' },
     newCover: { backgroundColor: p.accentMuted },
-    rowTitle: { fontSize: fontSize.md, color: p.textPrimary, fontWeight: '600' },
+    rowTitle: { fontSize: fontSize.md, color: p.textPrimary, fontWeight: '500' },
     rowDetail: { fontSize: fontSize.sm, color: p.textSecondary, marginTop: 2 },
     newRow: {
       flexDirection: 'row',
@@ -185,7 +184,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     },
     input: {
       flex: 1,
-      height: 48,
+      height: 44,
       paddingHorizontal: spacing.md,
       borderRadius: radius.lg,
       backgroundColor: p.surfaceRaised,
@@ -193,7 +192,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       fontSize: fontSize.md,
     },
     createButton: {
-      height: 48,
+      height: 44,
       paddingHorizontal: spacing.lg,
       borderRadius: radius.lg,
       backgroundColor: p.accent,
