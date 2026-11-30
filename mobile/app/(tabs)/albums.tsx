@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
@@ -62,6 +62,18 @@ export default function AlbumsScreen() {
   useEffect(() => {
     void load().finally(() => setLoading(false));
   }, [load]);
+
+  // Back from an album that was renamed, deleted, or had photos added: reload quietly.
+  const firstFocus = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      if (firstFocus.current) {
+        firstFocus.current = false;
+        return;
+      }
+      void load();
+    }, [load]),
+  );
 
   const size = (Dimensions.get('window').width - spacing.md * 3) / COLUMNS;
 

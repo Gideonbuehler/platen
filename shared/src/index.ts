@@ -91,6 +91,12 @@ export interface ServerInfo {
   /** True until the first (admin) account exists. Drives first-run setup. */
   needsOnboarding: boolean;
   allowRegistration: boolean;
+  /**
+   * The address people outside reach the server at (the Public URL setting).
+   * Share links are built on it: the phone itself may be using a home-network
+   * address nobody else can open.
+   */
+  publicUrl: string;
   features: {
     ml: boolean;
     video: boolean;

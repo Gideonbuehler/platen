@@ -16,6 +16,7 @@ import type {
   ServerInfo,
   ServerSettingValue,
   ServerSettingsResponse,
+  ShareLink,
   User,
 } from '../types';
 
@@ -347,6 +348,14 @@ export const api = {
     request<Album>('/albums', { method: 'POST', body: { name, assetIds } }),
   addToAlbum: (id: string, assetIds: string[]) =>
     request<{ added: number }>(`/albums/${id}/assets`, { method: 'POST', body: { assetIds } }),
+  removeFromAlbum: (id: string, assetIds: string[]) =>
+    request<void>(`/albums/${id}/assets`, { method: 'DELETE', body: { assetIds }, raw: true }),
+  renameAlbum: (id: string, name: string) => request<Album>(`/albums/${id}`, { method: 'PATCH', body: { name } }),
+  deleteAlbum: (id: string) => request<void>(`/albums/${id}`, { method: 'DELETE', raw: true }),
+
+  shareLinks: () => request<ShareLink[]>('/shares'),
+  createShareLink: (body: { albumId?: string; assetId?: string }) =>
+    request<ShareLink>('/shares', { method: 'POST', body }),
 
   /** The signed-in person's library totals. */
   libraryStats: () =>

@@ -30,7 +30,8 @@ import { Scrim } from '../../src/components/Scrim';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Asset } from '../../src/types';
-import { showError } from '../../src/lib/dialog';
+import { showError, showToast } from '../../src/lib/dialog';
+import { ensureInPlaten } from '../../src/lib/platenCopies';
 import { PressableScale } from '../../src/components/PressableScale';
 import { haptic } from '../../src/lib/nativeMedia';
 
@@ -207,10 +208,39 @@ export default function PhotoScreen() {
   // playback never starts on a video half-swiped past.
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60 }).current;
 
+  const [favouriting, setFavouriting] = useState(false);
   const toggleFavourite = useCallback(async () => {
-    if (!asset) return;
+    if (!asset || favouriting) return;
     const next = !asset.isFavorite;
     haptic('tick');
+
+    // Only on the phone: favourites live in Platen, so it is backed up first,
+    // then shown as Platen's photo from here on.
+    if (isLocalOnly(asset)) {
+      setFavouriting(true);
+      try {
+        const { ids } = await ensureInPlaten([asset], () =>
+          showToast('Backing it up first…', { icon: 'cloud-upload-outline' }),
+        );
+        const serverId = ids[0];
+        if (!serverId) throw new Error('It could not be backed up.');
+        await api.updateAsset(serverId, { isFavorite: true });
+        const fromPlaten = await api.asset(serverId).catch(() => null);
+        const now: Asset = {
+          ...(fromPlaten ?? { ...asset, id: serverId }),
+          isFavorite: true,
+          local: asset.local ? { ...asset.local, backedUp: true } : undefined,
+        };
+        setAssets((list) => list.map((item) => (item.id === asset.id ? now : item)));
+        announceChange({ replace: { [asset.id]: now }, favourite: { ids: [serverId], value: true } });
+        showToast('Backed up and added to favourites', { tone: 'success' });
+      } catch (err) {
+        showError('Could not add to favourites', err);
+      } finally {
+        setFavouriting(false);
+      }
+      return;
+    }
 
     // Optimistic: a heart that waits for a round trip feels broken.
     setAssets((list) =>
@@ -224,7 +254,7 @@ export default function PhotoScreen() {
         list.map((item) => (item.id === asset.id ? { ...item, isFavorite: !next } : item)),
       );
     }
-  }, [asset]);
+  }, [asset, favouriting]);
 
   /** Takes what a delete changed out of this viewer, and out of the grids behind it. */
   const applyDelete = useCallback(
@@ -375,6 +405,12 @@ export default function PhotoScreen() {
               icon={asset.local?.backedUp ? 'cloud-done-outline' : 'cloud-offline-outline'}
               label={asset.local?.backedUp ? 'Backed up' : 'Not backed up'}
               onPress={() => router.push('/backup')}
+              palette={palette}
+            />
+            <Action
+              icon={favouriting ? 'hourglass-outline' : 'heart-outline'}
+              label="Favourite"
+              onPress={toggleFavourite}
               palette={palette}
             />
             <Action
