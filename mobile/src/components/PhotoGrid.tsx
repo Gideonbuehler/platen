@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   FlatList,
   PixelRatio,
   Pressable,
@@ -23,9 +24,12 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { atPinchLimit, pinchStep, tileSizeFor, wantsPreview } from '../lib/gridColumns';
 import { buildRows, rowAt, rowOffsets, type GridRow } from '../lib/gridRows';
 import { setGridColumns, useGridColumns } from '../lib/gridSize';
+import { onGalleryChange } from '../lib/galleryChanges';
+import { assetAtPoint, dragSelection, type DragMode } from '../lib/gridSelection';
 import { retryMediaAuth, useMediaAuth } from '../lib/mediaAuth';
 import { mediaSource, type MediaAuth } from '../lib/mediaSource';
 import { useSession } from '../lib/session';
@@ -33,6 +37,7 @@ import { setViewerAssets } from '../lib/viewer';
 import { fontSize, radius, spacing } from '../lib/theme';
 import type { Asset } from '../types';
 import { GridScrubber } from './GridScrubber';
+import { SelectionBar } from './SelectionBar';
 
 const GAP = 2;
 /** Day headers have a fixed height too, so every row's position is known. */
@@ -42,6 +47,11 @@ const SCRUBBER_MIN_SCREENS = 3;
 /** How far the grid stretches with the fingers while the next layout is on its way. */
 const PINCH_MIN = 0.5;
 const PINCH_MAX = 2.2;
+/** Dragging a selection this close to the top or bottom scrolls the grid. */
+const EDGE_ZONE = 64;
+const EDGE_SPEED = 14;
+/** Room the selection bar takes above `bottomSpace`. */
+const SELECTION_BAR_SPACE = 72;
 
 function formatDuration(ms: number): string {
   const total = Math.round(ms / 1000);
@@ -62,6 +72,8 @@ export interface PhotoGridProps {
   groupByDate?: boolean;
   /** Room at the bottom for the floating tab bar, on screens that have one. */
   bottomSpace?: number;
+  /** Long-press to select is on unless a screen turns it off. */
+  selectable?: boolean;
 }
 
 type Styles = ReturnType<typeof makeStyles>;
@@ -76,7 +88,9 @@ const Tile = memo(function Tile({
   last,
   auth,
   derivative,
-  onOpen,
+  selecting,
+  selected,
+  onPress,
   styles,
 }: {
   asset: Asset;
@@ -84,14 +98,17 @@ const Tile = memo(function Tile({
   last: boolean;
   auth: MediaAuth | null;
   derivative: 'thumbnail' | 'preview';
-  onOpen: (id: string) => void;
+  selecting: boolean;
+  selected: boolean;
+  onPress: (id: string) => void;
   styles: Styles;
 }) {
   return (
     <Pressable
-      onPress={() => onOpen(asset.id)}
+      onPress={() => onPress(asset.id)}
       // No gap after the last tile of a row, so a row fills the width exactly.
       style={{ width: size, height: size, marginRight: last ? 0 : GAP }}
+      accessibilityState={selecting ? { selected } : undefined}
     >
       <Image
         // The phone's own file when it has one: no download, and there offline.
@@ -123,6 +140,15 @@ const Tile = memo(function Tile({
           <Ionicons name="cloud-offline-outline" size={12} color="#fff" />
         </View>
       )}
+
+      {selecting && (
+        <>
+          {selected && <View style={styles.selectedWash} />}
+          <View style={[styles.check, selected && styles.checkOn]}>
+            {selected && <Ionicons name="checkmark" size={14} color="#fff" />}
+          </View>
+        </>
+      )}
     </Pressable>
   );
 });
@@ -147,11 +173,13 @@ export function PhotoGrid({
   header,
   groupByDate = true,
   bottomSpace = 0,
+  selectable = true,
 }: PhotoGridProps) {
   const { palette } = useSession();
   const router = useRouter();
   const styles = useMemo(() => makeStyles(palette), [palette]);
   const auth = useMediaAuth();
+  const insets = useSafeAreaInsets();
 
   const columns = useGridColumns();
   const { width } = useWindowDimensions();
@@ -160,7 +188,45 @@ export function PhotoGrid({
   // Two big tiles per row would stretch a 320px thumbnail; use the preview.
   const derivative = wantsPreview(tileSize, PixelRatio.get()) ? 'preview' : 'thumbnail';
 
-  const rows = useMemo(() => buildRows(assets, columns, groupByDate), [assets, columns, groupByDate]);
+  // Deletes and favourites from the viewer or a selection show at once,
+  // before the screen next reloads its list.
+  const [changes, setChanges] = useState(() => ({
+    removed: new Set<string>(),
+    leftPhone: new Set<string>(),
+    favourite: new Map<string, boolean>(),
+  }));
+  useEffect(
+    () =>
+      onGalleryChange((change) =>
+        setChanges((current) => {
+          const next = {
+            removed: new Set(current.removed),
+            leftPhone: new Set(current.leftPhone),
+            favourite: new Map(current.favourite),
+          };
+          change.removed?.forEach((id) => next.removed.add(id));
+          change.leftPhone?.forEach((id) => next.leftPhone.add(id));
+          change.favourite?.ids.forEach((id) => next.favourite.set(id, change.favourite!.value));
+          return next;
+        }),
+      ),
+    [],
+  );
+  const shown = useMemo(() => {
+    if (changes.removed.size === 0 && changes.leftPhone.size === 0 && changes.favourite.size === 0) return assets;
+    return assets
+      .filter((asset) => !changes.removed.has(asset.id))
+      .map((asset) => {
+        const favourite = changes.favourite.get(asset.id);
+        const leftPhone = asset.local && changes.leftPhone.has(asset.id);
+        if (favourite === undefined && !leftPhone) return asset;
+        const next = { ...asset, isFavorite: favourite ?? asset.isFavorite };
+        if (leftPhone) delete next.local;
+        return next;
+      });
+  }, [assets, changes]);
+
+  const rows = useMemo(() => buildRows(shown, columns, groupByDate), [shown, columns, groupByDate]);
   const layout = useMemo(() => rowOffsets(rows, HEADER_HEIGHT, rowHeight), [rows, rowHeight]);
 
   const listRef = useRef<FlatList<GridRow<Asset>>>(null);
@@ -195,14 +261,68 @@ export function PhotoGrid({
     [scrollListeners],
   );
 
-  const assetsRef = useRef(assets);
-  assetsRef.current = assets;
+  const assetsRef = useRef(shown);
+  assetsRef.current = shown;
   const openAsset = useCallback(
     (id: string) => {
       setViewerAssets(assetsRef.current);
       router.push(`/photo/${id}`);
     },
     [router],
+  );
+
+  // --- selecting --------------------------------------------------------------
+  // Long-press a photo to start, then drag across others; tap to add or
+  // remove one. See src/lib/gridSelection.ts.
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const selecting = selected.size > 0;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const clearSelection = useCallback(() => setSelected(new Set()), []);
+
+  // A long press ends with the finger lifting, which the tile would otherwise
+  // take as a tap and undo the selection it just made.
+  const ignoreTapUntil = useRef(0);
+  const pressTile = useCallback(
+    (id: string) => {
+      if (Date.now() < ignoreTapUntil.current) return;
+      if (selectedRef.current.size === 0) {
+        openAsset(id);
+        return;
+      }
+      setSelected((current) => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    },
+    [openAsset],
+  );
+
+  // Photos deleted elsewhere drop out of the selection too.
+  useEffect(() => {
+    if (selectedRef.current.size === 0) return;
+    const present = new Set(shown.map((asset) => asset.id));
+    setSelected((current) => {
+      const next = new Set([...current].filter((id) => present.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [shown]);
+
+  // Back leaves selecting before it leaves the screen.
+  useEffect(() => {
+    if (!selecting) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      clearSelection();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [selecting, clearSelection]);
+
+  const selectedAssets = useMemo(
+    () => (selecting ? shown.filter((asset) => selected.has(asset.id)) : []),
+    [selecting, shown, selected],
   );
 
   // --- pinch to resize ------------------------------------------------------
@@ -348,6 +468,124 @@ export function PhotoGrid({
     ],
   );
 
+  // --- drag to select ----------------------------------------------------------
+  // Runs on the JS thread: each step changes the selection, which is React
+  // state anyway. Handlers are read through a ref so the gesture is built once
+  // and a re-render mid-drag does not cancel it.
+  const order = useMemo(() => shown.map((asset) => asset.id), [shown]);
+  const positionOf = useMemo(() => new Map(order.map((id, index) => [id, index])), [order]);
+  const dragInfo = useRef({ rows, offsets: layout.offsets, tileSize, listHeaderHeight, order, positionOf });
+  dragInfo.current = { rows, offsets: layout.offsets, tileSize, listHeaderHeight, order, positionOf };
+  const edgeInfo = useRef({ top: 0, bottom: 0, maxScroll: 0 });
+  edgeInfo.current = {
+    top: EDGE_ZONE,
+    bottom: viewportHeight - bottomSpace - SELECTION_BAR_SPACE - EDGE_ZONE,
+    maxScroll: Math.max(0, contentHeight - viewportHeight),
+  };
+
+  const dragState = useRef<{
+    anchor: number;
+    mode: DragMode;
+    before: Set<string>;
+    x: number;
+    y: number;
+    frame: number | null;
+  } | null>(null);
+
+  const positionAt = (x: number, y: number): number => {
+    const info = dragInfo.current;
+    const contentY = y + scrollOffsetRef.current - info.listHeaderHeight;
+    const asset = assetAtPoint(info.rows, info.offsets, x, contentY, info.tileSize, GAP);
+    return asset ? (info.positionOf.get(asset.id) ?? -1) : -1;
+  };
+  const applyDrag = () => {
+    const state = dragState.current;
+    if (!state) return;
+    const at = positionAt(state.x, state.y);
+    if (at >= 0) setSelected(dragSelection(state.before, dragInfo.current.order, state.anchor, at, state.mode));
+  };
+
+  const dragHandlers = useRef({
+    begin: (_x: number, _y: number) => {},
+    move: (_x: number, _y: number) => {},
+    end: () => {},
+  });
+  dragHandlers.current = {
+    begin: (x, y) => {
+      const at = positionAt(x, y);
+      if (at < 0) return;
+      const before = selectedRef.current;
+      const mode: DragMode = before.has(dragInfo.current.order[at]!) ? 'deselect' : 'select';
+      ignoreTapUntil.current = Number.MAX_SAFE_INTEGER;
+      const state = { anchor: at, mode, before, x, y, frame: null as number | null };
+      dragState.current = state;
+      setSelected(dragSelection(before, dragInfo.current.order, at, at, mode));
+
+      // Held near the top or bottom, the grid scrolls on under the finger.
+      const tick = () => {
+        if (dragState.current !== state) return;
+        const edge = edgeInfo.current;
+        const step = state.y < edge.top ? -EDGE_SPEED : state.y > edge.bottom ? EDGE_SPEED : 0;
+        const offset = Math.min(edge.maxScroll, Math.max(0, scrollOffsetRef.current + step));
+        if (step !== 0 && offset !== scrollOffsetRef.current) {
+          scrollOffsetRef.current = offset;
+          listRef.current?.scrollToOffset({ offset, animated: false });
+          applyDrag();
+        }
+        state.frame = requestAnimationFrame(tick);
+      };
+      state.frame = requestAnimationFrame(tick);
+    },
+    move: (x, y) => {
+      const state = dragState.current;
+      if (!state) return;
+      state.x = x;
+      state.y = y;
+      applyDrag();
+    },
+    end: () => {
+      const state = dragState.current;
+      // Also called when a plain tap or a scroll ends the gesture before it began.
+      if (!state) return;
+      if (state.frame !== null) cancelAnimationFrame(state.frame);
+      dragState.current = null;
+      ignoreTapUntil.current = Date.now() + 250;
+    },
+  };
+
+  const dragSelect = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(selectable)
+        .activateAfterLongPress(300)
+        .maxPointers(1)
+        .runOnJS(true)
+        .onStart((event) => dragHandlers.current.begin(event.x, event.y))
+        .onUpdate((event) => dragHandlers.current.move(event.x, event.y))
+        .onFinalize(() => dragHandlers.current.end()),
+    [selectable],
+  );
+  const gestures = useMemo(() => Gesture.Simultaneous(pinch, dragSelect), [pinch, dragSelect]);
+
+  /** A day header, while selecting, selects or clears that whole day. */
+  const toggleDay = useCallback(
+    (headerIndex: number) => {
+      const ids: string[] = [];
+      for (let i = headerIndex + 1; i < rows.length; i++) {
+        const row = rows[i]!;
+        if (row.kind !== 'photos') break;
+        for (const asset of row.assets) ids.push(asset.id);
+      }
+      setSelected((current) => {
+        const next = new Set(current);
+        if (ids.every((id) => current.has(id))) ids.forEach((id) => next.delete(id));
+        else ids.forEach((id) => next.add(id));
+        return next;
+      });
+    },
+    [rows],
+  );
+
   const pinchStyle = useAnimatedStyle(() => {
     const dx = focalX.value - viewWidth.value / 2;
     const dy = focalY.value - viewHeight.value / 2;
@@ -373,8 +611,18 @@ export function PhotoGrid({
   );
 
   const renderItem = useCallback(
-    ({ item }: { item: GridRow<Asset> }) => {
+    ({ item, index: rowIndex }: { item: GridRow<Asset>; index: number }) => {
       if (item.kind === 'header') {
+        if (selecting) {
+          return (
+            <Pressable style={[styles.header, styles.headerSelecting]} onPress={() => toggleDay(rowIndex)}>
+              <Text style={[styles.headerText, styles.headerLabel]} numberOfLines={1}>
+                {item.label}
+              </Text>
+              <Ionicons name="checkmark-circle-outline" size={20} color={palette.textSecondary} />
+            </Pressable>
+          );
+        }
         return (
           <View style={styles.header}>
             <Text style={styles.headerText} numberOfLines={1}>
@@ -393,14 +641,16 @@ export function PhotoGrid({
               last={index === columns - 1}
               auth={auth}
               derivative={derivative}
-              onOpen={openAsset}
+              selecting={selecting}
+              selected={selecting && selected.has(asset.id)}
+              onPress={pressTile}
               styles={styles}
             />
           ))}
         </View>
       );
     },
-    [styles, rowHeight, tileSize, columns, auth, derivative, openAsset],
+    [styles, rowHeight, tileSize, columns, auth, derivative, pressTile, selecting, selected, toggleDay, palette],
   );
 
   const labelAt = useCallback(
@@ -449,7 +699,7 @@ export function PhotoGrid({
 
   return (
     <View style={styles.fill}>
-      <GestureDetector gesture={pinch}>
+      <GestureDetector gesture={gestures}>
         <Reanimated.View
           style={[styles.fill, pinchStyle]}
           collapsable={false}
@@ -479,7 +729,11 @@ export function PhotoGrid({
             // Android's default clips off-screen rows by detaching them, which
             // is known to leave images blank when they come back.
             removeClippedSubviews={false}
-            contentContainerStyle={bottomSpace ? { paddingBottom: bottomSpace } : undefined}
+            contentContainerStyle={
+              bottomSpace || selecting
+                ? { paddingBottom: bottomSpace + (selecting ? SELECTION_BAR_SPACE : 0) }
+                : undefined
+            }
             showsVerticalScrollIndicator={!showScrubber}
           />
         </Reanimated.View>
@@ -492,6 +746,14 @@ export function PhotoGrid({
           maxOffset={maxOffset}
           labelAt={labelAt}
           onScrub={scrubTo}
+        />
+      )}
+
+      {selecting && (
+        <SelectionBar
+          selected={selectedAssets}
+          bottom={bottomSpace > 0 ? bottomSpace + spacing.xs : insets.bottom + spacing.md}
+          onClose={clearSelection}
         />
       )}
     </View>
@@ -516,6 +778,8 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       paddingHorizontal: spacing.md,
       paddingBottom: spacing.sm,
     },
+    headerSelecting: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm },
+    headerLabel: { flex: 1 },
     headerText: {
       fontSize: fontSize.md,
       fontWeight: '600',
@@ -550,5 +814,20 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderRadius: radius.full,
       backgroundColor: '#fff',
     },
+    selectedWash: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.25)' },
+    check: {
+      position: 'absolute',
+      left: 6,
+      top: 6,
+      width: 22,
+      height: 22,
+      borderRadius: radius.full,
+      borderWidth: 2,
+      borderColor: '#fff',
+      backgroundColor: 'rgba(0,0,0,0.2)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    checkOn: { backgroundColor: p.accent, borderColor: p.accent },
     footer: { padding: spacing.xl, alignItems: 'center' },
   });

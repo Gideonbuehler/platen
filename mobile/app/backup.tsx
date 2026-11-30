@@ -28,9 +28,16 @@ import {
   registerBackgroundBackup,
   unregisterBackgroundBackup,
 } from '../src/lib/backgroundTask';
+import { findFreeable, freeUp } from '../src/lib/freeUpSpace';
+import { phoneHasTrash } from '../src/lib/nativeMedia';
 import { useSession } from '../src/lib/session';
+import { formatBytes } from '../src/widgets/pick';
 import { refreshWidgets } from '../src/widgets/update';
 import { fontSize, radius, spacing } from '../src/lib/theme';
+
+function itemCount(count: number): string {
+  return `${count.toLocaleString()} ${count === 1 ? 'item' : 'items'}`;
+}
 
 export default function BackupScreen() {
   const { palette } = useSession();
@@ -87,6 +94,52 @@ export default function BackupScreen() {
     await setSettings(patch);
     setLocalSettings((prev) => (prev ? { ...prev, ...patch } : prev));
     await refresh();
+  };
+
+  const [freeing, setFreeing] = useState(false);
+  const startFreeUp = async () => {
+    if (!(await ensurePermission())) return;
+    setFreeing(true);
+    try {
+      const found = await findFreeable();
+      if (!found) {
+        Alert.alert('Can’t reach your server', 'Platen checks with it first, so nothing is removed that it does not have.');
+        return;
+      }
+      if (found.ids.length === 0) {
+        Alert.alert('Nothing to free up', 'Platen has none of the photos still on this phone, so there is nothing to remove.');
+        return;
+      }
+      const size = found.bytes > 0 ? ` That frees about ${formatBytes(found.bytes)}.` : '';
+      Alert.alert(
+        `Remove ${itemCount(found.ids.length)} from this phone?`,
+        `They are in Platen, and stay there.${size}`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Remove',
+            style: 'destructive',
+            onPress: async () => {
+              try {
+                const freed = await freeUp(found);
+                if (freed.count === 0) return;
+                await refresh();
+                Alert.alert(
+                  'Space freed',
+                  `Removed ${itemCount(freed.count)}${freed.bytes > 0 ? `, about ${formatBytes(freed.bytes)}` : ''}.`,
+                );
+              } catch (err) {
+                Alert.alert('Could not remove them', err instanceof Error ? err.message : 'Unknown error');
+              }
+            },
+          },
+        ],
+      );
+    } catch (err) {
+      Alert.alert('Could not check', err instanceof Error ? err.message : 'Unknown error');
+    } finally {
+      setFreeing(false);
+    }
   };
 
   const startBackup = async (ignoreConditions = false) => {
@@ -205,6 +258,26 @@ export default function BackupScreen() {
           </Text>
         </Pressable>
       )}
+
+      {/* --- free up space ---------------------------------------------- */}
+      <View style={styles.card}>
+        <Text style={styles.rowTitle}>Free up space</Text>
+        <Text style={styles.rowSubtitle}>
+          Removes photos and videos from this phone that are already in Platen. They stay in Platen
+          {phoneHasTrash() ? ', and in the phone’s trash for 30 days.' : '.'}
+        </Text>
+        <Pressable
+          style={[styles.button, styles.buttonSecondary]}
+          disabled={freeing}
+          onPress={() => void startFreeUp()}
+        >
+          {freeing ? (
+            <ActivityIndicator color={palette.textPrimary} />
+          ) : (
+            <Text style={styles.buttonSecondaryText}>Free up space</Text>
+          )}
+        </Pressable>
+      </View>
 
       {/* --- settings --------------------------------------------------- */}
       <View style={styles.card}>

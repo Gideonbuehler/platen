@@ -181,7 +181,7 @@ export interface UploadCheckResponse {
 /** What one phone has backed up: its own ids for the files, and what they became. */
 export interface DeviceAssetsResponse {
   deviceAssetIds: string[];
-  assets: { deviceAssetId: string; assetId: string }[];
+  assets: { deviceAssetId: string; assetId: string; fileSize: number }[];
 }
 
 export interface UploadResult {

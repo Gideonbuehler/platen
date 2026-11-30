@@ -345,6 +345,8 @@ export const api = {
   album: (id: string) => request<Album>(`/albums/${id}`),
   createAlbum: (name: string, assetIds?: string[]) =>
     request<Album>('/albums', { method: 'POST', body: { name, assetIds } }),
+  addToAlbum: (id: string, assetIds: string[]) =>
+    request<{ added: number }>(`/albums/${id}/assets`, { method: 'POST', body: { assetIds } }),
 
   /** The signed-in person's library totals. */
   libraryStats: () =>

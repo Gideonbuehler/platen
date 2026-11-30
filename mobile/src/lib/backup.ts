@@ -175,28 +175,34 @@ export async function getGalleryLinks(): Promise<{ links: Record<string, string>
  * own file in place of the server's.
  */
 export async function syncLedgerFromServer(): Promise<number> {
+  const response = await fetchDeviceAssets();
+  if (!response) return 0;
+  const { deviceAssetIds, assets = [] } = response;
+  const [ledger, links] = await Promise.all([readLedger(), readLinks()]);
+  for (const id of deviceAssetIds) ledger.add(id);
+  for (const { deviceAssetId, assetId } of assets) links[deviceAssetId] = assetId;
+  await Promise.all([writeLedger(ledger), writeLinks(links)]);
+  return deviceAssetIds.length;
+}
+
+/** What the server has from this phone, by media library id. Null when it cannot be reached. */
+export async function fetchDeviceAssets(): Promise<DeviceAssetsResponse | null> {
   const [base, token, deviceId] = await Promise.all([
     getServerUrl(),
     getAccessToken(),
     getDeviceId(),
   ]);
-  if (!base || !token) return 0;
+  if (!base || !token) return null;
 
   try {
     const response = await fetch(
       `${base}/api/assets/device/${encodeURIComponent(deviceId)}`,
       { headers: { Authorization: `Bearer ${token}` } },
     );
-    if (!response.ok) return 0;
-
-    const { deviceAssetIds, assets = [] } = (await response.json()) as DeviceAssetsResponse;
-    const [ledger, links] = await Promise.all([readLedger(), readLinks()]);
-    for (const id of deviceAssetIds) ledger.add(id);
-    for (const { deviceAssetId, assetId } of assets) links[deviceAssetId] = assetId;
-    await Promise.all([writeLedger(ledger), writeLinks(links)]);
-    return deviceAssetIds.length;
+    if (!response.ok) return null;
+    return (await response.json()) as DeviceAssetsResponse;
   } catch {
-    return 0;
+    return null;
   }
 }
 

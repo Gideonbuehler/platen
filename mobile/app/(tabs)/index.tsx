@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
+import * as MediaLibrary from 'expo-media-library';
 import { MemoriesRow } from '../../src/components/MemoriesRow';
 import { PhotoGrid } from '../../src/components/PhotoGrid';
 import { api } from '../../src/lib/api';
@@ -109,6 +110,19 @@ export default function TimelineScreen() {
       if (state === 'active') void readPhone(false);
     });
     return () => subscription.remove();
+  }, [readPhone]);
+
+  // Photos taken, deleted or moved to the trash, here or in another app.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const subscription = MediaLibrary.addListener(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void readPhone(false), 800);
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      subscription.remove();
+    };
   }, [readPhone]);
 
   const onRefresh = useCallback(async () => {

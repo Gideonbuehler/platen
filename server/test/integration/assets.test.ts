@@ -122,8 +122,9 @@ describe('an upload whose row cannot be written', () => {
 
 describe('a phone asking what it has backed up', () => {
   it('learns which server photo each of its files became', async () => {
+    const data = uniqueBytes();
     const body = multipartBody(
-      { filename: 'phone.jpg', contentType: 'image/jpeg', data: uniqueBytes() },
+      { filename: 'phone.jpg', contentType: 'image/jpeg', data },
       { takenAt: '2024-06-01T12:00:00Z', deviceId: 'pixel-1', deviceAssetId: 'media-42' },
     );
     const uploaded = await h.app.inject({
@@ -139,7 +140,7 @@ describe('a phone asking what it has backed up', () => {
     assert.equal(response.statusCode, 200, response.body);
     assert.deepEqual(response.json(), {
       deviceAssetIds: ['media-42'],
-      assets: [{ deviceAssetId: 'media-42', assetId }],
+      assets: [{ deviceAssetId: 'media-42', assetId, fileSize: data.length }],
     });
   });
 });

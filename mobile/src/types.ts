@@ -97,7 +97,7 @@ export interface LocalCopy {
 export interface DeviceAssetsResponse {
   deviceAssetIds: string[];
   /** Missing from servers older than the gallery. */
-  assets?: { deviceAssetId: string; assetId: string }[];
+  assets?: { deviceAssetId: string; assetId: string; fileSize?: number }[];
 }
 
 export interface Page<T> {

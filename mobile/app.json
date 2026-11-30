@@ -171,7 +171,8 @@
           ]
         }
       ],
-      "@bacons/apple-targets"
+      "@bacons/apple-targets",
+      "./plugins/withCameraReview"
     ],
     "experiments": {
       "typedRoutes": true

@@ -15,12 +15,14 @@ import { Image, type ImageSource } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import * as MediaLibrary from 'expo-media-library';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '../../src/lib/api';
 import { isLocalOnly, LOCAL_ID_PREFIX, localToAsset } from '../../src/lib/gallery';
-import { readLocalItem } from '../../src/lib/localLibrary';
-import { shareAsset } from '../../src/lib/shareMedia';
+import { readLocalItem, readRecentLocal } from '../../src/lib/localLibrary';
+import { shareAssets } from '../../src/lib/shareMedia';
+import { getGalleryLinks } from '../../src/lib/backup';
+import { confirmAndDelete, type DeleteOutcome } from '../../src/lib/deleteMedia';
+import { announceChange } from '../../src/lib/galleryChanges';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaQueryUrl, mediaSource } from '../../src/lib/mediaSource';
 import { ZoomableImage } from '../../src/components/ZoomableImage';
@@ -107,7 +109,9 @@ function VideoPage({
 }
 
 export default function PhotoScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  // `from`: the address another app opened this photo by, for when the
+  // phone's library cannot be read (no photo access yet).
+  const { id, from } = useLocalSearchParams<{ id: string; from?: string }>();
   const { palette } = useSession();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -159,18 +163,34 @@ export default function PhotoScreen() {
     void (async () => {
       try {
         if (id.startsWith(LOCAL_ID_PREFIX)) {
-          const item = await readLocalItem(id.slice(LOCAL_ID_PREFIX.length));
-          if (!item) throw new Error('This photo is no longer on the phone.');
-          setAssets([localToAsset(item, false)]);
-        } else {
-          setAssets([await api.asset(id)]);
+          // Opened from outside the app, as by the camera's thumbnail: the
+          // phone's newest photos, so swiping goes back through them the way
+          // the camera's own viewer would.
+          const [{ links, backedUp }, recent] = await Promise.all([getGalleryLinks(), readRecentLocal(300)]);
+          const sent = (phoneId: string) => backedUp.has(phoneId) || phoneId in links;
+          let list = recent.map((item) => localToAsset(item, sent(item.id)));
+          let at = list.findIndex((item) => item.id === id);
+          if (at < 0) {
+            const item = await readLocalItem(id.slice(LOCAL_ID_PREFIX.length));
+            if (!item) throw new Error('This photo is no longer on the phone.');
+            list = [localToAsset(item, sent(item.id))];
+            at = 0;
+          }
+          setAssets(list);
+          setIndex(at);
+          return;
         }
+        setAssets([await api.asset(id)]);
         setIndex(0);
       } catch (err) {
+        if (from) {
+          router.replace(`/open?uri=${encodeURIComponent(from)}`);
+          return;
+        }
         setError(err instanceof Error ? err.message : 'Could not load this photo.');
       }
     })();
-  }, [id, assets.length]);
+  }, [id, from, assets.length, router]);
 
   const asset = assets[index];
 
@@ -195,6 +215,7 @@ export default function PhotoScreen() {
     );
     try {
       await api.updateAsset(asset.id, { isFavorite: next });
+      announceChange({ favourite: { ids: [asset.id], value: next } });
     } catch {
       setAssets((list) =>
         list.map((item) => (item.id === asset.id ? { ...item, isFavorite: !next } : item)),
@@ -202,70 +223,44 @@ export default function PhotoScreen() {
     }
   }, [asset]);
 
+  /** Takes what a delete changed out of this viewer, and out of the grids behind it. */
+  const applyDelete = useCallback(
+    (outcome: DeleteOutcome) => {
+      announceChange({ removed: outcome.removed, leftPhone: outcome.leftPhone });
+      const removed = new Set(outcome.removed);
+      const leftPhone = new Set(outcome.leftPhone);
+      setAssets((list) => {
+        const next = list
+          .filter((item) => !removed.has(item.id))
+          .map((item) => {
+            if (!leftPhone.has(item.id)) return item;
+            const { local: _local, ...rest } = item;
+            return rest;
+          });
+        if (next.length === 0) router.back();
+        return next;
+      });
+      if (removed.size > 0) setIndex((current) => Math.max(0, Math.min(current, assets.length - 2)));
+    },
+    [assets.length, router],
+  );
+
   const confirmDelete = useCallback(() => {
-    if (!asset) return;
-    Alert.alert('Move to trash?', 'It stays recoverable for 30 days.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Move to trash',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await api.deleteAssets([asset.id]);
-            setAssets((list) => {
-              const next = list.filter((item) => item.id !== asset.id);
-              if (next.length === 0) router.back();
-              return next;
-            });
-            setIndex((current) => Math.max(0, Math.min(current, assets.length - 2)));
-          } catch (err) {
-            Alert.alert('Could not delete', err instanceof Error ? err.message : 'Unknown error');
-          }
-        },
-      },
-    ]);
-  }, [asset, assets.length, router]);
+    if (asset) void confirmAndDelete([asset], applyDelete);
+  }, [asset, applyDelete]);
 
   const [sharing, setSharing] = useState(false);
   const share = useCallback(async () => {
     if (!asset || sharing) return;
     setSharing(true);
     try {
-      await shareAsset(asset, auth);
+      await shareAssets([asset], auth);
     } catch (err) {
       Alert.alert('Could not share', err instanceof Error ? err.message : 'Unknown error');
     } finally {
       setSharing(false);
     }
   }, [asset, auth, sharing]);
-
-  /** A photo only on the phone: delete the phone's file. Nothing else has a copy. */
-  const confirmDeleteFromPhone = useCallback(() => {
-    const local = asset?.local;
-    if (!asset || !local) return;
-    Alert.alert('Delete from this phone?', 'It is not backed up, so it cannot be recovered.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            // Android may ask once more in its own words; that answer wins.
-            const deleted = await MediaLibrary.deleteAssetsAsync([local.id]);
-            if (!deleted) return;
-            setAssets((list) => {
-              const next = list.filter((item) => item.id !== asset.id);
-              if (next.length === 0) router.back();
-              return next;
-            });
-            setIndex((current) => Math.max(0, Math.min(current, assets.length - 2)));
-          } catch (err) {
-            Alert.alert('Could not delete', err instanceof Error ? err.message : 'Unknown error');
-          }
-        },
-      },
-    ]);
-  }, [asset, assets.length, router]);
 
   const getItemLayout = useCallback(
     (_: unknown, i: number) => ({ length: width, offset: width * i, index: i }),
@@ -385,9 +380,7 @@ export default function PhotoScreen() {
               onPress={share}
               palette={palette}
             />
-            {!asset.local?.backedUp && (
-              <Action icon="trash-outline" label="Delete" onPress={confirmDeleteFromPhone} palette={palette} />
-            )}
+            <Action icon="trash-outline" label="Delete" onPress={confirmDelete} palette={palette} />
           </>
         ) : (
           <>

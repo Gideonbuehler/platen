@@ -43,6 +43,8 @@ function toLocalItem(asset: MediaLibrary.Asset): LocalItem {
 export async function readLocalLibrary(
   onProgress: (items: LocalItem[]) => void,
   signal: { cancelled: boolean },
+  /** One folder (a media library album) instead of everything. */
+  album?: string,
 ): Promise<LocalItem[]> {
   const all: LocalItem[] = [];
   let after: string | undefined;
@@ -53,6 +55,7 @@ export async function readLocalLibrary(
       mediaType: [MediaLibrary.MediaType.photo, MediaLibrary.MediaType.video],
       first: 500,
       after,
+      album,
       sortBy: [[MediaLibrary.SortBy.creationTime, false]],
     });
     for (const asset of page.assets) all.push(toLocalItem(asset));
@@ -63,6 +66,16 @@ export async function readLocalLibrary(
   return all;
 }
 
+/** The phone's newest photos and videos, for a viewer opened from outside the app. */
+export async function readRecentLocal(count: number): Promise<LocalItem[]> {
+  const page = await MediaLibrary.getAssetsAsync({
+    mediaType: [MediaLibrary.MediaType.photo, MediaLibrary.MediaType.video],
+    first: count,
+    sortBy: [[MediaLibrary.SortBy.creationTime, false]],
+  });
+  return page.assets.map(toLocalItem);
+}
+
 /** A phone photo found by id, for a viewer opened without the grid's list. */
 export async function readLocalItem(id: string): Promise<LocalItem | null> {
   try {
@@ -71,6 +84,45 @@ export async function readLocalItem(id: string): Promise<LocalItem | null> {
   } catch {
     return null;
   }
+}
+
+// --- the phone's folders ------------------------------------------------------
+
+/** A folder on the phone (Camera, Screenshots, WhatsApp Images…), as an album. */
+export interface PhoneFolder {
+  id: string;
+  title: string;
+  count: number;
+  /** Its newest photo. */
+  coverUri: string | null;
+}
+
+/** Folders people look for first; the rest follow, biggest first. */
+const FOLDER_ORDER = ['camera', 'screenshots', 'download', 'downloads'];
+
+export async function readPhoneFolders(): Promise<PhoneFolder[]> {
+  if (!(await canReadLibrary(false))) return [];
+  const albums = await MediaLibrary.getAlbumsAsync();
+  const folders = await Promise.all(
+    albums
+      .filter((album) => album.assetCount > 0)
+      .map(async (album) => {
+        const page = await MediaLibrary.getAssetsAsync({
+          album,
+          first: 1,
+          mediaType: [MediaLibrary.MediaType.photo, MediaLibrary.MediaType.video],
+          sortBy: [[MediaLibrary.SortBy.creationTime, false]],
+        });
+        return { id: album.id, title: album.title, count: album.assetCount, coverUri: page.assets[0]?.uri ?? null };
+      }),
+  );
+  const rank = (folder: PhoneFolder) => {
+    const at = FOLDER_ORDER.indexOf(folder.title.toLowerCase());
+    return at < 0 ? FOLDER_ORDER.length : at;
+  };
+  return folders
+    .filter((folder) => folder.coverUri !== null)
+    .sort((a, b) => rank(a) - rank(b) || b.count - a.count);
 }
 
 // --- the server timeline, saved for offline ---------------------------------

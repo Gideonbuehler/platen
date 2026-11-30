@@ -289,8 +289,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { userId } = auth(request);
     const { deviceId } = z.object({ deviceId: z.string().min(1).max(200) }).parse(request.params);
 
-    const rows = await sql<{ id: string; device_asset_id: string }[]>`
-      SELECT id, device_asset_id FROM assets
+    const rows = await sql<{ id: string; device_asset_id: string; file_size: string }[]>`
+      SELECT id, device_asset_id, file_size::text AS file_size FROM assets
       WHERE owner_id = ${userId}
         AND device_id = ${deviceId}
         AND device_asset_id IS NOT NULL
@@ -300,7 +300,12 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       deviceAssetIds: rows.map((row) => row.device_asset_id),
       // Which server photo each one became, so the phone's gallery can show
       // its own copy in place of the server's instead of both.
-      assets: rows.map((row) => ({ deviceAssetId: row.device_asset_id, assetId: row.id })),
+      // The size is for "Free up space", which says how much it would free.
+      assets: rows.map((row) => ({
+        deviceAssetId: row.device_asset_id,
+        assetId: row.id,
+        fileSize: Number(row.file_size),
+      })),
     } satisfies DeviceAssetsResponse;
   });
 
