@@ -22,7 +22,7 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { columnsAfterPinch, tileSizeFor, wantsPreview } from '../lib/gridColumns';
+import { atPinchLimit, pinchStep, tileSizeFor, wantsPreview } from '../lib/gridColumns';
 import { buildRows, rowAt, rowOffsets, type GridRow } from '../lib/gridRows';
 import { setGridColumns, useGridColumns } from '../lib/gridSize';
 import { retryMediaAuth, useMediaAuth } from '../lib/mediaAuth';
@@ -38,7 +38,7 @@ const GAP = 2;
 const HEADER_HEIGHT = 44;
 /** The scrollbar appears once the grid is this many screens long. */
 const SCRUBBER_MIN_SCREENS = 3;
-/** How far a pinch can stretch the grid before letting go. */
+/** How far the grid stretches with the fingers while the next layout is on its way. */
 const PINCH_MIN = 0.5;
 const PINCH_MAX = 2.2;
 
@@ -194,12 +194,23 @@ export function PhotoGrid({
   );
 
   // --- pinch to resize ------------------------------------------------------
-  // While the fingers move, the whole grid scales about them on the UI thread,
-  // so it follows the pinch with no re-layout. When they lift, the column
-  // count changes and the new layout starts at exactly the size the old one
-  // was showing, then settles: one continuous motion rather than a snap. The
-  // photo under the fingers stays where it was.
+  // The grid re-flows while the fingers move, the way a gallery app's does.
+  // Between steps it follows the fingers by scaling about them on the UI
+  // thread. Once they ask for tiles far enough from the current size, it
+  // steps to one photo fewer or more per row, as many times as the pinch goes
+  // on. Each new layout takes over at the size the old one was showing, with
+  // the photo under the fingers kept where it was, so nothing snaps.
+  //
+  // Sizes are measured against the tile when the pinch began: the fingers ask
+  // for `startTile × scale`, `pinchBase` is the current tile over `startTile`,
+  // so the grid shows `scale / pinchBase` on top of its own layout.
   const pinchScale = useSharedValue(1);
+  const pinchBase = useSharedValue(1);
+  const gestureScale = useSharedValue(1);
+  const pinching = useSharedValue(false);
+  /** Set while a step's layout is on its way, so steps land one at a time. */
+  const stepping = useSharedValue(false);
+  const columnsNow = useSharedValue(columns);
   const focalX = useSharedValue(0);
   const focalY = useSharedValue(0);
   const viewWidth = useSharedValue(width);
@@ -208,64 +219,73 @@ export function PhotoGrid({
     viewWidth.value = width;
   }, [width, viewWidth]);
 
+  // The gesture is built once: a new one mid-pinch would end the pinch at the
+  // first step. What it needs from the latest render, it reads from here.
+  const latest = useRef({ rows, layout, rowHeight, listHeaderHeight, tileSize });
+  latest.current = { rows, layout, rowHeight, listHeaderHeight, tileSize };
+  const startTile = useRef(tileSize);
+
   const pending = useRef<{
-    assetId: string;
+    /** The first photo of the row under the fingers, if there was one. */
+    assetId: string | null;
     /** Where in its row, 0..1, the fingers were. */
     fraction: number;
     focal: number;
-    /** On-screen tile size when the fingers lifted. */
+    /** On-screen tile size when the step was asked for. */
     shownTile: number;
   } | null>(null);
 
-  const finishPinch = useCallback(
-    (scale: number, focal: number) => {
-      const next = columnsAfterPinch(columns, scale);
-      if (next === columns) {
-        pinchScale.value = withTiming(1, { duration: 200 });
-        return;
-      }
+  const beginPinch = useCallback(() => {
+    startTile.current = latest.current.tileSize;
+  }, []);
 
-      // The row under the fingers, in the layout being left.
-      const contentY = scrollOffsetRef.current + focal - listHeaderHeight;
-      let index = Math.max(0, rowAt(layout.offsets, contentY));
-      while (rows[index] && rows[index]!.kind !== 'photos') index++;
-      const row = rows[index];
-      if (row && row.kind === 'photos' && row.assets[0]) {
-        const top = layout.offsets[index] ?? 0;
-        pending.current = {
-          assetId: row.assets[0].id,
-          fraction: Math.min(1, Math.max(0, (contentY - top) / rowHeight)),
-          focal,
-          shownTile: tileSize * scale,
-        };
-      } else {
-        pending.current = null;
-        pinchScale.value = withTiming(1, { duration: 200 });
-      }
-      setGridColumns(next);
-    },
-    [columns, rows, layout, listHeaderHeight, rowHeight, tileSize, pinchScale],
-  );
+  const stepColumns = useCallback((next: number, focal: number, shown: number) => {
+    const now = latest.current;
+    // The row under the fingers, in the layout being left.
+    const contentY = scrollOffsetRef.current + focal - now.listHeaderHeight;
+    let index = Math.max(0, rowAt(now.layout.offsets, contentY));
+    while (now.rows[index] && now.rows[index]!.kind !== 'photos') index++;
+    const row = now.rows[index];
+    const top = now.layout.offsets[index] ?? 0;
+    pending.current = {
+      assetId: row && row.kind === 'photos' ? (row.assets[0]?.id ?? null) : null,
+      fraction: Math.min(1, Math.max(0, (contentY - top) / now.rowHeight)),
+      focal,
+      shownTile: now.tileSize * shown,
+    };
+    setGridColumns(next);
+  }, []);
 
-  // After the new column count has laid out: put that photo back under the
-  // fingers, start from the size it was shown at, and settle to the new size.
+  // Once a new column count has laid out: put the photo back under the
+  // fingers and carry on from the size the old layout was showing.
   useLayoutEffect(() => {
+    columnsNow.value = columns;
     const anchor = pending.current;
-    if (!anchor) return;
     pending.current = null;
+    // A change from Settings rather than a pinch: nothing to carry over.
+    if (!anchor) return;
 
-    const index = rows.findIndex(
-      (row) => row.kind === 'photos' && row.assets.some((asset) => asset.id === anchor.assetId),
-    );
+    const index = anchor.assetId
+      ? rows.findIndex((row) => row.kind === 'photos' && row.assets.some((asset) => asset.id === anchor.assetId))
+      : -1;
     if (index >= 0) {
       const top = listHeaderHeight + (layout.offsets[index] ?? 0);
       const offset = Math.max(0, top + anchor.fraction * rowHeight - anchor.focal);
       listRef.current?.scrollToOffset({ offset, animated: false });
     }
-    pinchScale.value = withSequence(
-      withTiming(anchor.shownTile / tileSize, { duration: 0 }),
-      withTiming(1, { duration: 260 }),
-    );
+
+    if (pinching.value) {
+      // Fingers still down: they carry on against the new tile size.
+      pinchBase.value = tileSize / startTile.current;
+      pinchScale.value = Math.min(PINCH_MAX, Math.max(PINCH_MIN, gestureScale.value / pinchBase.value));
+    } else {
+      // They let go before the layout landed: settle from the size shown.
+      pinchScale.value = withSequence(
+        withTiming(anchor.shownTile / tileSize, { duration: 0 }),
+        withTiming(1, { duration: 220 }),
+      );
+    }
+    stepping.value = false;
     // Only a column change should run this.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [columns]);
@@ -276,14 +296,44 @@ export function PhotoGrid({
         .onStart((event) => {
           focalX.value = event.focalX;
           focalY.value = event.focalY;
+          pinchBase.value = 1;
+          stepping.value = false;
+          pinching.value = true;
+          runOnJS(beginPinch)();
         })
         .onUpdate((event) => {
-          pinchScale.value = Math.min(PINCH_MAX, Math.max(PINCH_MIN, event.scale));
+          gestureScale.value = event.scale;
+          const relative = event.scale / pinchBase.value;
+          if (!stepping.value) {
+            const next = pinchStep(columnsNow.value, relative);
+            if (next !== columnsNow.value) {
+              stepping.value = true;
+              runOnJS(stepColumns)(next, focalY.value, relative);
+            }
+          }
+          // At the smallest or largest size the grid only gives a little, so
+          // it reads as the end of the range rather than a zoom.
+          pinchScale.value =
+            !stepping.value && atPinchLimit(columnsNow.value, relative)
+              ? 1 + (relative - 1) * 0.15
+              : Math.min(PINCH_MAX, Math.max(PINCH_MIN, relative));
         })
-        .onEnd(() => {
-          runOnJS(finishPinch)(pinchScale.value, focalY.value);
+        .onFinalize(() => {
+          pinching.value = false;
+          pinchScale.value = withTiming(1, { duration: 200 });
         }),
-    [finishPinch, focalX, focalY, pinchScale],
+    [
+      beginPinch,
+      stepColumns,
+      columnsNow,
+      focalX,
+      focalY,
+      gestureScale,
+      pinchBase,
+      pinchScale,
+      pinching,
+      stepping,
+    ],
   );
 
   const pinchStyle = useAnimatedStyle(() => {

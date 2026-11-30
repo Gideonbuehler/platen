@@ -17,20 +17,36 @@ export function clampColumns(value: number): number {
   return best;
 }
 
-/**
- * Columns after a pinch ends. `scale` is the gesture's final scale: above 1 is
- * spreading the fingers (zoom in, fewer columns). A big pinch moves two steps.
- */
-export function columnsAfterPinch(columns: number, scale: number): number {
-  let steps = 0;
-  if (scale >= 1.8) steps = -2;
-  else if (scale >= 1.25) steps = -1;
-  else if (scale <= 0.55) steps = 2;
-  else if (scale <= 0.8) steps = 1;
+const MIN_COLUMNS = 2;
+const MAX_COLUMNS = 6;
 
-  const index = COLUMN_CHOICES.indexOf(clampColumns(columns) as (typeof COLUMN_CHOICES)[number]);
-  const next = Math.max(0, Math.min(COLUMN_CHOICES.length - 1, index + steps));
-  return COLUMN_CHOICES[next]!;
+/**
+ * How far the fingers spread (or close) past the size the grid is showing
+ * before it steps to one photo fewer (or more) per row. The gap between
+ * stepping out and back is what keeps a pinch held at the edge from
+ * flickering between two layouts.
+ */
+export const PINCH_STEP_OUT = 1.28;
+export const PINCH_STEP_IN = 1 / PINCH_STEP_OUT;
+
+/**
+ * The column count a pinch in progress asks for, one step at a time.
+ *
+ * `relative` is how big the fingers want the tiles, over how big they are in
+ * the current layout: above 1 is spreading (fewer, bigger photos). Runs on the
+ * UI thread during the gesture, hence the worklet directive.
+ */
+export function pinchStep(columns: number, relative: number): number {
+  'worklet';
+  if (relative >= PINCH_STEP_OUT && columns > MIN_COLUMNS) return columns - 1;
+  if (relative <= PINCH_STEP_IN && columns < MAX_COLUMNS) return columns + 1;
+  return columns;
+}
+
+/** True when `columns` cannot go further in the direction `relative` pinches. */
+export function atPinchLimit(columns: number, relative: number): boolean {
+  'worklet';
+  return relative > 1 ? columns <= MIN_COLUMNS : columns >= MAX_COLUMNS;
 }
 
 /**

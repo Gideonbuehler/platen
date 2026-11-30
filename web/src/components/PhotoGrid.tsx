@@ -37,6 +37,9 @@ const LARGE_TILE_PX = 340;
 /** Ctrl+scroll travel per size step; trackpad pinches arrive as many small ones. */
 const WHEEL_STEP = 60;
 
+/** How far two fingers spread (or close) per size step on a touch screen. */
+const TOUCH_PINCH_STEP = 1.25;
+
 function formatDuration(ms: number): string {
   const total = Math.round(ms / 1000);
   const minutes = Math.floor(total / 60);
@@ -66,6 +69,9 @@ export function PhotoGrid({
   const [width, setWidth] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
+  // The empty state and the grid are different elements; listeners attached
+  // below have to move across when the first photos arrive.
+  const hasAssets = assets.length > 0;
 
   // Anchor for shift-click range selection.
   const lastClickedRef = useRef<string | null>(null);
@@ -192,7 +198,56 @@ export function PhotoGrid({
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
-  }, [zoomIn, zoomOut]);
+  }, [zoomIn, zoomOut, hasAssets]);
+
+  // --- two-finger pinch on a touch screen ------------------------------------
+  // The grid steps through its sizes while the fingers move, each step
+  // gliding into place, rather than the browser magnifying the whole page.
+  // `touch-action` in the CSS turns the page zoom off over the grid; Safari
+  // also wants its own gesture events cancelled, and older versions the
+  // two-finger touchmove.
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    let from = 0;
+    const spread = (touches: TouchList) =>
+      Math.hypot(touches[0]!.clientX - touches[1]!.clientX, touches[0]!.clientY - touches[1]!.clientY);
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length === 2) from = spread(event.touches);
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length !== 2 || from === 0) return;
+      event.preventDefault();
+      const now = spread(event.touches);
+      if (now / from >= TOUCH_PINCH_STEP) {
+        from = now;
+        zoomIn();
+      } else if (now / from <= 1 / TOUCH_PINCH_STEP) {
+        from = now;
+        zoomOut();
+      }
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length < 2) from = 0;
+    };
+    const cancel = (event: Event) => event.preventDefault();
+
+    element.addEventListener('touchstart', onTouchStart, { passive: true });
+    element.addEventListener('touchmove', onTouchMove, { passive: false });
+    element.addEventListener('touchend', onTouchEnd);
+    element.addEventListener('touchcancel', onTouchEnd);
+    element.addEventListener('gesturestart', cancel);
+    element.addEventListener('gesturechange', cancel);
+    return () => {
+      element.removeEventListener('touchstart', onTouchStart);
+      element.removeEventListener('touchmove', onTouchMove);
+      element.removeEventListener('touchend', onTouchEnd);
+      element.removeEventListener('touchcancel', onTouchEnd);
+      element.removeEventListener('gesturestart', cancel);
+      element.removeEventListener('gesturechange', cancel);
+    };
+  }, [zoomIn, zoomOut, hasAssets]);
 
   // --- infinite scroll ----------------------------------------------------
   useEffect(() => {
