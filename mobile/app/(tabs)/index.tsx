@@ -1,48 +1,136 @@
-import { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, StyleSheet, Text, View } from 'react-native';
+import * as MediaLibrary from 'expo-media-library';
 import { MemoriesRow } from '../../src/components/MemoriesRow';
 import { PhotoGrid } from '../../src/components/PhotoGrid';
 import { api } from '../../src/lib/api';
+import { getGalleryLinks, syncLedgerFromServer } from '../../src/lib/backup';
+import { mergeGallery, type LocalItem } from '../../src/lib/gallery';
+import { canReadLibrary, loadSavedTimeline, readLocalLibrary, saveTimeline } from '../../src/lib/localLibrary';
 import { useSession } from '../../src/lib/session';
 import { fontSize, spacing } from '../../src/lib/theme';
 import type { Asset } from '../../src/types';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
 
+/**
+ * Photos: the server's timeline and the phone's own photos, as one gallery.
+ * See src/lib/gallery.ts for how the two are combined.
+ */
 export default function TimelineScreen() {
   const tabBarSpace = useTabBarSpace();
-  const { palette } = useSession();
+  const { palette, user, serverUrl } = useSession();
   const styles = makeStyles(palette);
+  // A saved timeline belongs to one account on one server.
+  const scope = `${serverUrl ?? ''}|${user?.id ?? ''}`;
 
-  const [assets, setAssets] = useState<Asset[]>([]);
+  const [server, setServer] = useState<Asset[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
+  const [online, setOnline] = useState(true);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [local, setLocal] = useState<LocalItem[]>([]);
+  const [links, setLinks] = useState<{ links: Record<string, string>; backedUp: Set<string> }>({
+    links: {},
+    backedUp: new Set(),
+  });
+
+  // --- the server's photos ----------------------------------------------------
   const load = useCallback(
     async (reset: boolean, from?: string | null) => {
       try {
         setError(null);
         const page = await api.timeline(reset ? undefined : (from ?? undefined));
-        setAssets((previous) => (reset ? page.items : [...previous, ...page.items]));
+        setOnline(true);
+        setServer((previous) => (reset ? page.items : [...previous, ...page.items]));
         setCursor(page.nextCursor);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Could not load photos.');
+        if (!reset) {
+          setError(err instanceof Error ? err.message : 'Could not load more photos.');
+          return;
+        }
+        // Unreachable: browse what the phone has, and the server photos seen
+        // last time, until it is back.
+        setOnline(false);
+        setServer(await loadSavedTimeline(scope));
+        setCursor(null);
       }
     },
-    [],
+    [scope],
   );
+
+  // Keep a copy of what was loaded, for next time the server cannot be reached.
+  useEffect(() => {
+    if (online && server.length > 0) void saveTimeline(scope, server);
+  }, [online, server, scope]);
+
+  // --- the phone's photos -----------------------------------------------------
+  const readRun = useRef<{ cancelled: boolean } | null>(null);
+  const haveFullLibrary = useRef(false);
+  const readPhone = useCallback(async (ask: boolean) => {
+    setLinks(await getGalleryLinks());
+    if (!(await canReadLibrary(ask))) return;
+
+    if (readRun.current) readRun.current.cancelled = true;
+    const run = { cancelled: false };
+    readRun.current = run;
+    try {
+      // The first read shows photos as they come; a re-read swaps in the new
+      // list once complete, so older photos do not blink out meanwhile.
+      const all = await readLocalLibrary((soFar) => {
+        if (haveFullLibrary.current) return;
+        setLocal(soFar);
+        // The phone's newest photos are enough to stop the spinner.
+        setLoading(false);
+      }, run);
+      if (!run.cancelled) {
+        setLocal(all);
+        haveFullLibrary.current = true;
+      }
+    } catch {
+      // A library that cannot be read leaves the server's photos.
+    }
+  }, []);
 
   useEffect(() => {
     void load(true).finally(() => setLoading(false));
-  }, [load]);
+    void readPhone(true);
+    // Which server photo each backed-up phone photo became.
+    void syncLedgerFromServer().then(() => getGalleryLinks().then(setLinks));
+    return () => {
+      if (readRun.current) readRun.current.cancelled = true;
+    };
+  }, [load, readPhone]);
+
+  // Back in the app: there may be new photos, and a backup run may have sent some.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void readPhone(false);
+    });
+    return () => subscription.remove();
+  }, [readPhone]);
+
+  // Photos taken, deleted or moved to the trash, here or in another app.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const subscription = MediaLibrary.addListener(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void readPhone(false), 800);
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      subscription.remove();
+    };
+  }, [readPhone]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await load(true);
+    await Promise.all([load(true), readPhone(false), syncLedgerFromServer()]);
+    setLinks(await getGalleryLinks());
     setRefreshing(false);
-  }, [load]);
+  }, [load, readPhone]);
 
   const onEndReached = useCallback(async () => {
     if (!cursor || loadingMore) return;
@@ -51,8 +139,26 @@ export default function TimelineScreen() {
     setLoadingMore(false);
   }, [cursor, loadingMore, load]);
 
+  const assets = useMemo(
+    () =>
+      mergeGallery({
+        server,
+        serverComplete: cursor === null,
+        online,
+        local,
+        links: links.links,
+        backedUp: links.backedUp,
+      }),
+    [server, cursor, online, local, links],
+  );
+
   return (
     <View style={styles.root}>
+      {!online && (
+        <Text style={styles.notice}>
+          Can’t reach your server. Showing the photos on this phone, and the ones seen before.
+        </Text>
+      )}
       {error && <Text style={styles.error}>{error}</Text>}
 
       <PhotoGrid
@@ -63,12 +169,12 @@ export default function TimelineScreen() {
         onRefresh={onRefresh}
         onEndReached={onEndReached}
         loadingMore={loadingMore}
-        header={<MemoriesRow />}
+        header={online ? <MemoriesRow /> : undefined}
         empty={
           <View style={styles.empty}>
             <Text style={styles.emptyTitle}>No photos yet</Text>
             <Text style={styles.emptyBody}>
-              Turn on Backup under Library to start copying your camera roll to your server.
+              Photos on this phone show here, and Backup under Library copies them to your server.
             </Text>
           </View>
         }
@@ -87,6 +193,15 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       color: p.textSecondary,
       textAlign: 'center',
       lineHeight: 20,
+    },
+    notice: {
+      margin: spacing.md,
+      marginBottom: 0,
+      padding: spacing.md,
+      borderRadius: 10,
+      backgroundColor: p.surfaceRaised,
+      color: p.textSecondary,
+      fontSize: fontSize.sm,
     },
     error: {
       margin: spacing.md,

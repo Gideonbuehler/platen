@@ -4,7 +4,6 @@ import { BlurView } from 'expo-blur';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '../lib/session';
-import { fontSize } from '../lib/theme';
 
 /**
  * The bottom tabs as a floating, frosted pill.
@@ -20,10 +19,10 @@ import { fontSize } from '../lib/theme';
  * on the versions that report 0.
  */
 
-const BAR_HEIGHT = 64;
-const SIDE_MARGIN = 16;
+const BAR_HEIGHT = 54;
+const SIDE_MARGIN = 20;
 const MIN_BOTTOM_CLEARANCE = 24;
-const GAP_ABOVE_SYSTEM = 8;
+const GAP_ABOVE_SYSTEM = 6;
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -88,7 +87,7 @@ export function GlassTabBar({ state, descriptors, navigation }: BottomTabBarProp
               accessibilityLabel={label}
             >
               <View style={[styles.iconPill, focused && styles.iconPillActive]}>
-                <Ionicons name={focused ? icon.active : icon.idle} size={22} color={color} />
+                <Ionicons name={focused ? icon.active : icon.idle} size={20} color={color} />
               </View>
               <Text style={[styles.label, { color }]} numberOfLines={1}>
                 {label}
@@ -142,19 +141,19 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette'], isDark: boolean
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 2,
+      gap: 1,
       height: BAR_HEIGHT,
     },
     iconPill: {
-      paddingHorizontal: 14,
-      paddingVertical: 3,
+      paddingHorizontal: 12,
+      paddingVertical: 2,
       borderRadius: 999,
     },
     iconPillActive: {
       backgroundColor: p.accentMuted,
     },
     label: {
-      fontSize: fontSize.xs,
+      fontSize: 10,
       fontWeight: '600',
     },
   });

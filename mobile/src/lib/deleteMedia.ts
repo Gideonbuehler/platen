@@ -1,0 +1,82 @@
+import { Alert } from 'react-native';
+import type { Asset } from '../types';
+import { api } from './api';
+import { getGalleryLinks } from './backup';
+import { deleteTargets, planDelete, type DeleteChoice, type DeleteTarget } from './deletePlan';
+import { deleteFromPhone, phoneHasTrash } from './nativeMedia';
+
+/** What a delete changed, for the screen to update its lists. */
+export interface DeleteOutcome {
+  /** No longer in the list at all. */
+  removed: string[];
+  /** Still in Platen, but no longer on this phone. */
+  leftPhone: string[];
+}
+
+const SERVER_BATCH = 1000;
+
+async function deleteInPlaten(ids: string[]): Promise<void> {
+  for (let start = 0; start < ids.length; start += SERVER_BATCH) {
+    await api.deleteAssets(ids.slice(start, start + SERVER_BATCH));
+  }
+}
+
+/** Resolves null if the person said no when Android asked. */
+async function runDelete(choice: DeleteChoice, targets: DeleteTarget[]): Promise<DeleteOutcome | null> {
+  if (choice === 'phone') {
+    const safe = targets.filter((target) => target.phoneId !== null && target.backedUp);
+    const gone = new Set(await deleteFromPhone(safe.map((target) => target.phoneId!)));
+    if (gone.size === 0) return null;
+    const outcome: DeleteOutcome = { removed: [], leftPhone: [] };
+    for (const target of safe) {
+      if (!gone.has(target.phoneId!)) continue;
+      // A phone-only entry was the phone's copy; Platen's shows once the list reloads.
+      if (target.serverId === target.assetId) outcome.leftPhone.push(target.assetId);
+      else outcome.removed.push(target.assetId);
+    }
+    return outcome;
+  }
+
+  // The phone first: Android may ask, and a "no" there should stop it all.
+  const phoneIds = targets.flatMap((target) => (target.phoneId ? [target.phoneId] : []));
+  const gone = new Set(await deleteFromPhone(phoneIds));
+  if (phoneIds.length > 0 && gone.size === 0) return null;
+
+  const going = targets.filter((target) => !target.phoneId || gone.has(target.phoneId));
+  await deleteInPlaten(going.flatMap((target) => (target.serverId ? [target.serverId] : [])));
+  return { removed: going.map((target) => target.assetId), leftPhone: [] };
+}
+
+/**
+ * Asks how to delete these, does it, and reports what changed. Says nothing
+ * more if the person cancels.
+ */
+export async function confirmAndDelete(assets: Asset[], onDone: (outcome: DeleteOutcome) => void): Promise<void> {
+  if (assets.length === 0) return;
+  const { links, backedUp } = await getGalleryLinks();
+  const targets = deleteTargets(assets, links, backedUp);
+  const plan = planDelete(targets, phoneHasTrash());
+
+  const run = async (choice: DeleteChoice) => {
+    try {
+      const outcome = await runDelete(choice, targets);
+      if (outcome) onDone(outcome);
+    } catch (err) {
+      Alert.alert('Could not delete', err instanceof Error ? err.message : 'Unknown error');
+    }
+  };
+
+  Alert.alert(
+    plan.title,
+    plan.message,
+    [
+      { text: 'Cancel', style: 'cancel' },
+      ...plan.choices.map(({ choice, label }) => ({
+        text: label,
+        style: 'destructive' as const,
+        onPress: () => void run(choice),
+      })),
+    ],
+    { cancelable: true },
+  );
+}

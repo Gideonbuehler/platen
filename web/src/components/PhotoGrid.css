@@ -1,6 +1,9 @@
 .photo-grid {
   position: relative;
   width: 100%;
+  /* Scrolling stays the browser's; a pinch resizes the grid (PhotoGrid.tsx)
+     instead of zooming the page. */
+  touch-action: pan-x pan-y;
 }
 
 .grid-empty {

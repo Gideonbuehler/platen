@@ -1,0 +1,75 @@
+import { requireOptionalNativeModule } from 'expo';
+import * as MediaLibrary from 'expo-media-library';
+
+/**
+ * The app's own Android module (modules/platen-media): the phone's trash,
+ * sharing several files at once, and photos the camera hands over.
+ *
+ * Optional on purpose. A build from before it existed, and iOS, simply lack
+ * it, and everything here falls back to what the Expo libraries can do.
+ */
+interface PlatenMediaModule {
+  canTrash(): boolean;
+  trashAsync(ids: string[]): Promise<boolean>;
+  shareAsync(uris: string[], mimeType: string, title: string): Promise<void>;
+  takeLaunchReview(): string | null;
+  addListener(event: 'onReview', listener: (event: { uri: string }) => void): { remove(): void };
+}
+
+const native = requireOptionalNativeModule<PlatenMediaModule>('PlatenMedia');
+
+/** Whether a phone delete goes to Android's trash (Android 11+), so it can be undone for 30 days. */
+export function phoneHasTrash(): boolean {
+  try {
+    return native?.canTrash() ?? false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Deletes photos from the phone, by media library id: to the trash where the
+ * phone has one, for good where it does not. Android asks the person to
+ * confirm in its own words. Resolves with the ids that went: none if they
+ * said no, and only the earlier batches if they said no part way.
+ */
+export async function deleteFromPhone(ids: string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  if (native && phoneHasTrash()) {
+    // One confirmation per batch: a request naming thousands of files at once
+    // can be too big for Android to pass between apps.
+    for (let start = 0; start < ids.length; start += TRASH_BATCH) {
+      if (!(await native.trashAsync(ids.slice(start, start + TRASH_BATCH)))) return ids.slice(0, start);
+    }
+    return ids;
+  }
+  return (await MediaLibrary.deleteAssetsAsync(ids)) ? ids : [];
+}
+
+const TRASH_BATCH = 1000;
+
+/** Whether several files can go to the share sheet at once. */
+export function canShareMany(): boolean {
+  return native !== null;
+}
+
+export async function shareUris(uris: string[], mimeType: string): Promise<void> {
+  if (!native) throw new Error('Sharing several at once needs the latest version of the app.');
+  await native.shareAsync(uris, mimeType, 'Share');
+}
+
+/** The photo the camera opened the app with, if it did. Only returned once. */
+export function takeCameraReview(): string | null {
+  try {
+    return native?.takeLaunchReview() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Photos the camera hands over while the app is already running. */
+export function onCameraReview(listener: (uri: string) => void): () => void {
+  if (!native) return () => {};
+  const subscription = native.addListener('onReview', (event) => listener(event.uri));
+  return () => subscription.remove();
+}

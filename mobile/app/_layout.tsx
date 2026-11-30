@@ -1,12 +1,14 @@
 import { useEffect, useMemo } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { DarkTheme, DefaultTheme, ThemeProvider, type Theme } from '@react-navigation/native';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, usePathname, useRouter, useSegments } from 'expo-router';
 import * as SystemUI from 'expo-system-ui';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from '../src/lib/session';
+import { onCameraReview, takeCameraReview } from '../src/lib/nativeMedia';
+import { routeForOpenedFile } from '../src/lib/openedFile';
 import '../src/lib/backgroundTask'; // registers the TaskManager task definition
 
 /**
@@ -19,6 +21,7 @@ import '../src/lib/backgroundTask'; // registers the TaskManager task definition
 function RootNavigator() {
   const { user, loading, palette, isDark } = useSession();
   const segments = useSegments();
+  const pathname = usePathname();
   const router = useRouter();
 
   // Nothing in the app may be white unless the theme says so. The window
@@ -51,9 +54,21 @@ function RootNavigator() {
     // `segments[0]` is 'login' on the sign-in screen and '(tabs)' inside the
     // app, so a group never confuses the gate.
     const onLoginScreen = segments[0] === 'login';
-    if (!user && !onLoginScreen) router.replace('/login');
+    // A file opened from another app, or a photo the camera opened, shows
+    // without signing in: it is on the phone, not the server.
+    const openingFile = (segments[0] as string | undefined) === 'open' || pathname.startsWith('/photo/local-');
+    if (!user && !onLoginScreen && !openingFile) router.replace('/login');
     else if (user && onLoginScreen) router.replace('/');
-  }, [user, loading, segments, router]);
+  }, [user, loading, segments, pathname, router]);
+
+  // The camera's thumbnail: open that photo in the viewer, whether the tap
+  // started the app or found it already running.
+  useEffect(() => {
+    if (loading) return;
+    const launched = takeCameraReview();
+    if (launched) router.push(routeForOpenedFile(launched) as never);
+    return onCameraReview((uri) => router.push(routeForOpenedFile(uri) as never));
+  }, [loading, router]);
 
   if (loading) {
     return (
@@ -92,6 +107,8 @@ function RootNavigator() {
         <Stack.Screen name="person/[id]" />
         <Stack.Screen name="people-suggestions" options={{ title: 'Same person?' }} />
         <Stack.Screen name="collection/[kind]" />
+        <Stack.Screen name="open" options={{ headerShown: false, animation: 'fade' }} />
+        <Stack.Screen name="phone-album/[id]" />
         <Stack.Screen
           name="photo/[id]"
           options={{ title: '', headerTransparent: true, animation: 'fade' }}

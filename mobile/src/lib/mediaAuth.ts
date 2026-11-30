@@ -33,6 +33,16 @@ export function refreshMediaAuth(): Promise<void> {
       }
     } catch {
       // Offline: keep the last good value and try again on the next tick.
+      // Started offline, with no good value yet: the address alone is enough
+      // for images already in the cache (the cache key leaves the token out),
+      // so the gallery can still show the server photos it has seen.
+      if (!current) {
+        const base = await getServerUrl().catch(() => null);
+        if (base) {
+          current = { base, token: '' };
+          listeners.forEach((listener) => listener());
+        }
+      }
     } finally {
       inFlight = null;
     }

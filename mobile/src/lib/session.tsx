@@ -7,8 +7,9 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform, useColorScheme } from 'react-native';
-import { api, getServerUrl, isSignedIn } from './api';
+import { api, ApiError, getServerUrl, isSignedIn } from './api';
 import { getSettings, runBackup, syncLedgerFromServer } from './backup';
 import { registerBackgroundBackup } from './backgroundTask';
 import { dark, light, type Palette } from './theme';
@@ -26,6 +27,26 @@ interface SessionValue {
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
+
+/**
+ * The signed-in account, kept on the phone so the app still opens as a
+ * gallery when the server cannot be reached.
+ */
+const USER_KEY = 'platen.session.user';
+
+async function loadSavedUser(): Promise<User | null> {
+  try {
+    const raw = await AsyncStorage.getItem(USER_KEY);
+    return raw ? (JSON.parse(raw) as User) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveUser(user: User | null): void {
+  const write = user ? AsyncStorage.setItem(USER_KEY, JSON.stringify(user)) : AsyncStorage.removeItem(USER_KEY);
+  void write.catch(() => {});
+}
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const scheme = useColorScheme();
@@ -47,11 +68,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (url && (await isSignedIn())) {
         try {
           const me = await api.me();
+          saveUser(me);
           if (!cancelled) setUser(me);
-        } catch {
-          // Offline, or the token was revoked. Either way the login screen is
-          // the right destination; a stale token is cleared by the API layer.
-          if (!cancelled) setUser(null);
+        } catch (err) {
+          // A refused token means signing in again; a stale one is cleared by
+          // the API layer. Unreachable means offline: carry on as the last
+          // signed-in account, so the phone's own photos can still be browsed.
+          const refused = err instanceof ApiError && (err.status === 401 || err.status === 403);
+          const saved = refused ? null : await loadSavedUser();
+          if (!cancelled) setUser(saved);
         }
       }
 
@@ -100,6 +125,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   const signIn = useCallback(async (nextUser: User) => {
+    saveUser(nextUser);
     setUser(nextUser);
     setServerUrlState(await getServerUrl());
 
@@ -115,6 +141,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     await api.logout();
     await clearWidgets();
+    saveUser(null);
     setUser(null);
   }, []);
 
