@@ -18,6 +18,8 @@ import { useTabBarSpace } from '../../src/components/GlassTabBar';
  */
 /** Pages loaded behind the first: the most the server sends at once. */
 const BACKGROUND_PAGE = 500;
+/** How many arrive before the list is updated with them. */
+const BACKGROUND_FLUSH = 3000;
 
 export default function TimelineScreen() {
   const tabBarSpace = useTabBarSpace();
@@ -52,16 +54,31 @@ export default function TimelineScreen() {
     const run = { cancelled: false };
     filling.current = run;
     let next: string | null = from;
+    // Handed to the list a few thousand at a time: every hand-over re-lays the
+    // whole grid, and doing that every 500 photos made scrolling stutter while
+    // a big library filled in.
+    let pending: Asset[] = [];
+    const flush = () => {
+      if (pending.length === 0 || run.cancelled) return;
+      const batch = pending;
+      pending = [];
+      setServer((previous) => [...previous, ...batch]);
+    };
     try {
       while (next && !run.cancelled) {
         const page = await api.timeline(next, BACKGROUND_PAGE);
         if (run.cancelled) return;
-        setServer((previous) => [...previous, ...page.items]);
-        setCursor(page.nextCursor);
+        pending.push(...page.items);
         next = page.nextCursor;
+        if (pending.length >= BACKGROUND_FLUSH || !next) {
+          flush();
+          setCursor(next);
+        }
       }
     } catch {
-      // Scrolling to the end still loads the rest, a page at a time.
+      flush();
+      // Scrolling to the end still loads the rest, a page at a time, from here.
+      if (!run.cancelled) setCursor(next);
     } finally {
       if (filling.current === run) filling.current = null;
     }

@@ -108,6 +108,13 @@ export interface Page<T> {
   total?: number;
 }
 
+/** Photos that look nearly the same, the one to keep first in each group. */
+export interface DuplicatesResponse {
+  /** False when the server has no image understanding (ML) to compare photos with. */
+  available: boolean;
+  groups: Asset[][];
+}
+
 /** A photo's place on the map. */
 export interface PlacePoint {
   id: string;

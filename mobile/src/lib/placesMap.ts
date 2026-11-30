@@ -69,6 +69,8 @@ export function placesMapHtml({ dark, background, accent }: PlacesMapOptions): s
   var map = L.map('map', { zoomControl: false, worldCopyJump: true }).setView([20, 0], 2);
   L.tileLayer(${JSON.stringify(tiles)}, {
     maxZoom: 19,
+    // OpenStreetMap turns away tile requests that do not say where they come from.
+    referrerPolicy: 'strict-origin-when-cross-origin',
     attribution: '&copy; OpenStreetMap contributors'
   }).addTo(map);
 
