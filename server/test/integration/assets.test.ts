@@ -196,3 +196,36 @@ describe('an edited copy from the phone', () => {
     assert.equal(copy?.taken_at.toISOString(), '2026-11-29T09:00:00.000Z');
   });
 });
+
+describe('places', () => {
+  it('lists located photos for the map, and fetches the ones chosen there', async () => {
+    const located = await upload(h.app, token, uniqueBytes());
+    const nowhere = await upload(h.app, token, uniqueBytes());
+    await h.sql`
+      INSERT INTO asset_exif (asset_id, latitude, longitude)
+      VALUES (${located.asset.id}, 46.95, 7.45), (${nowhere.asset.id}, 0, 0)
+      ON CONFLICT (asset_id) DO UPDATE SET latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude
+    `;
+
+    const places = await h.app.inject({ method: 'GET', url: '/api/assets/places', headers: bearer(token) });
+    assert.equal(places.statusCode, 200, places.body);
+    const points = places.json() as { id: string; lat: number; lng: number }[];
+    const point = points.find((p) => p.id === located.asset.id);
+    assert.ok(point, 'the located photo is missing');
+    assert.equal(point.lat, 46.95);
+    assert.equal(point.lng, 7.45);
+    assert.ok(!points.some((p) => p.id === nowhere.asset.id), 'a 0,0 position was put on the map');
+
+    const lookup = await h.app.inject({
+      method: 'POST',
+      url: '/api/assets/lookup',
+      headers: bearer(token),
+      payload: { ids: [located.asset.id] },
+    });
+    assert.equal(lookup.statusCode, 200, lookup.body);
+    assert.deepEqual(
+      (lookup.json() as { id: string }[]).map((asset) => asset.id),
+      [located.asset.id],
+    );
+  });
+});

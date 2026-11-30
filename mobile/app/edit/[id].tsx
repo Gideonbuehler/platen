@@ -6,7 +6,6 @@ import * as MediaLibrary from 'expo-media-library';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { api } from '../../src/lib/api';
 import { getGalleryLinks } from '../../src/lib/backup';
 import {
   fitRatio,
@@ -24,13 +23,11 @@ import {
 } from '../../src/lib/cropMath';
 import { deleteTargets } from '../../src/lib/deletePlan';
 import { saveEditedCopy } from '../../src/lib/editSave';
-import { LOCAL_ID_PREFIX, localToAsset } from '../../src/lib/gallery';
-import { readLocalItem } from '../../src/lib/localLibrary';
+import { findAsset } from '../../src/lib/findAsset';
 import { useMediaAuth } from '../../src/lib/mediaAuth';
 import { downloadOriginal } from '../../src/lib/shareMedia';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
-import { getViewerAssets } from '../../src/lib/viewer';
 import type { Asset } from '../../src/types';
 import { showError, showToast } from '../../src/lib/dialog';
 import { CropOverlay } from '../../src/components/CropOverlay';
@@ -78,18 +75,6 @@ interface Shown {
   uri: string;
   width: number;
   height: number;
-}
-
-/** Finds the photo being edited: from the viewer's list if it came from there, else afresh. */
-async function findAsset(id: string): Promise<Asset> {
-  const known = getViewerAssets().find((asset) => asset.id === id);
-  if (known) return known;
-  if (id.startsWith(LOCAL_ID_PREFIX)) {
-    const item = await readLocalItem(id.slice(LOCAL_ID_PREFIX.length));
-    if (!item) throw new Error('This photo is no longer on the phone.');
-    return localToAsset(item, false);
-  }
-  return api.asset(id);
 }
 
 export default function EditScreen() {

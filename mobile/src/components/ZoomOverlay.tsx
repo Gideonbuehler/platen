@@ -1,0 +1,136 @@
+import { useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { Image } from 'expo-image';
+import Reanimated, {
+  Easing,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { onViewerReady, onZoomJob, setHiddenTile, type Rect, type ZoomJob } from '../lib/zoomTransition';
+
+/**
+ * Draws the photo that moves between the grid and the viewer (see
+ * src/lib/zoomTransition.ts): a black backdrop that fades in or out, and the
+ * photo, cropped to its tile at one end and whole at the other.
+ *
+ * Unhurried on purpose: long enough to see the photo travel, eased so it
+ * starts briskly and settles gently.
+ */
+
+const OPEN_MS = 420;
+const CLOSE_MS = 380;
+/** How long the full-screen photo waits for the viewer before stepping aside anyway. */
+const READY_TIMEOUT_MS = 700;
+const MOVE = Easing.bezier(0.3, 0, 0, 1);
+const FADE_MS = 160;
+
+export function ZoomOverlay() {
+  const [job, setJob] = useState<ZoomJob | null>(null);
+  const x = useSharedValue(0);
+  const y = useSharedValue(0);
+  const width = useSharedValue(0);
+  const height = useSharedValue(0);
+  const backdrop = useSharedValue(0);
+  const photo = useSharedValue(0);
+  const waiting = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const place = (rect: Rect) => {
+      x.value = rect.x;
+      y.value = rect.y;
+      width.value = rect.width;
+      height.value = rect.height;
+    };
+    const moveTo = (rect: Rect, duration: number, done?: () => void) => {
+      const timing = { duration, easing: MOVE };
+      x.value = withTiming(rect.x, timing);
+      y.value = withTiming(rect.y, timing);
+      width.value = withTiming(rect.width, timing);
+      height.value = withTiming(rect.height, timing, (finished) => {
+        if (finished && done) runOnJS(done)();
+      });
+    };
+    const finish = () => {
+      setHiddenTile(null);
+      setJob(null);
+    };
+    // The viewer is up and drawing: fade the moving photo away over it.
+    const stepAside = () => {
+      if (waiting.current) clearTimeout(waiting.current);
+      waiting.current = null;
+      photo.value = withTiming(0, { duration: FADE_MS }, (finished) => {
+        if (finished) runOnJS(finish)();
+      });
+      backdrop.value = withTiming(0, { duration: FADE_MS });
+    };
+
+    const unsubscribeJobs = onZoomJob((next) => {
+      if (waiting.current) clearTimeout(waiting.current);
+      waiting.current = null;
+      setJob(next);
+      place(next.from);
+      photo.value = 1;
+
+      if (next.kind === 'open') {
+        backdrop.value = 0;
+        backdrop.value = withTiming(1, { duration: OPEN_MS, easing: MOVE });
+        moveTo(next.to, OPEN_MS, () => {
+          next.onExpanded();
+          waiting.current = setTimeout(stepAside, READY_TIMEOUT_MS);
+        });
+        return;
+      }
+
+      backdrop.value = 1;
+      if (next.to) {
+        backdrop.value = withTiming(0, { duration: CLOSE_MS, easing: MOVE });
+        moveTo(next.to, CLOSE_MS, () => {
+          next.onDone();
+          finish();
+        });
+      } else {
+        // Nowhere to land: the photo fades where it is.
+        backdrop.value = withTiming(0, { duration: CLOSE_MS - 100 });
+        photo.value = withTiming(0, { duration: CLOSE_MS - 100 }, (finished) => {
+          if (finished) runOnJS(finish)();
+        });
+        next.onDone();
+      }
+    });
+    const unsubscribeReady = onViewerReady(() => {
+      if (waiting.current) stepAside();
+    });
+    return () => {
+      unsubscribeJobs();
+      unsubscribeReady();
+      if (waiting.current) clearTimeout(waiting.current);
+    };
+  }, [x, y, width, height, backdrop, photo]);
+
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: backdrop.value }));
+  const photoStyle = useAnimatedStyle(() => ({
+    left: x.value,
+    top: y.value,
+    width: width.value,
+    height: height.value,
+    opacity: photo.value,
+  }));
+
+  if (!job) return null;
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="auto">
+      <Reanimated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} />
+      <Reanimated.View style={[styles.photo, photoStyle]}>
+        <Image source={job.source} style={styles.image} contentFit="cover" cachePolicy="memory-disk" transition={0} />
+      </Reanimated.View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: { backgroundColor: '#000' },
+  photo: { position: 'absolute', overflow: 'hidden' },
+  image: { width: '100%', height: '100%' },
+});

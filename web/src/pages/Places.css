@@ -1,0 +1,94 @@
+.places-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.places-header h1 {
+  font-size: var(--text-2xl);
+}
+
+.places-subtitle {
+  margin-top: 2px;
+  font-size: var(--text-sm);
+  color: var(--text-tertiary);
+}
+
+.places-map {
+  height: min(62vh, 640px);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+}
+
+.places-empty,
+.places-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  min-height: 50vh;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.places-selection-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: var(--space-6) 0 var(--space-3);
+}
+
+.places-selection-header h2 {
+  font-size: var(--text-lg);
+}
+
+/* OpenStreetMap has no dark style: its tiles are darkened instead. */
+.places-tiles-dark {
+  filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85);
+}
+
+/* Photo pins on the map: the newest photo there, and how many there are. */
+.places-pin {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  border: 2px solid #fff;
+  background: #333;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 35%);
+}
+
+.places-pin img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
+.places-pin span {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+
+.places-map .leaflet-container {
+  background: var(--surface-raised);
+  font: inherit;
+}

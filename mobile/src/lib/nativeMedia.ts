@@ -14,6 +14,7 @@ interface PlatenMediaModule {
   trashAsync(ids: string[]): Promise<boolean>;
   shareAsync(uris: string[], mimeType: string, title: string): Promise<void>;
   takeLaunchReview(): string | null;
+  trimVideoAsync?(input: string, output: string, startMs: number, endMs: number): Promise<void>;
   addListener(event: 'onReview', listener: (event: { uri: string }) => void): { remove(): void };
 }
 
@@ -75,6 +76,21 @@ export function canShareMany(): boolean {
 export async function shareUris(uris: string[], mimeType: string): Promise<void> {
   if (!native) throw new Error('Sharing several at once needs the latest version of the app.');
   await native.shareAsync(uris, mimeType, 'Share');
+}
+
+/** Whether this build can trim videos. */
+export function canTrimVideo(): boolean {
+  return typeof native?.trimVideoAsync === 'function';
+}
+
+/**
+ * Copies the part of a video between two times (milliseconds) into a new MP4
+ * file at `output` (a file:// address), without re-encoding. The cut starts
+ * at the keyframe at or before `startMs`.
+ */
+export async function trimVideo(input: string, output: string, startMs: number, endMs: number): Promise<void> {
+  if (!native?.trimVideoAsync) throw new Error('Trimming videos needs the latest version of the app.');
+  await native.trimVideoAsync(input, output, startMs, endMs);
 }
 
 /** The photo the camera opened the app with, if it did. Only returned once. */

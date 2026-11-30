@@ -24,6 +24,8 @@ export interface EditedFrom {
   onPhone: boolean;
   takenAt: string;
   filename: string;
+  /** A trimmed video rather than an edited photo. */
+  video?: boolean;
 }
 
 export interface SavedEdit {
@@ -31,9 +33,9 @@ export interface SavedEdit {
   inPlaten: boolean;
 }
 
-function editedName(filename: string): string {
-  const base = filename.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g, '_') || 'photo';
-  return `${base}-edited.jpg`;
+function editedName(filename: string, video = false): string {
+  const base = filename.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g, '_') || (video ? 'video' : 'photo');
+  return video ? `${base}-trimmed.mp4` : `${base}-edited.jpg`;
 }
 
 async function upload(fileUri: string, from: EditedFrom, phoneId: string | null): Promise<string | null> {
@@ -50,7 +52,7 @@ async function upload(fileUri: string, from: EditedFrom, phoneId: string | null)
       httpMethod: 'POST',
       uploadType: FileSystem.FileSystemUploadType.MULTIPART,
       fieldName: 'file',
-      mimeType: 'image/jpeg',
+      mimeType: from.video ? 'video/mp4' : 'image/jpeg',
       parameters,
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -74,7 +76,7 @@ export async function saveEditedCopy(editedUri: string, from: EditedFrom): Promi
   // The editor's output has a random name; the copy is named after the original.
   const dir = `${FileSystem.cacheDirectory}edits/${Date.now()}/`;
   await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
-  const named = `${dir}${editedName(from.filename)}`;
+  const named = `${dir}${editedName(from.filename, from.video)}`;
   await FileSystem.moveAsync({ from: editedUri, to: named });
 
   try {

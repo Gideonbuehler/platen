@@ -8,6 +8,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from '../src/lib/session';
 import { DialogHost } from '../src/components/DialogHost';
+import { ZoomOverlay } from '../src/components/ZoomOverlay';
 import { onCameraReview, takeCameraReview } from '../src/lib/nativeMedia';
 import { routeForOpenedFile } from '../src/lib/openedFile';
 import '../src/lib/backgroundTask'; // registers the TaskManager task definition
@@ -60,7 +61,8 @@ function RootNavigator() {
     const openingFile =
       (segments[0] as string | undefined) === 'open' ||
       pathname.startsWith('/photo/local-') ||
-      pathname.startsWith('/edit/local-');
+      pathname.startsWith('/edit/local-') ||
+      pathname.startsWith('/trim/local-');
     if (!user && !onLoginScreen && !openingFile) router.replace('/login');
     else if (user && onLoginScreen) router.replace('/');
   }, [user, loading, segments, pathname, router]);
@@ -114,9 +116,14 @@ function RootNavigator() {
         <Stack.Screen name="open" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="phone-album/[id]" />
         <Stack.Screen name="edit/[id]" options={{ headerShown: false, animation: 'fade' }} />
+        <Stack.Screen name="trim/[id]" options={{ headerShown: false, animation: 'fade' }} />
+        <Stack.Screen name="places/index" options={{ title: 'Places' }} />
+        <Stack.Screen name="places/photos" />
         <Stack.Screen
           name="photo/[id]"
-          options={{ title: '', headerTransparent: true, animation: 'fade' }}
+          // No animation of its own: the photo grows into place over the grid
+          // (ZoomOverlay), and the viewer fades itself in when opened otherwise.
+          options={{ title: '', headerTransparent: true, animation: 'none' }}
         />
       </Stack>
     </ThemeProvider>
@@ -130,6 +137,8 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <SessionProvider>
           <RootNavigator />
+          {/* The photo moving between a grid and the viewer. */}
+          <ZoomOverlay />
           {/* The app's dialogs and toasts, above every screen. */}
           <DialogHost />
         </SessionProvider>

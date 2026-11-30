@@ -1,0 +1,57 @@
+name: Android native
+
+# The phone app's own Android code (mobile/modules/platen-media) and its
+# config plugins are otherwise only compiled by an EAS build, so a mistake in
+# them shows up there, as a failed build, after the pull request is merged.
+# This generates the Android project the way EAS does and compiles that
+# module, on every change to the app.
+
+on:
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android.yml'
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: Android native code compiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install
+        working-directory: mobile
+        run: npm ci
+
+      # Runs every config plugin, the app's own included, as EAS would.
+      - name: Generate the Android project
+        working-directory: mobile
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Compile the app's own Android module
+        working-directory: mobile/android
+        run: ./gradlew :platen-media:compileReleaseKotlin --stacktrace

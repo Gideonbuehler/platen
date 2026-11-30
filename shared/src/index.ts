@@ -330,6 +330,16 @@ export interface FaceStatus {
  * The label is left to the client. The server knows the year; only the client
  * knows the viewer's language and what "today" means where they are standing.
  */
+/** A photo's place on the map (GET /api/assets/places). */
+export interface PlacePoint {
+  id: string;
+  lat: number;
+  lng: number;
+  takenAt: IsoDate;
+  /** For thumbnail addresses that change when the thumbnail does. */
+  updatedAt: IsoDate;
+}
+
 export interface Memory {
   year: number;
   /** 1 = last year. Never 0; today is not a memory. */

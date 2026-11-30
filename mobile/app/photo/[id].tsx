@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  BackHandler,
   Dimensions,
   FlatList,
   Pressable,
@@ -13,7 +14,7 @@ import {
 import { Image, type ImageSource } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '../../src/lib/api';
 import { isLocalOnly, LOCAL_ID_PREFIX, localToAsset } from '../../src/lib/gallery';
@@ -33,7 +34,17 @@ import type { Asset } from '../../src/types';
 import { showError, showToast } from '../../src/lib/dialog';
 import { ensureInPlaten } from '../../src/lib/platenCopies';
 import { PressableScale } from '../../src/components/PressableScale';
-import { haptic } from '../../src/lib/nativeMedia';
+import { canTrimVideo, haptic } from '../../src/lib/nativeMedia';
+import Reanimated, { FadeIn } from 'react-native-reanimated';
+import {
+  aspectOf,
+  fitRect,
+  locateTile,
+  setHiddenTile,
+  takeOpenedByZoom,
+  zoomClose,
+  zoomReady,
+} from '../../src/lib/zoomTransition';
 
 /** The camera's own wall clock, matching the web client. */
 function captureWallClock(takenAt: string, offset: string | null): Date {
@@ -129,6 +140,14 @@ export default function PhotoScreen() {
   const [error, setError] = useState<string | null>(null);
   const auth = useMediaAuth();
 
+  // Opened by tapping a tile, the photo has already grown into place over the
+  // grid (src/lib/zoomTransition.ts); opened any other way, the viewer fades in.
+  const [openedByZoom] = useState(takeOpenedByZoom);
+  useEffect(() => {
+    const timer = setTimeout(zoomReady, 250);
+    return () => clearTimeout(timer);
+  }, []);
+
   /**
    * Chrome and the info sheet are overlays, never layout.
    *
@@ -196,6 +215,44 @@ export default function PhotoScreen() {
   }, [id, from, assets.length, router]);
 
   const asset = assets[index];
+
+  // Closing: the photo shrinks back into its tile in the grid behind, which
+  // scrolls it into view if it is not; with no tile to go to, it fades.
+  const closing = useRef(false);
+  const close = useCallback(async () => {
+    if (closing.current) return;
+    closing.current = true;
+    const current = assets[index];
+    if (!current) {
+      router.back();
+      return;
+    }
+    const screen = Dimensions.get('window');
+    const from = fitRect(aspectOf(current.id, current.width, current.height), screen.width, screen.height);
+    const to = await locateTile(current.id);
+    if (to) setHiddenTile(current.id);
+    const source = current.local
+      ? { uri: current.local.uri }
+      : mediaSource(auth, `/assets/${current.id}/preview`, current.updatedAt);
+    zoomClose({ source: source ?? { uri: '' }, from, to, onDone: () => {} });
+    // A frame for the moving photo to be drawn over this screen before it goes.
+    requestAnimationFrame(() => requestAnimationFrame(() => router.back()));
+  }, [assets, index, auth, router]);
+
+  // Only while this screen is on top: Back in the editor above it is the editor's.
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (infoOpen) {
+          setInfoOpen(false);
+          return true;
+        }
+        void close();
+        return true;
+      });
+      return () => subscription.remove();
+    }, [close, infoOpen]),
+  );
 
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: { index: number | null }[] }) => {
@@ -322,7 +379,7 @@ export default function PhotoScreen() {
   }
 
   return (
-    <View style={styles.root}>
+    <Reanimated.View style={styles.root} entering={openedByZoom ? undefined : FadeIn.duration(260)}>
       <Stack.Screen options={{ headerShown: false }} />
 
       {/* ---- Media, edge to edge -------------------------------------- */}
@@ -368,6 +425,7 @@ export default function PhotoScreen() {
               onTap={toggleChrome}
               onZoomedChange={setZoomed}
               onError={item.local ? undefined : retryMediaAuth}
+              onLoad={itemIndex === index ? zoomReady : undefined}
             />
           );
         }}
@@ -381,7 +439,7 @@ export default function PhotoScreen() {
         {/* A gradient rather than a flat bar: icons stay legible over a bright
             photo without stamping a solid slab across the top of it. */}
         <Scrim from="top" opacity={0.65} />
-        <PressableScale onPress={() => router.back()} hitSlop={12} style={styles.iconButton}>
+        <PressableScale onPress={() => void close()} hitSlop={12} style={styles.iconButton}>
           <Ionicons name="chevron-back" size={26} color="#fff" />
         </PressableScale>
 
@@ -419,8 +477,13 @@ export default function PhotoScreen() {
               onPress={share}
               palette={palette}
             />
-            {asset.type === 'image' && (
-              <Action icon="crop-outline" label="Edit" onPress={() => router.push(`/edit/${asset.id}`)} palette={palette} />
+            {(asset.type === 'image' || canTrimVideo()) && (
+              <Action
+                icon={asset.type === 'video' ? 'cut-outline' : 'crop-outline'}
+                label={asset.type === 'video' ? 'Trim' : 'Edit'}
+                onPress={() => router.push(asset.type === 'video' ? `/trim/${asset.id}` : `/edit/${asset.id}`)}
+                palette={palette}
+              />
             )}
             <Action icon="trash-outline" label="Delete" onPress={confirmDelete} palette={palette} />
           </>
@@ -439,8 +502,13 @@ export default function PhotoScreen() {
               onPress={share}
               palette={palette}
             />
-            {asset.type === 'image' && (
-              <Action icon="crop-outline" label="Edit" onPress={() => router.push(`/edit/${asset.id}`)} palette={palette} />
+            {(asset.type === 'image' || canTrimVideo()) && (
+              <Action
+                icon={asset.type === 'video' ? 'cut-outline' : 'crop-outline'}
+                label={asset.type === 'video' ? 'Trim' : 'Edit'}
+                onPress={() => router.push(asset.type === 'video' ? `/trim/${asset.id}` : `/edit/${asset.id}`)}
+                palette={palette}
+              />
             )}
             <Action
               icon="information-circle-outline"
@@ -539,7 +607,7 @@ export default function PhotoScreen() {
           </Animated.View>
         </>
       )}
-    </View>
+    </Reanimated.View>
   );
 }
 
