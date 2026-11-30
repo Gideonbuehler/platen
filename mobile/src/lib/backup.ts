@@ -159,6 +159,14 @@ async function writeLinks(links: Record<string, string>): Promise<void> {
   await AsyncStorage.setItem(KEYS.links, JSON.stringify(links));
 }
 
+/** Records a photo the app uploaded itself (an edited copy), so backup does not send it again. */
+export async function rememberUpload(phoneId: string, assetId: string): Promise<void> {
+  const [ledger, links] = await Promise.all([readLedger(), readLinks()]);
+  ledger.add(phoneId);
+  links[phoneId] = assetId;
+  await Promise.all([writeLedger(ledger), writeLinks(links)]);
+}
+
 /**
  * What the gallery needs to know about the phone's photos: which ones a
  * backup has sent, and which server photo each became (where known).

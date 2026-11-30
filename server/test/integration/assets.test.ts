@@ -144,3 +144,55 @@ describe('a phone asking what it has backed up', () => {
     });
   });
 });
+
+describe('an edited copy from the phone', () => {
+  it('takes its original’s capture time, camera and place', async () => {
+    const original = await upload(h.app, token, uniqueBytes());
+    await h.sql`UPDATE assets SET taken_at = '2019-05-04T10:00:00Z', taken_at_offset = '+02:00' WHERE id = ${original.asset.id}`;
+    await h.sql`
+      INSERT INTO asset_exif (asset_id, make, model, latitude, longitude)
+      VALUES (${original.asset.id}, 'Google', 'Pixel 8', 47.37, 8.54)
+      ON CONFLICT (asset_id) DO UPDATE SET make = 'Google', model = 'Pixel 8', latitude = 47.37, longitude = 8.54
+    `;
+
+    const body = multipartBody(
+      { filename: 'edited.jpg', contentType: 'image/jpeg', data: uniqueBytes() },
+      { takenAt: '2026-11-29T09:00:00Z', editedFrom: original.asset.id },
+    );
+    const response = await h.app.inject({
+      method: 'POST',
+      url: '/api/assets/upload',
+      headers: { ...bearer(token), ...body.headers },
+      payload: body.payload,
+    });
+    assert.equal(response.statusCode, 201, response.body);
+    const copyId = (response.json() as { asset: { id: string } }).asset.id;
+
+    const [copy] = await h.sql<{ taken_at: Date; taken_at_offset: string | null; model: string | null; latitude: number | null }[]>`
+      SELECT a.taken_at, a.taken_at_offset, e.model, e.latitude
+      FROM assets a LEFT JOIN asset_exif e ON e.asset_id = a.id
+      WHERE a.id = ${copyId}
+    `;
+    assert.equal(copy?.taken_at.toISOString(), '2019-05-04T10:00:00.000Z');
+    assert.equal(copy?.taken_at_offset, '+02:00');
+    assert.equal(copy?.model, 'Pixel 8');
+    assert.equal(Number(copy?.latitude), 47.37);
+  });
+
+  it('ignores an original that belongs to someone else or does not exist', async () => {
+    const body = multipartBody(
+      { filename: 'edited.jpg', contentType: 'image/jpeg', data: uniqueBytes() },
+      { takenAt: '2026-11-29T09:00:00Z', editedFrom: '00000000-0000-4000-8000-000000000000' },
+    );
+    const response = await h.app.inject({
+      method: 'POST',
+      url: '/api/assets/upload',
+      headers: { ...bearer(token), ...body.headers },
+      payload: body.payload,
+    });
+    assert.equal(response.statusCode, 201, response.body);
+    const copyId = (response.json() as { asset: { id: string } }).asset.id;
+    const [copy] = await h.sql<{ taken_at: Date }[]>`SELECT taken_at FROM assets WHERE id = ${copyId}`;
+    assert.equal(copy?.taken_at.toISOString(), '2026-11-29T09:00:00.000Z');
+  });
+});

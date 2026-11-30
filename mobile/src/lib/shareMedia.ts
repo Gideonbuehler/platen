@@ -32,7 +32,8 @@ async function phoneFile(asset: Asset): Promise<string | null> {
   }
 }
 
-async function downloadOriginal(asset: Asset, auth: MediaAuth): Promise<string> {
+/** The full-quality original from the server, into the cache. */
+export async function downloadOriginal(asset: Asset, auth: MediaAuth): Promise<string> {
   // A folder each, so two photos both called IMG_0001.jpg do not overwrite each other.
   const dir = `${SHARE_DIR}${asset.id}/`;
   await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});

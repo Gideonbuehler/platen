@@ -32,7 +32,9 @@ import {
 import { auth, MEDIA_ROUTE, requireAuth } from '../middleware/auth.js';
 import { getCached, previewKey, setCached, thumbKey } from '../services/cache.js';
 import { enqueue } from '../jobs/queue.js';
-import { config } from '../config.js';
+import { config } from '../config.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -224,12 +226,24 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         return reply.send({ asset: toAssetDto(duplicate), duplicate: true } satisfies UploadResult);
       }
 
+      // An edited copy from the phone's editor belongs next to its original:
+      // the same capture time, and (below) the camera and place that the
+      // edited file no longer carries.
+      const editedFromField = readField('editedFrom');
+      const editedFrom = editedFromField && UUID.test(editedFromField) ? editedFromField : null;
+      const [original] = editedFrom
+        ? await sql<{ taken_at: Date; taken_at_offset: string | null }[]>`
+            SELECT taken_at, taken_at_offset FROM assets WHERE id = ${editedFrom} AND owner_id = ${userId}
+          `
+        : [];
+
       // Provisional capture time from the client (file mtime on the phone);
       // the metadata job replaces it with EXIF DateTimeOriginal shortly after.
       const clientTakenAt = readField('takenAt');
       const parsedTakenAt = clientTakenAt ? new Date(clientTakenAt) : null;
       const takenAt =
-        parsedTakenAt && !Number.isNaN(parsedTakenAt.getTime()) ? parsedTakenAt : new Date();
+        original?.taken_at ??
+        (parsedTakenAt && !Number.isNaN(parsedTakenAt.getTime()) ? parsedTakenAt : new Date());
 
       const assetId = crypto.randomUUID();
       const storagePath = buildStoragePath(userId, assetId, takenAt, filename);
@@ -247,11 +261,11 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         inserted = await sql<AssetRow[]>`
           INSERT INTO assets (
             id, owner_id, checksum, type, original_filename, storage_path,
-            mime_type, file_size, taken_at, device_id, device_asset_id
+            mime_type, file_size, taken_at, taken_at_offset, device_id, device_asset_id
           ) VALUES (
             ${assetId}, ${userId}, ${checksumBuffer}, ${type}, ${filename}, ${storagePath},
-            ${mime}, ${staged.size}, ${takenAt}, ${readField('deviceId') ?? null},
-            ${readField('deviceAssetId') ?? null}
+            ${mime}, ${staged.size}, ${takenAt}, ${original?.taken_at_offset ?? null},
+            ${readField('deviceId') ?? null}, ${readField('deviceAssetId') ?? null}
           )
           ON CONFLICT (owner_id, checksum) DO NOTHING
           RETURNING ${sql.unsafe(assetColumns())}
@@ -267,6 +281,20 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         const winner = await existingCopy();
         if (!winner) throw badRequest('Could not record the upload. Please try again.');
         return reply.send({ asset: toAssetDto(winner), duplicate: true } satisfies UploadResult);
+      }
+
+      // Before the metadata job runs, which keeps these where the file has none.
+      if (original) {
+        await sql`
+          INSERT INTO asset_exif (
+            asset_id, make, model, lens, f_number, exposure_time, iso,
+            focal_length, latitude, longitude, altitude
+          )
+          SELECT ${assetId}, make, model, lens, f_number, exposure_time, iso,
+                 focal_length, latitude, longitude, altitude
+          FROM asset_exif WHERE asset_id = ${editedFrom}
+          ON CONFLICT (asset_id) DO NOTHING
+        `;
       }
 
       await enqueue('metadata', { assetId }, `metadata:${assetId}`);

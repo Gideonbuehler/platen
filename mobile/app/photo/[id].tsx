@@ -380,6 +380,9 @@ export default function PhotoScreen() {
               onPress={share}
               palette={palette}
             />
+            {asset.type === 'image' && (
+              <Action icon="crop-outline" label="Edit" onPress={() => router.push(`/edit/${asset.id}`)} palette={palette} />
+            )}
             <Action icon="trash-outline" label="Delete" onPress={confirmDelete} palette={palette} />
           </>
         ) : (
@@ -397,6 +400,9 @@ export default function PhotoScreen() {
               onPress={share}
               palette={palette}
             />
+            {asset.type === 'image' && (
+              <Action icon="crop-outline" label="Edit" onPress={() => router.push(`/edit/${asset.id}`)} palette={palette} />
+            )}
             <Action
               icon="information-circle-outline"
               label="Info"
