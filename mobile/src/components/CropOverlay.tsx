@@ -2,7 +2,6 @@ import { useEffect, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
-  Easing,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -10,6 +9,7 @@ import Reanimated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { dragCrop, type Handle, type Rect } from '../lib/cropMath';
+import { duration, easeInOut } from '../lib/motion';
 import { radius } from '../lib/theme';
 
 /**
@@ -24,7 +24,7 @@ import { radius } from '../lib/theme';
 const HIT = 22;
 /** Smallest crop, as a share of the photo. */
 const MIN_CROP = 0.06;
-const EASE = { duration: 220, easing: Easing.out(Easing.cubic) };
+const EASE = { duration: duration.base, easing: easeInOut };
 
 interface Box {
   x: SharedValue<number>;
@@ -79,7 +79,6 @@ function CornerHandle({ corner, box, onCommit }: { corner: 'tl' | 'tr' | 'bl' | 
   const style = useAnimatedStyle(() => ({
     left: box.left.value + (left ? box.x.value : box.x.value + box.w.value) * box.width.value - HIT,
     top: box.top.value + (top ? box.y.value : box.y.value + box.h.value) * box.height.value - HIT,
-    transform: [{ scale: withTiming(box.dragging.value ? 1.15 : 1, { duration: 120 }) }],
   }));
   return (
     <GestureDetector gesture={gesture}>
@@ -168,7 +167,7 @@ export function CropOverlay({
     width: w.value * width.value,
     height: h.value * height.value,
   }));
-  const gridStyle = useAnimatedStyle(() => ({ opacity: withTiming(dragging.value, { duration: 150 }) }));
+  const gridStyle = useAnimatedStyle(() => ({ opacity: withTiming(dragging.value, { duration: duration.quick }) }));
   const shadeTop = useAnimatedStyle(() => ({
     left: left.value,
     top: top.value,

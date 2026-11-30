@@ -1,23 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Modal, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import Reanimated, {
-  Easing,
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
+import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '../lib/session';
+import { duration, easeIn, easeOut } from '../lib/motion';
 import { radius, spacing } from '../lib/theme';
 
-const OPEN = { damping: 22, stiffness: 240, mass: 0.9 };
-const CLOSE = { duration: 200, easing: Easing.in(Easing.cubic) };
+const OPEN = { duration: duration.slow, easing: easeOut };
+const CLOSE = { duration: duration.base, easing: easeIn };
 
 /**
- * A panel that springs up from the bottom over a dimmed screen, and can be
+ * A panel that eases up from the bottom over a dimmed screen, and can be
  * swiped back down. It animates out before it goes: `children` is given a
  * `close` to call (with what to do once it has gone) instead of the parent
  * simply unmounting it.
@@ -41,7 +35,7 @@ export function Sheet({
   const closing = useRef(false);
 
   useEffect(() => {
-    progress.value = withSpring(1, OPEN);
+    progress.value = withTiming(1, OPEN);
   }, [progress]);
 
   const close = useCallback(
@@ -69,14 +63,14 @@ export function Sheet({
         })
         .onEnd((event) => {
           if (event.translationY > 100 || event.velocityY > 900) runOnJS(dismiss)();
-          else drag.value = withSpring(0, OPEN);
+          else drag.value = withTiming(0, { duration: duration.base, easing: easeOut });
         }),
     [dismiss, drag],
   );
 
   const backdropStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
   const panelStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: (1 - progress.value) * (height.value + 40) + drag.value }],
+    transform: [{ translateY: (1 - progress.value) * (height.value + 24) + drag.value }],
   }));
 
   return (
@@ -106,7 +100,7 @@ export function Sheet({
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
     fill: { flex: 1 },
-    backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
+    backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.35)' },
     panel: {
       position: 'absolute',
       left: 0,
@@ -114,14 +108,14 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       bottom: 0,
       maxHeight: '75%',
       backgroundColor: p.surfaceOverlay,
-      borderTopLeftRadius: 28,
-      borderTopRightRadius: 28,
+      borderTopLeftRadius: radius.xl,
+      borderTopRightRadius: radius.xl,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: p.borderDefault,
-      elevation: 16,
+      elevation: 8,
       shadowColor: '#000',
-      shadowOpacity: 0.3,
-      shadowRadius: 24,
+      shadowOpacity: 0.18,
+      shadowRadius: 16,
     },
     grabArea: { alignItems: 'center', paddingTop: spacing.sm, paddingBottom: spacing.md },
     grabber: { width: 36, height: 4, borderRadius: radius.full, backgroundColor: p.borderDefault },
