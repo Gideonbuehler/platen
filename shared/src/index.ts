@@ -288,6 +288,12 @@ export interface Person {
  * A named group of people ("Family"). Its photos are the ones with any of its
  * people in them, or with `matchAll`, only those with all of them together.
  */
+/** A photo in a group's list: also says how many of the group's people it shows. */
+export interface GroupAsset extends Asset {
+  /** Distinct people of the group with a face in it, 1 or more. */
+  groupPeople: number;
+}
+
 export interface PeopleGroup {
   id: string;
   name: string;

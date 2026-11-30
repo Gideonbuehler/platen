@@ -9,6 +9,8 @@ export interface PhotoCandidate {
   type: 'image' | 'video';
   takenAt: string;
   takenAtOffset: string | null;
+  /** For a group's photos: how many of the group's people it shows. */
+  people?: number;
 }
 
 export interface MemoryCandidates {
@@ -176,16 +178,39 @@ export function formatBytes(bytes: number): string {
   return `${value < 10 && index > 0 ? value.toFixed(1) : Math.round(value)} ${units[index]}`;
 }
 
-/**
- * A rotation for a widget showing one person or group: up to `count` photos
- * spread across all of theirs, a different spread each slot.
- */
-export function chooseRotation<T extends PhotoCandidate>(items: T[], slot: number, count: number): T[] {
-  const pool = preferStills(items);
+/** Up to `count` of these, spread across all of them, a different spread each slot. */
+function spread<T>(pool: T[], slot: number, count: number): T[] {
   if (pool.length <= count) return pool;
   const start = Math.abs(Math.imul(slot + 1, 2654435761)) % pool.length;
   const step = Math.floor(pool.length / count);
   return Array.from({ length: count }, (_, i) => pool[(start + i * step) % pool.length]!);
+}
+
+/**
+ * A rotation for a widget showing one person or group: up to `count` photos
+ * spread across all of theirs, a different spread each slot.
+ *
+ * For a group, photos with more of its people come first: the rotation fills
+ * from the photos showing the most of them together, and only reaches down to
+ * photos with fewer once those run out. A group widget is there for "us", so a
+ * photo of the whole family beats one of a single member.
+ */
+export function chooseRotation<T extends PhotoCandidate>(items: T[], slot: number, count: number): T[] {
+  const pool = preferStills(items);
+  const tiers = new Map<number, T[]>();
+  for (const item of pool) {
+    const people = item.people ?? 0;
+    const tier = tiers.get(people);
+    if (tier) tier.push(item);
+    else tiers.set(people, [item]);
+  }
+
+  const picked: T[] = [];
+  for (const people of [...tiers.keys()].sort((a, b) => b - a)) {
+    if (picked.length >= count) break;
+    picked.push(...spread(tiers.get(people)!, slot, count - picked.length));
+  }
+  return picked;
 }
 
 /** Which of a rotation's photos to show at `now`: the next one every `everyMs`. */

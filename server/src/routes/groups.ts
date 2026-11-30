@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { Page, PeopleGroup } from '@platen/shared';
+import type { GroupAsset, Page, PeopleGroup } from '@platen/shared';
 import { sql } from '../db/index.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { assetColumnsWithExif, toAssetDto, type AssetRow } from '../lib/mappers.js';
@@ -155,7 +155,10 @@ export async function groupRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send();
   });
 
-  /** The group's photos, newest first. */
+  /**
+   * The group's photos, newest first, each with how many of the group it
+   * shows, so a widget can favour the ones with more of them together.
+   */
   app.get('/:id/assets', async (request) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
@@ -163,13 +166,20 @@ export async function groupRoutes(app: FastifyInstance): Promise<void> {
     const ids = (row.people ?? []).map((person) => person.id);
     if (ids.length === 0) return { items: [], nextCursor: null } satisfies Page<never>;
 
-    const rows = await sql<AssetRow[]>`
-      SELECT ${sql.unsafe(assetColumnsWithExif())}
+    const rows = await sql<(AssetRow & { group_people: number })[]>`
+      SELECT ${sql.unsafe(assetColumnsWithExif())},
+             (
+               SELECT COUNT(DISTINCT f.person_id) FROM faces f
+               WHERE f.asset_id = a.id AND f.person_id = ANY(${ids}::uuid[])
+             )::int AS group_people
       FROM assets a
       LEFT JOIN asset_exif e ON e.asset_id = a.id
       WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND ${groupPhotosWhere(ids, row.match_all)}
       ORDER BY a.taken_at DESC, a.id DESC
     `;
-    return { items: rows.map(toAssetDto), nextCursor: null };
+    return {
+      items: rows.map((asset) => ({ ...toAssetDto(asset), groupPeople: asset.group_people })),
+      nextCursor: null,
+    } satisfies Page<GroupAsset>;
   });
 }

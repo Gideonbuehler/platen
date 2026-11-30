@@ -84,6 +84,8 @@ export interface Asset {
    * it has one. A photo that is only on the phone has an id of `local-…`.
    */
   local?: LocalCopy;
+  /** Only on a group's photos: how many of the group's people it shows. */
+  groupPeople?: number;
 }
 
 export interface LocalCopy {
