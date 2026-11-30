@@ -1,6 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Reanimated, {
+  runOnJS,
+  scrollTo,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withTiming,
+  type AnimatedRef,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { duration, easeOut } from '../lib/motion';
 import { useSession } from '../lib/session';
 import { fontSize, radius, spacing } from '../lib/theme';
 
@@ -9,127 +21,171 @@ import { fontSize, radius, spacing } from '../lib/theme';
  *
  * It appears while the grid scrolls and fades out a moment after it stops.
  * Dragging it jumps the grid to the same fraction of its length and shows the
- * date under the handle, the way the Photos apps do. The grid knows where
- * every row is (fixed-height rows), so a drag lands exactly, with no
- * measuring pass.
+ * date under the handle, the way the Photos apps do.
+ *
+ * Everything under the finger runs on the UI thread: the handle and the
+ * grid's scroll position follow the drag even while the app is busy laying
+ * out the photos it has jumped to, which is what made it lag before. Only the
+ * date in the bubble comes from React, a few times a second.
  */
 
 const HANDLE_HEIGHT = 44;
 const HIDE_AFTER_MS = 1500;
 const EDGE = 4;
+/** How often the date bubble is updated while dragging. */
+const LABEL_EVERY_MS = 70;
 
 export function GridScrubber({
   bottomInset = 0,
-  subscribe,
+  scrollY,
   maxOffset,
   labelAt,
-  onScrub,
+  listRef,
 }: {
-  /** Calls the listener with the grid's scroll position on every scroll event. */
-  subscribe: (listener: (offset: number) => void) => () => void;
+  /** The grid's scroll position. */
+  scrollY: SharedValue<number>;
   /** How far the grid can scroll: content height minus viewport height. */
   maxOffset: number;
   /** The date shown in the bubble for a scroll position. */
   labelAt: (offset: number) => string;
-  onScrub: (offset: number) => void;
+  /** The grid's list, scrolled directly from the UI thread. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  listRef: AnimatedRef<any>;
   /** Keeps the track above a floating tab bar. */
   bottomInset?: number;
 }) {
   const { palette } = useSession();
-  const styles = makeStyles(palette);
+  const styles = useMemo(() => makeStyles(palette), [palette]);
 
-  const [scrollOffset, setScrollOffset] = useState(0);
-  // Bumped on every scroll event, to show the handle and restart its fade.
-  const [scrolling, setScrolling] = useState(0);
-  useEffect(
-    () =>
-      subscribe((offset) => {
-        setScrollOffset(offset);
-        setScrolling((count) => count + 1);
-      }),
-    [subscribe],
-  );
+  const max = useSharedValue(maxOffset);
+  useEffect(() => {
+    max.value = maxOffset;
+  }, [maxOffset, max]);
 
-  const [trackHeight, setTrackHeight] = useState(0);
-  const [dragOffset, setDragOffset] = useState<number | null>(null);
+  const trackHeight = useSharedValue(0);
+  const dragging = useSharedValue(0);
+  const dragOffset = useSharedValue(0);
+  const shown = useSharedValue(0);
+  const lastLabel = useSharedValue(0);
+
   // Touchable only while shown, so the hidden strip never eats taps meant for
   // the right-hand column of photos.
-  const [visible, setVisible] = useState(false);
-  const opacity = useRef(new Animated.Value(0)).current;
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [interactive, setInteractive] = useState(false);
+  const touchable = useSharedValue(0);
+  const [label, setLabel] = useState('');
+  const updateLabel = useCallback((offset: number) => setLabel(labelAt(offset)), [labelAt]);
 
-  const dragging = dragOffset !== null;
-  const offset = dragOffset ?? scrollOffset;
-  const travel = Math.max(1, trackHeight - HANDLE_HEIGHT);
-  const fraction = maxOffset > 0 ? Math.min(1, Math.max(0, offset / maxOffset)) : 0;
-  const handleTop = fraction * travel;
-
-  // Show on scroll or drag, fade out once both have stopped.
-  useEffect(() => {
-    if (scrolling === 0 && !dragging) return;
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    setVisible(true);
-    Animated.timing(opacity, { toValue: 1, duration: 120, useNativeDriver: true }).start();
-    if (!dragging) {
-      hideTimer.current = setTimeout(() => {
-        Animated.timing(opacity, { toValue: 0, duration: 300, useNativeDriver: true }).start(
-          ({ finished }) => {
-            if (finished) setVisible(false);
-          },
+  // Show while the grid scrolls; fade out a moment after it stops.
+  useAnimatedReaction(
+    () => scrollY.value,
+    (now, before) => {
+      if (before === null || now === before || dragging.value) return;
+      if (!touchable.value) {
+        touchable.value = 1;
+        runOnJS(setInteractive)(true);
+      }
+      shown.value = withTiming(1, { duration: 120 }, () => {
+        shown.value = withDelay(
+          HIDE_AFTER_MS,
+          withTiming(0, { duration: duration.base, easing: easeOut }, (finished) => {
+            if (finished && !dragging.value) {
+              touchable.value = 0;
+              runOnJS(setInteractive)(false);
+            }
+          }),
         );
-      }, HIDE_AFTER_MS);
-    }
-    return () => {
-      if (hideTimer.current) clearTimeout(hideTimer.current);
+      });
+    },
+  );
+
+  const pan = useMemo(() => {
+    const scrub = (y: number) => {
+      'worklet';
+      const travel = Math.max(1, trackHeight.value - HANDLE_HEIGHT);
+      const fraction = Math.min(1, Math.max(0, (y - HANDLE_HEIGHT / 2) / travel));
+      const offset = fraction * max.value;
+      dragOffset.value = offset;
+      scrollTo(listRef, 0, offset, false);
+      const now = Date.now();
+      if (now - lastLabel.value > LABEL_EVERY_MS) {
+        lastLabel.value = now;
+        runOnJS(updateLabel)(offset);
+      }
     };
-  }, [scrolling, dragging, opacity]);
+    return (
+      Gesture.Pan()
+        // Start on touch, not after a few points of movement: grabbing the
+        // handle should not scroll the grid underneath first.
+        .minDistance(0)
+        .onBegin((event) => {
+          dragging.value = 1;
+          shown.value = withTiming(1, { duration: 120 });
+          lastLabel.value = 0;
+          scrub(event.y);
+        })
+        .onUpdate((event) => scrub(event.y))
+        .onFinalize(() => {
+          dragging.value = 0;
+          runOnJS(setLabel)('');
+          shown.value = withDelay(
+            HIDE_AFTER_MS,
+            withTiming(0, { duration: duration.base, easing: easeOut }, (finished) => {
+              if (finished && !dragging.value) {
+                touchable.value = 0;
+                runOnJS(setInteractive)(false);
+              }
+            }),
+          );
+        })
+    );
+  }, [dragOffset, dragging, lastLabel, listRef, max, shown, touchable, trackHeight, updateLabel]);
 
-  const scrubTo = (y: number) => {
-    const next = Math.min(1, Math.max(0, (y - HANDLE_HEIGHT / 2) / travel)) * maxOffset;
-    setDragOffset(next);
-    onScrub(next);
+  const trackStyle = useAnimatedStyle(() => ({ opacity: shown.value }));
+  const handleTop = () => {
+    'worklet';
+    const travel = Math.max(1, trackHeight.value - HANDLE_HEIGHT);
+    const offset = dragging.value ? dragOffset.value : scrollY.value;
+    const fraction = max.value > 0 ? Math.min(1, Math.max(0, offset / max.value)) : 0;
+    return fraction * travel;
   };
-
-  const pan = Gesture.Pan()
-    .runOnJS(true)
-    // Start on touch, not after a few points of movement: grabbing the handle
-    // should not scroll the grid underneath first.
-    .minDistance(0)
-    .onBegin((event) => scrubTo(event.y))
-    .onUpdate((event) => scrubTo(event.y))
-    .onFinalize(() => setDragOffset(null));
-
-  const label = dragging ? labelAt(offset) : '';
+  const handleStyle = useAnimatedStyle(() => ({
+    top: handleTop(),
+    width: withTiming(dragging.value ? 12 : 8, { duration: duration.quick }),
+    backgroundColor: dragging.value ? palette.accent : palette.textSecondary,
+    opacity: dragging.value ? 1 : 0.85,
+  }));
+  const bubbleStyle = useAnimatedStyle(() => ({
+    top: Math.max(0, handleTop() + HANDLE_HEIGHT / 2 - 18),
+    opacity: dragging.value,
+  }));
 
   return (
-    <Animated.View
-      style={[styles.track, { opacity, bottom: spacing.sm + bottomInset }]}
-      onLayout={(event) => setTrackHeight(event.nativeEvent.layout.height)}
+    <Reanimated.View
+      style={[styles.track, { bottom: spacing.sm + bottomInset }, trackStyle]}
+      onLayout={(event) => {
+        trackHeight.value = event.nativeEvent.layout.height;
+      }}
       pointerEvents="box-none"
     >
-      {dragging && label.length > 0 && (
-        <View style={[styles.bubble, { top: Math.max(0, handleTop + HANDLE_HEIGHT / 2 - 18) }]}>
+      {label.length > 0 && (
+        <Reanimated.View style={[styles.bubble, bubbleStyle]} pointerEvents="none">
           <Text style={styles.bubbleText} numberOfLines={1}>
             {label}
           </Text>
-        </View>
+        </Reanimated.View>
       )}
 
       <GestureDetector gesture={pan}>
         {/* The whole strip is the touch target, so the handle need not be hit exactly. */}
-        <View
-          style={styles.hitArea}
-          collapsable={false}
-          pointerEvents={visible ? 'auto' : 'none'}
-        >
-          <View
-            style={[styles.handle, dragging && styles.handleActive, { top: handleTop }]}
+        <View style={styles.hitArea} collapsable={false} pointerEvents={interactive ? 'auto' : 'none'}>
+          <Reanimated.View
+            style={[styles.handle, handleStyle]}
             accessibilityRole="adjustable"
             accessibilityLabel="Scroll through photos by date"
           />
         </View>
       </GestureDetector>
-    </Animated.View>
+    </Reanimated.View>
   );
 }
 
@@ -152,16 +208,8 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     handle: {
       position: 'absolute',
       right: EDGE,
-      width: 8,
       height: HANDLE_HEIGHT,
       borderRadius: radius.full,
-      backgroundColor: p.textSecondary,
-      opacity: 0.85,
-    },
-    handleActive: {
-      width: 12,
-      backgroundColor: p.accent,
-      opacity: 1,
     },
     bubble: {
       position: 'absolute',

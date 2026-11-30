@@ -17,6 +17,7 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   runOnJS,
+  useAnimatedRef,
   useAnimatedStyle,
   useSharedValue,
   withSequence,
@@ -28,6 +29,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { atPinchLimit, pinchStep, tileSizeFor, wantsPreview } from '../lib/gridColumns';
 import { buildRows, rowAt, rowOffsets, type GridRow } from '../lib/gridRows';
 import { setGridColumns, useGridColumns } from '../lib/gridSize';
+import { isLocalOnly } from '../lib/gallery';
 import { onGalleryChange } from '../lib/galleryChanges';
 import { haptic } from '../lib/nativeMedia';
 import { setGridSelecting } from '../lib/selectionMode';
@@ -82,6 +84,14 @@ export interface PhotoGridProps {
   selectable?: boolean;
   /** Showing an album the person can change: selecting offers taking photos out of it. */
   album?: { id: string; name: string; onRemoved: (ids: string[]) => void };
+  /**
+   * Draw photos from the phone's own files even when Platen has them, as when
+   * the server cannot be reached. Otherwise a photo on both is drawn from
+   * Platen's small thumbnail: a camera original is megabytes to decode for a
+   * tile a hundred points wide, and a screenful of them is what made the grid
+   * crawl when it jumped.
+   */
+  preferPhoneFiles?: boolean;
 }
 
 type Styles = ReturnType<typeof makeStyles>;
@@ -98,6 +108,7 @@ const Tile = memo(function Tile({
   derivative,
   selecting,
   selected,
+  fromPhone,
   onPress,
   styles,
 }: {
@@ -108,6 +119,8 @@ const Tile = memo(function Tile({
   derivative: 'thumbnail' | 'preview';
   selecting: boolean;
   selected: boolean;
+  /** Draw the phone's own file rather than Platen's thumbnail. */
+  fromPhone: boolean;
   onPress: (id: string) => void;
   styles: Styles;
 }) {
@@ -148,11 +161,11 @@ const Tile = memo(function Tile({
         <Image
           // The phone's own file when it has one: no download, and there offline.
           source={
-            asset.local
+            fromPhone && asset.local
               ? { uri: asset.local.uri }
               : mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt)
           }
-          onError={asset.local ? undefined : retryMediaAuth}
+          onError={fromPhone ? undefined : retryMediaAuth}
           style={styles.tile}
           contentFit="cover"
           transition={160}
@@ -208,6 +221,7 @@ export function PhotoGrid({
   bottomSpace = 0,
   selectable = true,
   album,
+  preferPhoneFiles = false,
 }: PhotoGridProps) {
   const { palette } = useSession();
   const router = useRouter();
@@ -275,7 +289,8 @@ export function PhotoGrid({
   const rows = useMemo(() => buildRows(shown, columns, groupByDate), [shown, columns, groupByDate]);
   const layout = useMemo(() => rowOffsets(rows, HEADER_HEIGHT, rowHeight), [rows, rowHeight]);
 
-  const listRef = useRef<FlatList<GridRow<Asset>>>(null);
+  // An animated ref: the scrubber scrolls the list from the UI thread.
+  const listRef = useAnimatedRef<FlatList<GridRow<Asset>>>();
   const [listHeaderHeight, setListHeaderHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
@@ -284,27 +299,18 @@ export function PhotoGrid({
     if (!header) setListHeaderHeight(0);
   }, [header]);
 
-  // Scroll position goes straight to the scrollbar, not into this component's
-  // state: re-rendering the whole grid on every scroll frame is what makes
-  // long lists stutter.
-  const scrollListeners = useRef(new Set<(offset: number) => void>()).current;
-  const subscribeToScroll = useCallback(
-    (listener: (offset: number) => void) => {
-      scrollListeners.add(listener);
-      return () => {
-        scrollListeners.delete(listener);
-      };
-    },
-    [scrollListeners],
-  );
+  // Scroll position goes to the scrollbar as a shared value, not into this
+  // component's state: re-rendering the whole grid on every scroll frame is
+  // what makes long lists stutter.
+  const scrollY = useSharedValue(0);
   const scrollOffsetRef = useRef(0);
   const onScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const offset = event.nativeEvent.contentOffset.y;
       scrollOffsetRef.current = offset;
-      scrollListeners.forEach((listener) => listener(offset));
+      scrollY.value = offset;
     },
-    [scrollListeners],
+    [scrollY],
   );
 
   const assetsRef = useRef(shown);
@@ -705,6 +711,7 @@ export function PhotoGrid({
               derivative={derivative}
               selecting={selecting}
               selected={selecting && selected.has(asset.id)}
+              fromPhone={!!asset.local && (preferPhoneFiles || isLocalOnly(asset) || !auth)}
               onPress={pressTile}
               styles={styles}
             />
@@ -712,16 +719,13 @@ export function PhotoGrid({
         </View>
       );
     },
-    [styles, rowHeight, tileSize, columns, auth, derivative, pressTile, selecting, selected, toggleDay, palette],
+    [styles, rowHeight, tileSize, columns, auth, derivative, pressTile, selecting, selected, toggleDay, palette, preferPhoneFiles],
   );
 
   const labelAt = useCallback(
     (offset: number) => rows[Math.max(0, rowAt(layout.offsets, offset - listHeaderHeight))]?.label ?? '',
     [rows, layout, listHeaderHeight],
   );
-  const scrubTo = useCallback((offset: number) => {
-    listRef.current?.scrollToOffset({ offset, animated: false });
-  }, []);
 
   const listHeader = useMemo(
     () =>
@@ -769,7 +773,7 @@ export function PhotoGrid({
             viewHeight.value = event.nativeEvent.layout.height;
           }}
         >
-          <FlatList
+          <Reanimated.FlatList
             ref={listRef}
             data={rows}
             keyExtractor={rowKey}
@@ -804,10 +808,10 @@ export function PhotoGrid({
       {showScrubber && (
         <GridScrubber
           bottomInset={bottomSpace}
-          subscribe={subscribeToScroll}
+          scrollY={scrollY}
           maxOffset={maxOffset}
           labelAt={labelAt}
-          onScrub={scrubTo}
+          listRef={listRef}
         />
       )}
 

@@ -16,6 +16,9 @@ import { useTabBarSpace } from '../../src/components/GlassTabBar';
  * Photos: the server's timeline and the phone's own photos, as one gallery.
  * See src/lib/gallery.ts for how the two are combined.
  */
+/** Pages loaded behind the first: the most the server sends at once. */
+const BACKGROUND_PAGE = 500;
+
 export default function TimelineScreen() {
   const tabBarSpace = useTabBarSpace();
   const { palette, user, serverUrl } = useSession();
@@ -38,14 +41,42 @@ export default function TimelineScreen() {
   });
 
   // --- the server's photos ----------------------------------------------------
+  // The first page shows straight away; the rest load behind it, a big page at
+  // a time, until the whole timeline is here. Until then the scrollbar only
+  // reaches what has loaded, and phone photos older than that wait for their
+  // place (see gallery.ts), which is what hid photos that were on the phone.
+  const filling = useRef<{ cancelled: boolean } | null>(null);
+
+  const fillRest = useCallback(async (from: string) => {
+    if (filling.current) filling.current.cancelled = true;
+    const run = { cancelled: false };
+    filling.current = run;
+    let next: string | null = from;
+    try {
+      while (next && !run.cancelled) {
+        const page = await api.timeline(next, BACKGROUND_PAGE);
+        if (run.cancelled) return;
+        setServer((previous) => [...previous, ...page.items]);
+        setCursor(page.nextCursor);
+        next = page.nextCursor;
+      }
+    } catch {
+      // Scrolling to the end still loads the rest, a page at a time.
+    } finally {
+      if (filling.current === run) filling.current = null;
+    }
+  }, []);
+
   const load = useCallback(
     async (reset: boolean, from?: string | null) => {
       try {
         setError(null);
+        if (reset && filling.current) filling.current.cancelled = true;
         const page = await api.timeline(reset ? undefined : (from ?? undefined));
         setOnline(true);
         setServer((previous) => (reset ? page.items : [...previous, ...page.items]));
         setCursor(page.nextCursor);
+        if (reset && page.nextCursor) void fillRest(page.nextCursor);
       } catch (err) {
         if (!reset) {
           setError(err instanceof Error ? err.message : 'Could not load more photos.');
@@ -58,12 +89,22 @@ export default function TimelineScreen() {
         setCursor(null);
       }
     },
-    [scope],
+    [scope, fillRest],
+  );
+
+  useEffect(
+    () => () => {
+      if (filling.current) filling.current.cancelled = true;
+    },
+    [],
   );
 
   // Keep a copy of what was loaded, for next time the server cannot be reached.
+  // Not on every page while the timeline fills: once it has settled.
   useEffect(() => {
-    if (online && server.length > 0) void saveTimeline(scope, server);
+    if (!online || server.length === 0) return;
+    const timer = setTimeout(() => void saveTimeline(scope, server), 2000);
+    return () => clearTimeout(timer);
   }, [online, server, scope]);
 
   // --- the phone's photos -----------------------------------------------------
@@ -133,7 +174,8 @@ export default function TimelineScreen() {
   }, [load, readPhone]);
 
   const onEndReached = useCallback(async () => {
-    if (!cursor || loadingMore) return;
+    // The background fill is already on its way there.
+    if (!cursor || loadingMore || filling.current) return;
     setLoadingMore(true);
     await load(false, cursor);
     setLoadingMore(false);
@@ -163,6 +205,7 @@ export default function TimelineScreen() {
 
       <PhotoGrid
         bottomSpace={tabBarSpace}
+        preferPhoneFiles={!online}
         assets={assets}
         loading={loading}
         refreshing={refreshing}
