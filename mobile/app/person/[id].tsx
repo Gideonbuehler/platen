@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { PhotoGrid } from '../../src/components/PhotoGrid';
@@ -7,6 +7,7 @@ import { api } from '../../src/lib/api';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Asset, Person } from '../../src/types';
+import { showError } from '../../src/lib/dialog';
 
 export default function PersonScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -45,7 +46,7 @@ export default function PersonScreen() {
       setPerson(updated);
       setEditing(false);
     } catch (err) {
-      Alert.alert('Could not save', err instanceof Error ? err.message : 'Unknown error');
+      showError('Could not save', err);
     }
   };
 

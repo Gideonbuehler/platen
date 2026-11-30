@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.view.HapticFeedbackConstants
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -23,6 +24,8 @@ import expo.modules.kotlin.modules.ModuleDefinition
  * - Being handed a photo by the camera when its thumbnail is tapped. The
  *   camera asks with a "review" action, which React Native's Linking ignores
  *   (it only passes on "view").
+ * - Haptics through the system's own touch feedback, which is crisper than a
+ *   vibration pattern and follows the phone's "touch feedback" setting.
  */
 class PlatenMediaModule : Module() {
   private val context: Context
@@ -35,6 +38,27 @@ class PlatenMediaModule : Module() {
     Name("PlatenMedia")
 
     Events(REVIEW_EVENT)
+
+    Function("haptic") { kind: String ->
+      val constant = when (kind) {
+        "longPress" -> HapticFeedbackConstants.LONG_PRESS
+        "tick" -> HapticFeedbackConstants.CLOCK_TICK
+        "confirm" ->
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
+          else HapticFeedbackConstants.VIRTUAL_KEY
+        "reject" ->
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT
+          else HapticFeedbackConstants.LONG_PRESS
+        else -> HapticFeedbackConstants.VIRTUAL_KEY
+      }
+      val activity: Activity? = appContext.currentActivity
+      if (activity != null) {
+        activity.runOnUiThread {
+          activity.window?.decorView?.performHapticFeedback(constant)
+        }
+      }
+      activity != null
+    }
 
     Function("canTrash") {
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.R

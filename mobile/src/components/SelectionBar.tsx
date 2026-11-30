@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text } from 'react-native';
+import Reanimated, { SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
 import { getGalleryLinks } from '../lib/backup';
 import { confirmAndDelete } from '../lib/deleteMedia';
 import { deleteTargets } from '../lib/deletePlan';
+import { showAlert, showError, showToast } from '../lib/dialog';
 import { isLocalOnly } from '../lib/gallery';
 import { announceChange } from '../lib/galleryChanges';
 import { useMediaAuth } from '../lib/mediaAuth';
@@ -13,6 +15,7 @@ import { shareAssets } from '../lib/shareMedia';
 import { fontSize, radius, spacing } from '../lib/theme';
 import type { Asset } from '../types';
 import { AlbumPicker } from './AlbumPicker';
+import { PressableScale } from './PressableScale';
 
 type Busy = 'share' | 'favourite' | null;
 
@@ -51,7 +54,7 @@ export function SelectionBar({
     try {
       await shareAssets(selected, auth);
     } catch (err) {
-      Alert.alert('Could not share', err instanceof Error ? err.message : 'Unknown error');
+      showError('Could not share', err);
     } finally {
       setBusy(null);
     }
@@ -66,8 +69,9 @@ export function SelectionBar({
         await Promise.all(ids.slice(start, start + 6).map((id) => api.updateAsset(id, { isFavorite: value })));
       }
       announceChange({ favourite: { ids, value } });
+      showToast(value ? 'Added to favourites' : 'Removed from favourites', { icon: value ? 'heart' : 'heart-outline' });
     } catch (err) {
-      Alert.alert('Could not update favourites', err instanceof Error ? err.message : 'Unknown error');
+      showError('Could not update favourites', err);
     } finally {
       setBusy(null);
     }
@@ -76,17 +80,20 @@ export function SelectionBar({
   const addToAlbum = async () => {
     const { ids, missing } = await platenIds(selected);
     if (ids.length === 0) {
-      Alert.alert('Not backed up yet', 'Albums are in Platen, so these can go in one once they are backed up.');
+      showAlert('Not backed up yet', 'Albums are in Platen, so these can go in one once they are backed up.', undefined, {
+        icon: 'cloud-offline-outline',
+      });
       return;
     }
     if (missing > 0) {
-      Alert.alert(
+      showAlert(
         `${missing} not backed up yet`,
         `Albums are in Platen, so ${missing === 1 ? 'that one is' : 'those are'} left out.`,
         [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Continue', onPress: () => setAlbumIds(ids) },
         ],
+        { icon: 'cloud-offline-outline' },
       );
       return;
     }
@@ -101,10 +108,14 @@ export function SelectionBar({
 
   return (
     <>
-      <View style={[styles.bar, { bottom }]}>
-        <Pressable onPress={onClose} hitSlop={10} style={styles.button} accessibilityLabel="Clear selection">
+      <Reanimated.View
+        entering={SlideInDown.springify().damping(18).stiffness(220)}
+        exiting={SlideOutDown.duration(180)}
+        style={[styles.bar, { bottom }]}
+      >
+        <PressableScale onPress={onClose} hitSlop={10} style={styles.button} accessibilityLabel="Clear selection">
           <Ionicons name="close" size={22} color={palette.textPrimary} />
-        </Pressable>
+        </PressableScale>
         <Text style={styles.count} numberOfLines={1}>
           {selected.length} selected
         </Text>
@@ -123,7 +134,7 @@ export function SelectionBar({
         )}
         <BarButton icon="albums-outline" label="Add to album" onPress={addToAlbum} styles={styles} palette={palette} />
         <BarButton icon="trash-outline" label="Delete" onPress={remove} styles={styles} palette={palette} />
-      </View>
+      </Reanimated.View>
 
       {albumIds && (
         <AlbumPicker
@@ -132,7 +143,7 @@ export function SelectionBar({
           onAdded={(name) => {
             setAlbumIds(null);
             onClose();
-            Alert.alert('Added', `${albumIds.length === 1 ? 'It is' : `${albumIds.length} items are`} in ${name} now.`);
+            showToast(`Added to ${name}`, { tone: 'success' });
           }}
         />
       )}
@@ -158,10 +169,11 @@ function BarButton({
   tint?: string;
 }) {
   return (
-    <Pressable
+    <PressableScale
       onPress={onPress}
       disabled={busy}
       hitSlop={6}
+      scaleTo={0.85}
       style={styles.button}
       accessibilityLabel={label}
       accessibilityRole="button"
@@ -171,7 +183,7 @@ function BarButton({
       ) : (
         <Ionicons name={icon} size={22} color={tint ?? palette.textPrimary} />
       )}
-    </Pressable>
+    </PressableScale>
   );
 }
 

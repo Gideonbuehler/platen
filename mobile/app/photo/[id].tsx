@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Animated,
   Dimensions,
   FlatList,
@@ -31,6 +30,9 @@ import { Scrim } from '../../src/components/Scrim';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Asset } from '../../src/types';
+import { showError } from '../../src/lib/dialog';
+import { PressableScale } from '../../src/components/PressableScale';
+import { haptic } from '../../src/lib/nativeMedia';
 
 /** The camera's own wall clock, matching the web client. */
 function captureWallClock(takenAt: string, offset: string | null): Date {
@@ -208,6 +210,7 @@ export default function PhotoScreen() {
   const toggleFavourite = useCallback(async () => {
     if (!asset) return;
     const next = !asset.isFavorite;
+    haptic('tick');
 
     // Optimistic: a heart that waits for a round trip feels broken.
     setAssets((list) =>
@@ -256,7 +259,7 @@ export default function PhotoScreen() {
     try {
       await shareAssets([asset], auth);
     } catch (err) {
-      Alert.alert('Could not share', err instanceof Error ? err.message : 'Unknown error');
+      showError('Could not share', err);
     } finally {
       setSharing(false);
     }
@@ -348,9 +351,9 @@ export default function PhotoScreen() {
         {/* A gradient rather than a flat bar: icons stay legible over a bright
             photo without stamping a solid slab across the top of it. */}
         <Scrim from="top" opacity={0.65} />
-        <Pressable onPress={() => router.back()} hitSlop={12} style={styles.iconButton}>
+        <PressableScale onPress={() => router.back()} hitSlop={12} style={styles.iconButton}>
           <Ionicons name="chevron-back" size={26} color="#fff" />
-        </Pressable>
+        </PressableScale>
 
         {assets.length > 1 && (
           <Text style={styles.counter}>
@@ -380,6 +383,9 @@ export default function PhotoScreen() {
               onPress={share}
               palette={palette}
             />
+            {asset.type === 'image' && (
+              <Action icon="crop-outline" label="Edit" onPress={() => router.push(`/edit/${asset.id}`)} palette={palette} />
+            )}
             <Action icon="trash-outline" label="Delete" onPress={confirmDelete} palette={palette} />
           </>
         ) : (
@@ -397,6 +403,9 @@ export default function PhotoScreen() {
               onPress={share}
               palette={palette}
             />
+            {asset.type === 'image' && (
+              <Action icon="crop-outline" label="Edit" onPress={() => router.push(`/edit/${asset.id}`)} palette={palette} />
+            )}
             <Action
               icon="information-circle-outline"
               label="Info"
@@ -513,10 +522,10 @@ function Action({
 }) {
   const styles = makeStyles(palette);
   return (
-    <Pressable style={styles.action} onPress={onPress} hitSlop={8}>
+    <PressableScale style={styles.action} onPress={onPress} hitSlop={8}>
       <Ionicons name={icon} size={24} color={tint} />
       <Text style={[styles.actionLabel, { color: tint }]}>{label}</Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 

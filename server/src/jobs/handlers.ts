@@ -107,12 +107,20 @@ async function handleMetadata(assetId: string): Promise<void> {
         ${meta.exif.focalLength}, ${meta.exif.latitude}, ${meta.exif.longitude},
         ${meta.exif.altitude}
       )
+      -- Keeps what is already known where this file says nothing: an edited
+      -- copy starts with its original's camera and place, and the editor's
+      -- output carries none of its own.
       ON CONFLICT (asset_id) DO UPDATE SET
-        make = EXCLUDED.make, model = EXCLUDED.model, lens = EXCLUDED.lens,
-        f_number = EXCLUDED.f_number, exposure_time = EXCLUDED.exposure_time,
-        iso = EXCLUDED.iso, focal_length = EXCLUDED.focal_length,
-        latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude,
-        altitude = EXCLUDED.altitude
+        make = COALESCE(EXCLUDED.make, asset_exif.make),
+        model = COALESCE(EXCLUDED.model, asset_exif.model),
+        lens = COALESCE(EXCLUDED.lens, asset_exif.lens),
+        f_number = COALESCE(EXCLUDED.f_number, asset_exif.f_number),
+        exposure_time = COALESCE(EXCLUDED.exposure_time, asset_exif.exposure_time),
+        iso = COALESCE(EXCLUDED.iso, asset_exif.iso),
+        focal_length = COALESCE(EXCLUDED.focal_length, asset_exif.focal_length),
+        latitude = COALESCE(EXCLUDED.latitude, asset_exif.latitude),
+        longitude = COALESCE(EXCLUDED.longitude, asset_exif.longitude),
+        altitude = COALESCE(EXCLUDED.altitude, asset_exif.altitude)
     `;
   });
 

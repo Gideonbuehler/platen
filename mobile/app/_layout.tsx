@@ -7,6 +7,7 @@ import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from '../src/lib/session';
+import { DialogHost } from '../src/components/DialogHost';
 import { onCameraReview, takeCameraReview } from '../src/lib/nativeMedia';
 import { routeForOpenedFile } from '../src/lib/openedFile';
 import '../src/lib/backgroundTask'; // registers the TaskManager task definition
@@ -56,7 +57,10 @@ function RootNavigator() {
     const onLoginScreen = segments[0] === 'login';
     // A file opened from another app, or a photo the camera opened, shows
     // without signing in: it is on the phone, not the server.
-    const openingFile = (segments[0] as string | undefined) === 'open' || pathname.startsWith('/photo/local-');
+    const openingFile =
+      (segments[0] as string | undefined) === 'open' ||
+      pathname.startsWith('/photo/local-') ||
+      pathname.startsWith('/edit/local-');
     if (!user && !onLoginScreen && !openingFile) router.replace('/login');
     else if (user && onLoginScreen) router.replace('/');
   }, [user, loading, segments, pathname, router]);
@@ -109,6 +113,7 @@ function RootNavigator() {
         <Stack.Screen name="collection/[kind]" />
         <Stack.Screen name="open" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="phone-album/[id]" />
+        <Stack.Screen name="edit/[id]" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen
           name="photo/[id]"
           options={{ title: '', headerTransparent: true, animation: 'fade' }}
@@ -125,6 +130,8 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <SessionProvider>
           <RootNavigator />
+          {/* The app's dialogs and toasts, above every screen. */}
+          <DialogHost />
         </SessionProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

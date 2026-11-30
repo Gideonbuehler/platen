@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { api } from '../src/lib/api';
@@ -8,6 +8,7 @@ import { mediaSource } from '../src/lib/mediaSource';
 import { useSession } from '../src/lib/session';
 import { fontSize, radius, spacing } from '../src/lib/theme';
 import type { Person, PersonMergeSuggestion } from '../src/types';
+import { showError } from '../src/lib/dialog';
 
 /**
  * "Same person?": groups the face grouping kept apart that look alike.
@@ -27,7 +28,7 @@ export default function PeopleSuggestionsScreen() {
       setSuggestions(await api.personSuggestions());
     } catch (err) {
       setSuggestions([]);
-      Alert.alert('Could not load suggestions', err instanceof Error ? err.message : 'Unknown error');
+      showError('Could not load suggestions', err);
     }
   }, []);
 
@@ -44,7 +45,7 @@ export default function PeopleSuggestionsScreen() {
       // Merging changes the other pairs, so ask the server rather than guess.
       await load();
     } catch (err) {
-      Alert.alert('Something went wrong', err instanceof Error ? err.message : 'Unknown error');
+      showError('Something went wrong', err);
     } finally {
       setBusy(null);
     }

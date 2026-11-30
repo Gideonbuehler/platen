@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
@@ -20,6 +20,7 @@ import Reanimated, {
   useAnimatedStyle,
   useSharedValue,
   withSequence,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { Image } from 'expo-image';
@@ -29,6 +30,8 @@ import { atPinchLimit, pinchStep, tileSizeFor, wantsPreview } from '../lib/gridC
 import { buildRows, rowAt, rowOffsets, type GridRow } from '../lib/gridRows';
 import { setGridColumns, useGridColumns } from '../lib/gridSize';
 import { onGalleryChange } from '../lib/galleryChanges';
+import { haptic } from '../lib/nativeMedia';
+import { setGridSelecting } from '../lib/selectionMode';
 import { assetAtPoint, dragSelection, type DragMode } from '../lib/gridSelection';
 import { retryMediaAuth, useMediaAuth } from '../lib/mediaAuth';
 import { mediaSource, type MediaAuth } from '../lib/mediaSource';
@@ -37,6 +40,7 @@ import { setViewerAssets } from '../lib/viewer';
 import { fontSize, radius, spacing } from '../lib/theme';
 import type { Asset } from '../types';
 import { GridScrubber } from './GridScrubber';
+import { useTabBarBottom } from './GlassTabBar';
 import { SelectionBar } from './SelectionBar';
 
 const GAP = 2;
@@ -50,8 +54,11 @@ const PINCH_MAX = 2.2;
 /** Dragging a selection this close to the top or bottom scrolls the grid. */
 const EDGE_ZONE = 64;
 const EDGE_SPEED = 14;
-/** Room the selection bar takes above `bottomSpace`. */
+/** Room the selection bar takes at the bottom of a screen with no tab bar. */
 const SELECTION_BAR_SPACE = 72;
+/** A selected tile shrinks back from its neighbours, the way a gallery app's does. */
+const TILE_SPRING = { damping: 16, stiffness: 280, mass: 0.6 };
+const SELECTED_SCALE = 0.86;
 
 function formatDuration(ms: number): string {
   const total = Math.round(ms / 1000);
@@ -103,6 +110,31 @@ const Tile = memo(function Tile({
   onPress: (id: string) => void;
   styles: Styles;
 }) {
+  // Animated on the UI thread: a tile shrinks and rounds when selected, and
+  // the check circles fade in across the grid when selecting starts.
+  const picked = useSharedValue(selected ? 1 : 0);
+  const mode = useSharedValue(selecting ? 1 : 0);
+  useEffect(() => {
+    picked.value = withSpring(selected ? 1 : 0, TILE_SPRING);
+  }, [selected, picked]);
+  useEffect(() => {
+    mode.value = withTiming(selecting ? 1 : 0, { duration: 160 });
+  }, [selecting, mode]);
+
+  const photoStyle = useAnimatedStyle(() => ({
+    borderRadius: picked.value * 12,
+    transform: [{ scale: 1 - picked.value * (1 - SELECTED_SCALE) }],
+  }));
+  const ringStyle = useAnimatedStyle(() => ({
+    opacity: mode.value,
+    transform: [{ scale: 0.6 + mode.value * 0.4 }],
+  }));
+  const fillStyle = useAnimatedStyle(() => ({
+    opacity: picked.value,
+    transform: [{ scale: 0.3 + picked.value * 0.7 }],
+  }));
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: picked.value }));
+
   return (
     <Pressable
       onPress={() => onPress(asset.id)}
@@ -110,45 +142,45 @@ const Tile = memo(function Tile({
       style={{ width: size, height: size, marginRight: last ? 0 : GAP }}
       accessibilityState={selecting ? { selected } : undefined}
     >
-      <Image
-        // The phone's own file when it has one: no download, and there offline.
-        source={
-          asset.local
-            ? { uri: asset.local.uri }
-            : mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt)
-        }
-        onError={asset.local ? undefined : retryMediaAuth}
-        style={styles.tile}
-        contentFit="cover"
-        transition={120}
-        cachePolicy="memory-disk"
-        recyclingKey={asset.id}
-      />
+      <Reanimated.View pointerEvents="none" style={[styles.selectedBackdrop, backdropStyle]} />
+      <Reanimated.View style={[styles.photo, photoStyle]}>
+        <Image
+          // The phone's own file when it has one: no download, and there offline.
+          source={
+            asset.local
+              ? { uri: asset.local.uri }
+              : mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt)
+          }
+          onError={asset.local ? undefined : retryMediaAuth}
+          style={styles.tile}
+          contentFit="cover"
+          transition={160}
+          cachePolicy="memory-disk"
+          recyclingKey={asset.id}
+        />
 
-      {asset.type === 'video' && (
-        <View style={styles.videoBadge}>
-          <Text style={styles.videoBadgeText}>
-            {asset.durationMs ? formatDuration(asset.durationMs) : 'Video'}
-          </Text>
-        </View>
-      )}
-
-      {asset.isFavorite && <View style={styles.favouriteDot} />}
-
-      {asset.local && !asset.local.backedUp && (
-        <View style={styles.notBackedUp} accessibilityLabel="Not backed up yet">
-          <Ionicons name="cloud-offline-outline" size={12} color="#fff" />
-        </View>
-      )}
-
-      {selecting && (
-        <>
-          {selected && <View style={styles.selectedWash} />}
-          <View style={[styles.check, selected && styles.checkOn]}>
-            {selected && <Ionicons name="checkmark" size={14} color="#fff" />}
+        {asset.type === 'video' && (
+          <View style={styles.videoBadge}>
+            <Text style={styles.videoBadgeText}>
+              {asset.durationMs ? formatDuration(asset.durationMs) : 'Video'}
+            </Text>
           </View>
-        </>
-      )}
+        )}
+
+        {asset.isFavorite && <View style={styles.favouriteDot} />}
+
+        {asset.local && !asset.local.backedUp && (
+          <View style={styles.notBackedUp} accessibilityLabel="Not backed up yet">
+            <Ionicons name="cloud-offline-outline" size={12} color="#fff" />
+          </View>
+        )}
+      </Reanimated.View>
+
+      <Reanimated.View pointerEvents="none" style={[styles.check, ringStyle]}>
+        <Reanimated.View style={[styles.checkFill, fillStyle]}>
+          <Ionicons name="checkmark" size={14} color="#fff" />
+        </Reanimated.View>
+      </Reanimated.View>
     </Pressable>
   );
 });
@@ -180,6 +212,7 @@ export function PhotoGrid({
   const styles = useMemo(() => makeStyles(palette), [palette]);
   const auth = useMediaAuth();
   const insets = useSafeAreaInsets();
+  const tabBarBottom = useTabBarBottom();
 
   const columns = useGridColumns();
   const { width } = useWindowDimensions();
@@ -290,6 +323,7 @@ export function PhotoGrid({
         openAsset(id);
         return;
       }
+      haptic('tick');
       setSelected((current) => {
         const next = new Set(current);
         if (next.has(id)) next.delete(id);
@@ -319,6 +353,13 @@ export function PhotoGrid({
     });
     return () => subscription.remove();
   }, [selecting, clearSelection]);
+
+  // The tab bar slides away while selecting; the selection bar takes its place.
+  const gridId = useId();
+  useEffect(() => {
+    setGridSelecting(gridId, selecting);
+  }, [gridId, selecting]);
+  useEffect(() => () => setGridSelecting(gridId, false), [gridId]);
 
   const selectedAssets = useMemo(
     () => (selecting ? shown.filter((asset) => selected.has(asset.id)) : []),
@@ -372,6 +413,7 @@ export function PhotoGrid({
   }, []);
 
   const stepColumns = useCallback((next: number, focal: number, shown: number) => {
+    haptic('tick');
     const now = latest.current;
     // The row under the fingers, in the layout being left.
     const contentY = scrollOffsetRef.current + focal - now.listHeaderHeight;
@@ -479,7 +521,7 @@ export function PhotoGrid({
   const edgeInfo = useRef({ top: 0, bottom: 0, maxScroll: 0 });
   edgeInfo.current = {
     top: EDGE_ZONE,
-    bottom: viewportHeight - bottomSpace - SELECTION_BAR_SPACE - EDGE_ZONE,
+    bottom: viewportHeight - Math.max(bottomSpace, SELECTION_BAR_SPACE) - EDGE_ZONE,
     maxScroll: Math.max(0, contentHeight - viewportHeight),
   };
 
@@ -489,6 +531,8 @@ export function PhotoGrid({
     before: Set<string>;
     x: number;
     y: number;
+    /** The photo the finger was last over, so each new one gets one tick. */
+    last: number;
     frame: number | null;
   } | null>(null);
 
@@ -502,7 +546,10 @@ export function PhotoGrid({
     const state = dragState.current;
     if (!state) return;
     const at = positionAt(state.x, state.y);
-    if (at >= 0) setSelected(dragSelection(state.before, dragInfo.current.order, state.anchor, at, state.mode));
+    if (at < 0 || at === state.last) return;
+    state.last = at;
+    haptic('tick');
+    setSelected(dragSelection(state.before, dragInfo.current.order, state.anchor, at, state.mode));
   };
 
   const dragHandlers = useRef({
@@ -517,7 +564,8 @@ export function PhotoGrid({
       const before = selectedRef.current;
       const mode: DragMode = before.has(dragInfo.current.order[at]!) ? 'deselect' : 'select';
       ignoreTapUntil.current = Number.MAX_SAFE_INTEGER;
-      const state = { anchor: at, mode, before, x, y, frame: null as number | null };
+      haptic('longPress');
+      const state = { anchor: at, mode, before, x, y, last: at, frame: null as number | null };
       dragState.current = state;
       setSelected(dragSelection(before, dragInfo.current.order, at, at, mode));
 
@@ -576,6 +624,7 @@ export function PhotoGrid({
         if (row.kind !== 'photos') break;
         for (const asset of row.assets) ids.push(asset.id);
       }
+      haptic('tick');
       setSelected((current) => {
         const next = new Set(current);
         if (ids.every((id) => current.has(id))) ids.forEach((id) => next.delete(id));
@@ -731,7 +780,7 @@ export function PhotoGrid({
             removeClippedSubviews={false}
             contentContainerStyle={
               bottomSpace || selecting
-                ? { paddingBottom: bottomSpace + (selecting ? SELECTION_BAR_SPACE : 0) }
+                ? { paddingBottom: bottomSpace + (selecting && bottomSpace === 0 ? SELECTION_BAR_SPACE : 0) }
                 : undefined
             }
             showsVerticalScrollIndicator={!showScrubber}
@@ -752,7 +801,7 @@ export function PhotoGrid({
       {selecting && (
         <SelectionBar
           selected={selectedAssets}
-          bottom={bottomSpace > 0 ? bottomSpace + spacing.xs : insets.bottom + spacing.md}
+          bottom={bottomSpace > 0 ? tabBarBottom : insets.bottom + spacing.md}
           onClose={clearSelection}
         />
       )}
@@ -814,7 +863,8 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderRadius: radius.full,
       backgroundColor: '#fff',
     },
-    selectedWash: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.25)' },
+    photo: { flex: 1, overflow: 'hidden' },
+    selectedBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: p.accentMuted },
     check: {
       position: 'absolute',
       left: 6,
@@ -825,9 +875,17 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderWidth: 2,
       borderColor: '#fff',
       backgroundColor: 'rgba(0,0,0,0.2)',
+    },
+    checkFill: {
+      position: 'absolute',
+      left: -2,
+      top: -2,
+      width: 22,
+      height: 22,
+      borderRadius: radius.full,
+      backgroundColor: p.accent,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    checkOn: { backgroundColor: p.accent, borderColor: p.accent },
     footer: { padding: spacing.xl, alignItems: 'center' },
   });

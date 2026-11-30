@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Dimensions,
   FlatList,
-  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
@@ -19,6 +18,7 @@ import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Album } from '../../src/types';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
+import { PressableScale } from '../../src/components/PressableScale';
 
 const COLUMNS = 2;
 
@@ -89,7 +89,7 @@ export default function AlbumsScreen() {
           </View>
         }
         renderItem={({ item }) => (
-          <Pressable style={{ width: size }} onPress={() => router.push(`/album/${item.id}`)}>
+          <PressableScale style={{ width: size }} onPress={() => router.push(`/album/${item.id}`)}>
             <View style={[styles.cover, { width: size, height: size }]}>
               {item.coverAssetId && auth ? (
                 <Image
@@ -113,7 +113,7 @@ export default function AlbumsScreen() {
             <Text style={styles.count}>
               {item.assetCount} {item.assetCount === 1 ? 'item' : 'items'}
             </Text>
-          </Pressable>
+          </PressableScale>
         )}
       />
     </View>

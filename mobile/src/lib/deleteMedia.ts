@@ -1,9 +1,10 @@
-import { Alert } from 'react-native';
+
 import type { Asset } from '../types';
 import { api } from './api';
 import { getGalleryLinks } from './backup';
 import { deleteTargets, planDelete, type DeleteChoice, type DeleteTarget } from './deletePlan';
 import { deleteFromPhone, phoneHasTrash } from './nativeMedia';
+import { showAlert, showError, showToast } from './dialog';
 
 /** What a delete changed, for the screen to update its lists. */
 export interface DeleteOutcome {
@@ -60,13 +61,24 @@ export async function confirmAndDelete(assets: Asset[], onDone: (outcome: Delete
   const run = async (choice: DeleteChoice) => {
     try {
       const outcome = await runDelete(choice, targets);
-      if (outcome) onDone(outcome);
+      if (!outcome) return;
+      onDone(outcome);
+      const count = outcome.removed.length + outcome.leftPhone.length;
+      const items = count === 1 ? 'item' : `${count} items`;
+      showToast(
+        choice === 'phone'
+          ? `Removed ${count === 1 ? 'it' : items} from this phone`
+          : count === 1
+            ? 'Deleted'
+            : `Deleted ${items}`,
+        { tone: 'success' },
+      );
     } catch (err) {
-      Alert.alert('Could not delete', err instanceof Error ? err.message : 'Unknown error');
+      showError('Could not delete', err);
     }
   };
 
-  Alert.alert(
+  showAlert(
     plan.title,
     plan.message,
     [
@@ -77,6 +89,6 @@ export async function confirmAndDelete(assets: Asset[], onDone: (outcome: Delete
         onPress: () => void run(choice),
       })),
     ],
-    { cancelable: true },
+    { cancelable: true, icon: 'trash-outline', tone: 'danger' },
   );
 }

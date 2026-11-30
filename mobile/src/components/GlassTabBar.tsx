@@ -1,8 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { BlurView } from 'expo-blur';
+import { useEffect } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import Reanimated, {
+  Easing,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAnyGridSelecting } from '../lib/selectionMode';
 import { useSession } from '../lib/session';
 
 /**
@@ -46,13 +56,96 @@ export function useTabBarSpace(): number {
   return bottomOffset(insets.bottom) + BAR_HEIGHT + 8;
 }
 
+/** Where the bar sits, from the bottom of the screen: the selection bar takes its place. */
+export function useTabBarBottom(): number {
+  const insets = useSafeAreaInsets();
+  return bottomOffset(insets.bottom);
+}
+
+const SPRING = { damping: 18, stiffness: 260, mass: 0.7 };
+
+/** One tab. The active one's pill grows in behind its icon, and the icon gives a little when pressed. */
+function TabItem({
+  focused,
+  icon,
+  label,
+  color,
+  onPress,
+  onLongPress,
+  styles,
+}: {
+  focused: boolean;
+  icon: { idle: IconName; active: IconName };
+  label: string;
+  color: string;
+  onPress: () => void;
+  onLongPress: () => void;
+  styles: ReturnType<typeof makeStyles>;
+}) {
+  const active = useSharedValue(focused ? 1 : 0);
+  const pressed = useSharedValue(0);
+  useEffect(() => {
+    active.value = withSpring(focused ? 1 : 0, SPRING);
+  }, [focused, active]);
+
+  const pillStyle = useAnimatedStyle(() => ({
+    opacity: active.value,
+    transform: [{ scaleX: interpolate(active.value, [0, 1], [0.5, 1]) }],
+  }));
+  const iconStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: interpolate(pressed.value, [0, 1], [1, 0.86]) }],
+  }));
+
+  return (
+    <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      onPressIn={() => {
+        pressed.value = withTiming(1, { duration: 80 });
+      }}
+      onPressOut={() => {
+        pressed.value = withSpring(0, SPRING);
+      }}
+      style={styles.item}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: focused }}
+      accessibilityLabel={label}
+    >
+      <Reanimated.View style={[styles.iconPill, iconStyle]}>
+        <Reanimated.View style={[StyleSheet.absoluteFill, styles.iconPillActive, pillStyle]} />
+        <Ionicons name={focused ? icon.active : icon.idle} size={20} color={color} />
+      </Reanimated.View>
+      <Text style={[styles.label, { color }]} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 export function GlassTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const { palette, isDark } = useSession();
   const insets = useSafeAreaInsets();
   const styles = makeStyles(palette, isDark);
 
+  // Slides away while photos are being selected; the selection bar takes its place.
+  const selecting = useAnyGridSelecting();
+  const away = useSharedValue(selecting ? 1 : 0);
+  useEffect(() => {
+    away.value = selecting
+      ? withTiming(1, { duration: 220, easing: Easing.in(Easing.cubic) })
+      : withSpring(0, SPRING);
+  }, [selecting, away]);
+  const hide = bottomOffset(insets.bottom) + BAR_HEIGHT + 24;
+  const wrapStyle = useAnimatedStyle(() => ({
+    opacity: 1 - away.value * 0.6,
+    transform: [{ translateY: away.value * hide }],
+  }));
+
   return (
-    <View style={[styles.wrap, { bottom: bottomOffset(insets.bottom) }]} pointerEvents="box-none">
+    <Reanimated.View
+      style={[styles.wrap, { bottom: bottomOffset(insets.bottom) }, wrapStyle]}
+      pointerEvents={selecting ? 'none' : 'box-none'}
+    >
       <View style={styles.bar}>
         {Platform.OS === 'ios' ? (
           <BlurView style={StyleSheet.absoluteFill} intensity={isDark ? 50 : 60} tint={isDark ? 'dark' : 'light'} />
@@ -77,26 +170,20 @@ export function GlassTabBar({ state, descriptors, navigation }: BottomTabBarProp
           };
 
           return (
-            <Pressable
+            <TabItem
               key={route.key}
+              focused={focused}
+              icon={icon}
+              label={label}
+              color={color}
               onPress={onPress}
               onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
-              style={styles.item}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: focused }}
-              accessibilityLabel={label}
-            >
-              <View style={[styles.iconPill, focused && styles.iconPillActive]}>
-                <Ionicons name={focused ? icon.active : icon.idle} size={20} color={color} />
-              </View>
-              <Text style={[styles.label, { color }]} numberOfLines={1}>
-                {label}
-              </Text>
-            </Pressable>
+              styles={styles}
+            />
           );
         })}
       </View>
-    </View>
+    </Reanimated.View>
   );
 }
 
@@ -151,6 +238,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette'], isDark: boolean
     },
     iconPillActive: {
       backgroundColor: p.accentMuted,
+      borderRadius: 999,
     },
     label: {
       fontSize: 10,
