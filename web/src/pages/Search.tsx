@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import type { Asset } from '@platen/shared';
-import { IconSearch, IconSpinner } from '../components/Icons';
+import { IconSearch, IconSpinner, IconUsers } from '../components/Icons';
 import { Lightbox } from '../components/Lightbox';
 import { PhotoGrid } from '../components/PhotoGrid';
-import { api } from '../lib/api';
+import { api, faceThumbnailUrl } from '../lib/api';
 import './Search.css';
 
 /** Example prompts, to teach what semantic search can actually do. */
@@ -24,6 +25,26 @@ export function SearchPage() {
   const [selection, setSelection] = useState<Set<string>>(new Set());
 
   const { data: status } = useQuery({ queryKey: ['search-status'], queryFn: api.searchStatus });
+
+  // People and groups are found by name, in the page: there are few enough of them.
+  const { data: people } = useQuery({ queryKey: ['people'], queryFn: api.people });
+  const { data: groups } = useQuery({ queryKey: ['groups'], queryFn: api.groups });
+  const typed = input.trim().toLowerCase();
+  const peopleFound = useMemo(
+    () => (typed && people ? people.filter((person) => person.name?.toLowerCase().includes(typed)) : []),
+    [people, typed],
+  );
+  const groupsFound = useMemo(
+    () =>
+      typed && groups
+        ? groups.filter(
+            (group) =>
+              group.name.toLowerCase().includes(typed) ||
+              group.people.some((person) => person.name?.toLowerCase().includes(typed)),
+          )
+        : [],
+    [groups, typed],
+  );
 
   // Debounce so a fast typist does not queue a CLIP text encode per keystroke.
   useEffect(() => {
@@ -108,6 +129,27 @@ export function SearchPage() {
         </div>
       ) : (
         <>
+          {(peopleFound.length > 0 || groupsFound.length > 0) && (
+            <div className="search-people">
+              {peopleFound.map((person) => (
+                <Link key={person.id} to={`/people/${person.id}`} className="search-person">
+                  <span className="search-person-face">
+                    {person.coverFaceId ? <img src={faceThumbnailUrl(person.coverFaceId)} alt="" /> : <IconUsers size={18} />}
+                  </span>
+                  {person.name}
+                </Link>
+              ))}
+              {groupsFound.map((group) => (
+                <Link key={group.id} to={`/groups/${group.id}`} className="search-person search-group">
+                  <span className="search-person-face">
+                    <IconUsers size={18} />
+                  </span>
+                  {group.name}
+                </Link>
+              ))}
+            </div>
+          )}
+
           {assets.length > 0 && (
             <p className="search-count">
               {assets.length} {assets.length === 1 ? 'result' : 'results'}
@@ -126,7 +168,7 @@ export function SearchPage() {
             selection={selection}
             onSelectionChange={setSelection}
             empty={
-              isFetching ? (
+              peopleFound.length > 0 || groupsFound.length > 0 ? null : isFetching ? (
                 <IconSpinner size={26} />
               ) : error ? (
                 <div className="search-empty">

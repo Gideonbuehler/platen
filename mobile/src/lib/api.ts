@@ -17,6 +17,7 @@ import type {
   ServerSettingValue,
   ServerSettingsResponse,
   DuplicatesResponse,
+  PeopleGroup,
   PlacePoint,
   ShareLink,
   User,
@@ -347,6 +348,15 @@ export const api = {
   mergePeople: (id: string, personIds: string[]) =>
     request<{ merged: number }>(`/people/${id}/merge`, { method: 'POST', body: { personIds } }),
   personAssets: (id: string) => request<Page<Asset>>(`/people/${id}/assets`),
+
+  groups: () => request<PeopleGroup[]>('/groups'),
+  group: (id: string) => request<PeopleGroup>(`/groups/${id}`),
+  groupAssets: (id: string) => request<Page<Asset>>(`/groups/${id}/assets`),
+  createGroup: (body: { name: string; personIds: string[]; matchAll?: boolean }) =>
+    request<PeopleGroup>('/groups', { method: 'POST', body }),
+  updateGroup: (id: string, body: { name?: string; personIds?: string[]; matchAll?: boolean }) =>
+    request<PeopleGroup>(`/groups/${id}`, { method: 'PATCH', body }),
+  deleteGroup: (id: string) => request<void>(`/groups/${id}`, { method: 'DELETE', raw: true }),
   updatePerson: (id: string, body: { name?: string | null }) =>
     request<Person>(`/people/${id}`, { method: 'PATCH', body }),
 

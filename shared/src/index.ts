@@ -285,6 +285,22 @@ export interface Person {
 }
 
 /**
+ * A named group of people ("Family"). Its photos are the ones with any of its
+ * people in them, or with `matchAll`, only those with all of them together.
+ */
+export interface PeopleGroup {
+  id: string;
+  name: string;
+  matchAll: boolean;
+  people: { id: string; name: string | null; coverFaceId: string | null }[];
+  assetCount: number;
+  /** Its newest photo, for the card. */
+  coverAssetId: string | null;
+  createdAt: IsoDate;
+  updatedAt: IsoDate;
+}
+
+/**
  * Two people the face grouping kept apart who look like the same person.
  * `keep` is the one to merge into: the named one, else the larger.
  */

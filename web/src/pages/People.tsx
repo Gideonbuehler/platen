@@ -1,15 +1,21 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconCheck, IconSpinner, IconUsers } from '../components/Icons';
-import { api, faceThumbnailUrl } from '../lib/api';
+import { api, assetThumbnailUrl, faceThumbnailUrl } from '../lib/api';
 import './People.css';
 import { MergeSuggestions } from '../components/MergeSuggestions';
 
 export function PeoplePage() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [merging, setMerging] = useState(false);
+  // Choosing people for a new group: the same picking as merging.
+  const [grouping, setGrouping] = useState(false);
+  const [groupName, setGroupName] = useState('');
+  const [together, setTogether] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const picking = merging || grouping;
 
   const { data: status } = useQuery({
     queryKey: ['face-status'],
@@ -23,6 +29,19 @@ export function PeoplePage() {
   });
 
   const { data: people, isLoading } = useQuery({ queryKey: ['people'], queryFn: api.people });
+  const { data: groups } = useQuery({ queryKey: ['groups'], queryFn: api.groups });
+
+  const createGroup = useMutation({
+    mutationFn: () => api.createGroup({ name: groupName.trim(), personIds: [...selected], matchAll: together }),
+    onSuccess: (group) => {
+      void queryClient.invalidateQueries({ queryKey: ['groups'] });
+      setGrouping(false);
+      setSelected(new Set());
+      setGroupName('');
+      setTogether(false);
+      navigate(`/groups/${group.id}`);
+    },
+  });
 
   const rescan = useMutation({
     mutationFn: () => api.rescanFaces(false),
@@ -87,7 +106,19 @@ export function PeoplePage() {
         </div>
 
         <div className="people-actions">
-          {people && people.length > 1 && (
+          {people && people.length > 0 && !merging && (
+            <button
+              type="button"
+              className={`btn ${grouping ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => {
+                setGrouping((v) => !v);
+                setSelected(new Set());
+              }}
+            >
+              {grouping ? 'Cancel' : 'New group'}
+            </button>
+          )}
+          {people && people.length > 1 && !grouping && (
             <button
               type="button"
               className={`btn ${merging ? 'btn-primary' : 'btn-secondary'}`}
@@ -113,7 +144,56 @@ export function PeoplePage() {
         </div>
       )}
 
-      {!merging && <MergeSuggestions />}
+      {!picking && <MergeSuggestions />}
+
+      {grouping && (
+        <div className="people-merge-bar people-group-bar">
+          <input
+            className="input people-group-name"
+            placeholder="Group name, like Family"
+            value={groupName}
+            onChange={(event) => setGroupName(event.target.value)}
+            autoFocus
+          />
+          <label className="people-group-together">
+            <input type="checkbox" checked={together} onChange={(event) => setTogether(event.target.checked)} />
+            Only photos with all of them
+          </label>
+          <span>{selected.size === 0 ? 'Pick who is in it.' : `${selected.size} chosen`}</span>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={selected.size === 0 || groupName.trim().length === 0 || createGroup.isPending}
+            onClick={() => createGroup.mutate()}
+          >
+            Create group
+          </button>
+        </div>
+      )}
+
+      {!picking && groups && groups.length > 0 && (
+        <section className="people-groups">
+          <h2>Groups</h2>
+          <div className="people-groups-row">
+            {groups.map((group) => (
+              <Link key={group.id} to={`/groups/${group.id}`} className="group-card">
+                <div className="group-cover">
+                  {group.coverAssetId ? (
+                    <img src={assetThumbnailUrl(group.coverAssetId)} alt="" loading="lazy" />
+                  ) : (
+                    <IconUsers size={24} />
+                  )}
+                </div>
+                <span className="person-name">{group.name}</span>
+                <span className="person-count">
+                  {group.assetCount} {group.assetCount === 1 ? 'photo' : 'photos'}
+                </span>
+              </Link>
+            ))}
+          </div>
+          <h2>Everyone</h2>
+        </section>
+      )}
 
       {merging && (
         <div className="people-merge-bar">
@@ -170,7 +250,7 @@ export function PeoplePage() {
                       <IconUsers size={22} />
                     </div>
                   )}
-                  {merging && isSelected && (
+                  {picking && isSelected && (
                     <span className="person-check">
                       <IconCheck size={14} />
                     </span>
@@ -183,7 +263,7 @@ export function PeoplePage() {
               </>
             );
 
-            return merging ? (
+            return picking ? (
               <button
                 key={person.id}
                 type="button"

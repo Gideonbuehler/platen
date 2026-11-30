@@ -8,7 +8,26 @@ import { getBlockedReason, getSettings, getStats } from '../lib/backup';
 import type { Asset } from '../types';
 import { BackupWidget } from './android/BackupWidget';
 import { PhotoWidget } from './android/PhotoWidget';
-import { backupSummary, chooseCollage, choosePhoto, chooseRecent, type PhotoCandidate } from './pick';
+import {
+  backupSummary,
+  captureDateLabel,
+  chooseCollage,
+  choosePhoto,
+  chooseRecent,
+  chooseRotation,
+  type PhotoCandidate,
+} from './pick';
+import {
+  photoForWidget,
+  readRotation,
+  readRotations,
+  readWidgetSources,
+  ROTATION_SIZE,
+  sourceKey,
+  writeRotation,
+  type Rotation,
+  type WidgetSource,
+} from './sources';
 import {
   APP_GROUP,
   BACKUP_WIDGET,
@@ -42,6 +61,8 @@ import { StatsWidget } from './android/StatsWidget';
 
 const PHOTO_SLOT_MS = 4 * 60 * 60 * 1000;
 const PHOTO_EDGE = 720;
+/** A little smaller for rotations, which keep several photos each. */
+const ROTATION_EDGE = 600;
 const THUMB_EDGE = 300;
 
 interface Sources {
@@ -109,7 +130,56 @@ async function run({ newPhoto }: { newPhoto?: boolean }): Promise<void> {
     updatedAt: new Date().toISOString(),
   };
   await writeSnapshot(snapshot);
+  // The widgets showing one person or group, each with its own rotation.
+  await refreshRotations(force).catch((err: unknown) => console.warn('Platen widgets: rotations failed', err));
   await publish(snapshot);
+}
+
+/** Every rotation a widget is set to, refreshed once per slot (or now, when forced). */
+async function refreshRotations(force: boolean): Promise<void> {
+  const chosen = new Map<string, Exclude<WidgetSource, { kind: 'memories' }>>();
+  for (const source of Object.values(await readWidgetSources())) {
+    if (source.kind !== 'memories') chosen.set(sourceKey(source), source);
+  }
+  await Promise.all(
+    [...chosen].map(async ([key, source]) => {
+      const previous = await readRotation(key);
+      const slot = slotNow(force);
+      if (!force && previous && previous.slot === slot && previous.photos.length > 0) return;
+      try {
+        await writeRotation(key, await buildRotation(source, slot, previous));
+      } catch (err) {
+        // The last rotation keeps showing until the next try.
+        console.warn(`Platen widgets: could not refresh ${key}`, err);
+      }
+    }),
+  );
+}
+
+/** Photos of one person or group, encoded for the widget; ones already on hand are reused. */
+export async function buildRotation(
+  source: Exclude<WidgetSource, { kind: 'memories' }>,
+  slot: number,
+  previous: Rotation | null,
+): Promise<Rotation> {
+  const page = source.kind === 'person' ? await api.personAssets(source.id) : await api.groupAssets(source.id);
+  const picks = chooseRotation(page.items.map(toCandidate), slot, ROTATION_SIZE);
+  const known = new Map((previous?.photos ?? []).map((photo) => [photo.assetId, photo]));
+  const photos: WidgetPhoto[] = [];
+  for (const pick of picks) {
+    const subtitle = captureDateLabel(pick.takenAt, pick.takenAtOffset);
+    const have = known.get(pick.id);
+    if (have) {
+      photos.push({ ...have, title: source.name, subtitle, slot });
+      continue;
+    }
+    try {
+      photos.push({ assetId: pick.id, title: source.name, subtitle, slot, ...(await encodePhoto(pick.id, ROTATION_EDGE)) });
+    } catch {
+      // One photo that will not download is left out of the rotation.
+    }
+  }
+  return { photos, slot };
 }
 
 async function readBackup(): Promise<WidgetBackup> {
@@ -146,6 +216,9 @@ async function fetchSources(): Promise<Sources> {
   };
 }
 
+/** The few-hour slot now, which a widget's photo or rotation is picked for. */
+export const currentSlot = () => Math.floor(Date.now() / PHOTO_SLOT_MS);
+
 const slotNow = (force: boolean) =>
   Math.floor(Date.now() / PHOTO_SLOT_MS) + (force ? Math.floor(Math.random() * 1000) : 0);
 
@@ -161,32 +234,29 @@ async function readPhoto(
   if (!choice) return null;
   if (previous && previous.assetId === choice.assetId) return { ...previous, ...choice, slot };
 
-  // The 1600px preview, shrunk on the phone: small enough to keep in storage
-  // and hand to the widget, big enough to stay sharp on a large widget.
-  const target = `${FileSystem.cacheDirectory}widget-photo-source`;
-  const download = await FileSystem.downloadAsync(await previewUrl(choice.assetId), target);
+  return { ...choice, ...(await encodePhoto(choice.assetId, PHOTO_EDGE)), slot };
+}
+
+/**
+ * The 1600px preview, shrunk on the phone: small enough to keep in storage
+ * and hand to the widget, big enough to stay sharp on a large widget.
+ */
+async function encodePhoto(assetId: string, edge: number): Promise<{ base64: string; width: number; height: number }> {
+  const target = `${FileSystem.cacheDirectory}widget-photo-${assetId}`;
+  const download = await FileSystem.downloadAsync(await previewUrl(assetId), target);
   if (download.status !== 200) throw new Error(`Preview download failed (${download.status})`);
 
   try {
     const probe = await manipulateAsync(download.uri, []);
     const resize =
-      probe.width >= probe.height
-        ? { width: Math.min(PHOTO_EDGE, probe.width) }
-        : { height: Math.min(PHOTO_EDGE, probe.height) };
+      probe.width >= probe.height ? { width: Math.min(edge, probe.width) } : { height: Math.min(edge, probe.height) };
     const image = await manipulateAsync(download.uri, [{ resize }], {
       compress: 0.78,
       format: SaveFormat.JPEG,
       base64: true,
     });
     if (!image.base64) throw new Error('Could not encode the widget photo');
-
-    return {
-      ...choice,
-      base64: image.base64,
-      width: image.width,
-      height: image.height,
-      slot,
-    };
+    return { base64: image.base64, width: image.width, height: image.height };
   } finally {
     await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => {});
   }
@@ -252,11 +322,19 @@ async function readStats(): Promise<WidgetStats> {
 /** Hands the snapshot to whichever widget system this platform has. */
 async function publish(snapshot: WidgetSnapshot): Promise<void> {
   if (Platform.OS === 'android') {
+    const sources = await readWidgetSources();
+    const rotations = await readRotations(sources);
+    const now = Date.now();
     await Promise.all([
       requestWidgetUpdate({
         widgetName: PHOTO_WIDGET,
         renderWidget: (info) => (
-          <PhotoWidget snapshot={snapshot} width={info.width || 160} height={info.height || 160} />
+          <PhotoWidget
+            snapshot={snapshot}
+            photo={photoForWidget(info.widgetId, snapshot, sources, rotations, now)}
+            width={info.width || 160}
+            height={info.height || 160}
+          />
         ),
       }),
       requestWidgetUpdate({

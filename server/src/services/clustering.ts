@@ -136,6 +136,13 @@ export async function mergePeople(
       RETURNING id
     `;
 
+    // Groups the merged-away people were in keep them, as the one they became.
+    await tx`
+      INSERT INTO people_group_members (group_id, person_id)
+      SELECT group_id, ${targetId} FROM people_group_members WHERE person_id = ANY(${sourceIds}::uuid[])
+      ON CONFLICT DO NOTHING
+    `;
+
     await tx`DELETE FROM people WHERE id = ANY(${sourceIds}::uuid[])`;
     await tx`UPDATE people SET updated_at = now() WHERE id = ${targetId}`;
 

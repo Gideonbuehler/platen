@@ -12,6 +12,7 @@ import { MemoriesWidget } from './MemoriesWidget';
 import { PhotoWidget } from './PhotoWidget';
 import { RecentWidget } from './RecentWidget';
 import { StatsWidget } from './StatsWidget';
+import { forgetWidget, photoForWidget, readRotations, readWidgetSources } from '../sources';
 
 /**
  * Android calls this, in a headless JS task, when a widget is added, resized
@@ -22,7 +23,11 @@ import { StatsWidget } from './StatsWidget';
  */
 export async function widgetTaskHandler(props: WidgetTaskHandlerProps): Promise<void> {
   const { widgetAction, widgetInfo, renderWidget } = props;
-  if (widgetAction === 'WIDGET_DELETED' || widgetAction === 'WIDGET_CLICK') return;
+  if (widgetAction === 'WIDGET_DELETED') {
+    await forgetWidget(widgetInfo.widgetId).catch(() => {});
+    return;
+  }
+  if (widgetAction === 'WIDGET_CLICK') return;
 
   const snapshot = await readSnapshot();
   // Some launchers report 0x0 until the widget is first resized; draw at the
@@ -30,7 +35,11 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps): Promise<
   const width = widgetInfo.width > 0 ? widgetInfo.width : 160;
   const height = widgetInfo.height > 0 ? widgetInfo.height : 160;
   if (widgetInfo.widgetName === PHOTO_WIDGET) {
-    renderWidget(<PhotoWidget snapshot={snapshot} width={width} height={height} />);
+    // A widget set to a person or group moves to its next photo on each
+    // periodic update, from the photos the app last saved for it.
+    const sources = await readWidgetSources();
+    const photo = photoForWidget(widgetInfo.widgetId, snapshot, sources, await readRotations(sources), Date.now());
+    renderWidget(<PhotoWidget snapshot={snapshot} photo={photo} width={width} height={height} />);
   } else if (widgetInfo.widgetName === MEMORIES_WIDGET) {
     renderWidget(<MemoriesWidget snapshot={snapshot} width={widgetInfo.width || 250} height={widgetInfo.height || 160} />);
   } else if (widgetInfo.widgetName === RECENT_WIDGET) {
