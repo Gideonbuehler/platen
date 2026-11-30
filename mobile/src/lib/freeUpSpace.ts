@@ -2,6 +2,7 @@ import { fetchDeviceAssets } from './backup';
 import { freeableOnPhone } from './deletePlan';
 import { readLocalLibrary } from './localLibrary';
 import { deleteFromPhone } from './nativeMedia';
+import { offerToSkipTrashPrompt } from './trashPrompt';
 
 /**
  * "Free up space": remove from the phone what Platen already has.
@@ -29,6 +30,7 @@ export async function findFreeable(): Promise<Freeable | null> {
 
 /** Removes them, and says how much went. Android asks first; nothing goes if the answer is no. */
 export async function freeUp(found: Freeable): Promise<{ count: number; bytes: number }> {
+  await offerToSkipTrashPrompt();
   const gone = await deleteFromPhone(found.ids);
   return { count: gone.length, bytes: gone.reduce((sum, id) => sum + (found.sizes.get(id) ?? 0), 0) };
 }

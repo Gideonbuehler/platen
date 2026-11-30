@@ -126,7 +126,16 @@ function RootNavigator() {
           name="photo/[id]"
           // No animation of its own: the photo grows into place over the grid
           // (ZoomOverlay), and the viewer fades itself in when opened otherwise.
-          options={{ title: '', headerTransparent: true, animation: 'none' }}
+          // A see-through modal, so the grid stays drawn behind it: swiping a
+          // photo down reveals the grid as the backdrop fades, and the photo
+          // closing can be measured into a tile that is really on screen.
+          options={{
+            title: '',
+            headerTransparent: true,
+            animation: 'none',
+            presentation: 'transparentModal',
+            contentStyle: { backgroundColor: 'transparent' },
+          }}
         />
       </Stack>
     </ThemeProvider>

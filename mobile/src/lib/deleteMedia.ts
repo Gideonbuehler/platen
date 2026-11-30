@@ -5,6 +5,7 @@ import { getGalleryLinks } from './backup';
 import { deleteTargets, planDelete, type DeleteChoice, type DeleteTarget } from './deletePlan';
 import { deleteFromPhone, phoneHasTrash } from './nativeMedia';
 import { showAlert, showError, showToast } from './dialog';
+import { offerToSkipTrashPrompt } from './trashPrompt';
 
 /** What a delete changed, for the screen to update its lists. */
 export interface DeleteOutcome {
@@ -26,6 +27,7 @@ async function deleteInPlaten(ids: string[]): Promise<void> {
 async function runDelete(choice: DeleteChoice, targets: DeleteTarget[]): Promise<DeleteOutcome | null> {
   if (choice === 'phone') {
     const safe = targets.filter((target) => target.phoneId !== null && target.backedUp);
+    if (safe.length > 0) await offerToSkipTrashPrompt();
     const gone = new Set(await deleteFromPhone(safe.map((target) => target.phoneId!)));
     if (gone.size === 0) return null;
     const outcome: DeleteOutcome = { removed: [], leftPhone: [] };
@@ -40,6 +42,7 @@ async function runDelete(choice: DeleteChoice, targets: DeleteTarget[]): Promise
 
   // The phone first: Android may ask, and a "no" there should stop it all.
   const phoneIds = targets.flatMap((target) => (target.phoneId ? [target.phoneId] : []));
+  if (phoneIds.length > 0) await offerToSkipTrashPrompt();
   const gone = new Set(await deleteFromPhone(phoneIds));
   if (phoneIds.length > 0 && gone.size === 0) return null;
 

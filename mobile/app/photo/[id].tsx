@@ -35,7 +35,7 @@ import { showError, showToast } from '../../src/lib/dialog';
 import { ensureInPlaten } from '../../src/lib/platenCopies';
 import { PressableScale } from '../../src/components/PressableScale';
 import { canTrimVideo, haptic } from '../../src/lib/nativeMedia';
-import Reanimated, { FadeIn } from 'react-native-reanimated';
+import Reanimated, { FadeIn, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import {
   aspectOf,
   fitRect,
@@ -44,6 +44,7 @@ import {
   takeOpenedByZoom,
   zoomClose,
   zoomReady,
+  type Rect,
 } from '../../src/lib/zoomTransition';
 
 /** The camera's own wall clock, matching the web client. */
@@ -161,6 +162,16 @@ export default function PhotoScreen() {
   const toggleChrome = useCallback(() => setChromeVisible((v) => !v), []);
   const [infoOpen, setInfoOpen] = useState(false);
 
+  /**
+   * Swiping a photo down closes it. The screen is a see-through modal, so as
+   * the photo shrinks with the finger the backdrop fades and the grid shows
+   * behind it, with the photo's tile left empty for it to drop back into.
+   */
+  const dismissProgress = useSharedValue(0);
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: 1 - dismissProgress.value }));
+  const [swiping, setSwiping] = useState(false);
+  const chromeBeforeSwipe = useRef(true);
+
   const chrome = useRef(new Animated.Value(1)).current;
   const sheet = useRef(new Animated.Value(0)).current;
 
@@ -218,8 +229,9 @@ export default function PhotoScreen() {
 
   // Closing: the photo shrinks back into its tile in the grid behind, which
   // scrolls it into view if it is not; with no tile to go to, it fades.
+  // `dragged` is where a swipe down left the photo, to carry on from there.
   const closing = useRef(false);
-  const close = useCallback(async () => {
+  const close = useCallback(async (dragged?: Rect) => {
     if (closing.current) return;
     closing.current = true;
     const current = assets[index];
@@ -228,16 +240,45 @@ export default function PhotoScreen() {
       return;
     }
     const screen = Dimensions.get('window');
-    const from = fitRect(aspectOf(current.id, current.width, current.height), screen.width, screen.height);
+    const from =
+      dragged ?? fitRect(aspectOf(current.id, current.width, current.height), screen.width, screen.height);
     const to = await locateTile(current.id);
     if (to) setHiddenTile(current.id);
     const source = current.local
       ? { uri: current.local.uri }
       : mediaSource(auth, `/assets/${current.id}/preview`, current.updatedAt);
-    zoomClose({ source: source ?? { uri: '' }, from, to, onDone: () => {} });
+    zoomClose({
+      source: source ?? { uri: '' },
+      from,
+      to,
+      backdrop: 1 - dismissProgress.value,
+      onDone: () => {},
+    });
     // A frame for the moving photo to be drawn over this screen before it goes.
     requestAnimationFrame(() => requestAnimationFrame(() => router.back()));
-  }, [assets, index, auth, router]);
+  }, [assets, index, auth, router, dismissProgress]);
+
+  const dismiss = useMemo(
+    () => ({
+      progress: dismissProgress,
+      onStart: () => {
+        const current = assets[index];
+        setSwiping(true);
+        setChromeVisible((visible) => {
+          chromeBeforeSwipe.current = visible;
+          return false;
+        });
+        if (current) setHiddenTile(current.id);
+      },
+      onCancel: () => {
+        setSwiping(false);
+        setChromeVisible(chromeBeforeSwipe.current);
+        setHiddenTile(null);
+      },
+      onDismiss: (from: Rect) => void close(from),
+    }),
+    [dismissProgress, assets, index, close],
+  );
 
   // Only while this screen is on top: Back in the editor above it is the editor's.
   useFocusEffect(
@@ -381,6 +422,7 @@ export default function PhotoScreen() {
   return (
     <Reanimated.View style={styles.root} entering={openedByZoom ? undefined : FadeIn.duration(260)}>
       <Stack.Screen options={{ headerShown: false }} />
+      <Reanimated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} pointerEvents="none" />
 
       {/* ---- Media, edge to edge -------------------------------------- */}
       <FlatList
@@ -388,7 +430,7 @@ export default function PhotoScreen() {
         keyExtractor={(item) => item.id}
         horizontal
         pagingEnabled
-        scrollEnabled={!zoomed}
+        scrollEnabled={!zoomed && !swiping}
         showsHorizontalScrollIndicator={false}
         initialScrollIndex={index}
         getItemLayout={getItemLayout}
@@ -418,6 +460,10 @@ export default function PhotoScreen() {
           return (
             <ZoomableImage
               source={onPhone ?? serverPreview}
+              // The grid's thumbnail, already in memory: a photo paged to is
+              // never a blank frame while its full-size version loads.
+              placeholder={onPhone ? undefined : mediaSource(auth, `/assets/${item.id}/thumbnail`, item.updatedAt)}
+              aspect={aspectOf(item.id, item.width, item.height)}
               width={width}
               height={height}
               active={itemIndex === index}
@@ -426,6 +472,7 @@ export default function PhotoScreen() {
               onZoomedChange={setZoomed}
               onError={item.local ? undefined : retryMediaAuth}
               onLoad={itemIndex === index ? zoomReady : undefined}
+              dismiss={itemIndex === index ? dismiss : undefined}
             />
           );
         }}
@@ -658,7 +705,9 @@ function Detail({
 
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
-    root: { flex: 1, backgroundColor: '#000' },
+    // See-through: the black is the backdrop layer, which a swipe down fades.
+    root: { flex: 1 },
+    backdrop: { backgroundColor: '#000' },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' },
     error: { color: p.danger, fontSize: fontSize.sm, padding: spacing.xl, textAlign: 'center' },
 

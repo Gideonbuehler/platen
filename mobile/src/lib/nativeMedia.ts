@@ -12,6 +12,9 @@ interface PlatenMediaModule {
   haptic?(kind: HapticKind): boolean;
   canTrash(): boolean;
   trashAsync(ids: string[]): Promise<boolean>;
+  canSkipTrashPrompt?(): boolean;
+  canAskToSkipTrashPrompt?(): boolean;
+  openSkipTrashPromptSettings?(): boolean;
   shareAsync(uris: string[], mimeType: string, title: string): Promise<void>;
   takeLaunchReview(): string | null;
   trimVideoAsync?(input: string, output: string, startMs: number, endMs: number): Promise<void>;
@@ -42,6 +45,37 @@ export function haptic(kind: HapticKind): void {
 export function phoneHasTrash(): boolean {
   try {
     return native?.canTrash() ?? false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether phone deletes go through without Android's own "Allow Platen to
+ * move this photo to trash?" dialog: true once the person has allowed Platen
+ * "media management" (Android 12+).
+ */
+export function trashPromptSkipped(): boolean {
+  try {
+    return native?.canSkipTrashPrompt?.() ?? false;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether that dialog can be turned off on this phone and with this build of the app. */
+export function canSkipTrashPrompt(): boolean {
+  try {
+    return phoneHasTrash() && (native?.canAskToSkipTrashPrompt?.() ?? false);
+  } catch {
+    return false;
+  }
+}
+
+/** Opens Android's page with Platen's "Allow media management" switch. */
+export function openTrashPromptSettings(): boolean {
+  try {
+    return native?.openSkipTrashPromptSettings?.() ?? false;
   } catch {
     return false;
   }

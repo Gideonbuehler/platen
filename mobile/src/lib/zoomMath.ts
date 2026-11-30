@@ -33,3 +33,54 @@ export function zoomAbout(focal: number, translate: number, fromScale: number, t
   'worklet';
   return focal - (focal - translate) * (toScale / fromScale);
 }
+
+// --- swiping down to close ------------------------------------------------------
+
+/** How far down, as a share of the screen's height, the photo is fully "away". */
+const DISMISS_FULL = 0.45;
+/** How small the photo gets at full drag. */
+const DISMISS_MIN_SCALE = 0.6;
+
+/** 0 at rest, 1 once dragged far enough down; drives the shrinking and the fading backdrop. */
+export function dismissProgress(dy: number, height: number): number {
+  'worklet';
+  return Math.min(1, Math.max(0, dy / (height * DISMISS_FULL)));
+}
+
+export function dismissScale(progress: number): number {
+  'worklet';
+  return 1 - progress * (1 - DISMISS_MIN_SCALE);
+}
+
+/**
+ * Whether letting go closes the photo: dragged a seventh of the screen down,
+ * or flicked downwards. A flick upwards, or one that barely moved, does not.
+ */
+export function shouldDismiss(dy: number, velocityY: number, height: number): boolean {
+  'worklet';
+  return dy > height * 0.14 || (velocityY > 800 && dy > 20);
+}
+
+/**
+ * Where the photo is on screen mid-drag: its resting rectangle, scaled about
+ * the frame's centre and moved with the finger. The closing animation starts
+ * from exactly here, so letting go does not make the photo jump.
+ */
+export function draggedRect(
+  rest: { x: number; y: number; width: number; height: number },
+  frameWidth: number,
+  frameHeight: number,
+  dx: number,
+  dy: number,
+  scale: number,
+): { x: number; y: number; width: number; height: number } {
+  'worklet';
+  const cx = frameWidth / 2;
+  const cy = frameHeight / 2;
+  return {
+    x: cx + (rest.x - cx) * scale + dx,
+    y: cy + (rest.y - cy) * scale + dy,
+    width: rest.width * scale,
+    height: rest.height * scale,
+  };
+}

@@ -83,7 +83,7 @@ export function ZoomOverlay() {
         return;
       }
 
-      backdrop.value = 1;
+      backdrop.value = next.backdrop ?? 1;
       if (next.to) {
         backdrop.value = withTiming(0, { duration: CLOSE_MS, easing: MOVE });
         moveTo(next.to, CLOSE_MS, () => {
@@ -123,7 +123,18 @@ export function ZoomOverlay() {
     <View style={StyleSheet.absoluteFill} pointerEvents="auto">
       <Reanimated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} />
       <Reanimated.View style={[styles.photo, photoStyle]}>
-        <Image source={job.source} style={styles.image} contentFit="cover" cachePolicy="memory-disk" transition={0} />
+        {/* The thumbnail is already in memory, so the photo never starts blank;
+            the sharp version replaces it the moment it has loaded, usually
+            before the photo has finished growing. */}
+        <Image
+          source={job.source}
+          placeholder={job.kind === 'open' ? job.placeholder : undefined}
+          placeholderContentFit="cover"
+          style={styles.image}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={0}
+        />
       </Reanimated.View>
     </View>
   );
