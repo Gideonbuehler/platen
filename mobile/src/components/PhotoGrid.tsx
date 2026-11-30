@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import {
   ActivityIndicator,
   BackHandler,
+  Dimensions,
   FlatList,
   PixelRatio,
   Pressable,
@@ -33,6 +34,17 @@ import { isLocalOnly } from '../lib/gallery';
 import { onGalleryChange } from '../lib/galleryChanges';
 import { haptic } from '../lib/nativeMedia';
 import { setGridSelecting } from '../lib/selectionMode';
+import {
+  aspectOf,
+  clearTileLocator,
+  fitRect,
+  rememberAspect,
+  setHiddenTile,
+  setTileLocator,
+  useHiddenTile,
+  zoomOpen,
+  type Rect,
+} from '../lib/zoomTransition';
 import { assetAtPoint, dragSelection, type DragMode } from '../lib/gridSelection';
 import { retryMediaAuth, useMediaAuth } from '../lib/mediaAuth';
 import { mediaSource, type MediaAuth } from '../lib/mediaSource';
@@ -109,6 +121,7 @@ const Tile = memo(function Tile({
   selecting,
   selected,
   fromPhone,
+  hidden,
   onPress,
   styles,
 }: {
@@ -121,6 +134,8 @@ const Tile = memo(function Tile({
   selected: boolean;
   /** Draw the phone's own file rather than Platen's thumbnail. */
   fromPhone: boolean;
+  /** Its photo is on its way to or from the viewer: the tile stands empty meanwhile. */
+  hidden: boolean;
   onPress: (id: string) => void;
   styles: Styles;
 }) {
@@ -153,7 +168,7 @@ const Tile = memo(function Tile({
     <Pressable
       onPress={() => onPress(asset.id)}
       // No gap after the last tile of a row, so a row fills the width exactly.
-      style={{ width: size, height: size, marginRight: last ? 0 : GAP }}
+      style={{ width: size, height: size, marginRight: last ? 0 : GAP, opacity: hidden ? 0 : 1 }}
       accessibilityState={selecting ? { selected } : undefined}
     >
       <Reanimated.View pointerEvents="none" style={[styles.selectedBackdrop, backdropStyle]} />
@@ -171,6 +186,7 @@ const Tile = memo(function Tile({
           transition={160}
           cachePolicy="memory-disk"
           recyclingKey={asset.id}
+          onLoad={(event) => rememberAspect(asset.id, event.source.width, event.source.height)}
         />
 
         {asset.type === 'video' && (
@@ -315,12 +331,79 @@ export function PhotoGrid({
 
   const assetsRef = useRef(shown);
   assetsRef.current = shown;
+  const hiddenId = useHiddenTile();
+  const fromPhoneFor = useCallback(
+    (asset: Asset) => !!asset.local && (preferPhoneFiles || isLocalOnly(asset) || !auth),
+    [preferPhoneFiles, auth],
+  );
+
+  // Where a tile is on screen, for the photo to grow out of or shrink into.
+  // Worked out from the layout rather than measured, so it is right for a row
+  // that is not drawn; a tile out of view is scrolled into it first.
+  const gridView = useRef<View>(null);
+  const placement = useRef({ rows, offsets: layout.offsets, tileSize, rowHeight, listHeaderHeight: 0, viewport: 0, maxScroll: 0 });
+  placement.current = {
+    rows,
+    offsets: layout.offsets,
+    tileSize,
+    rowHeight,
+    listHeaderHeight,
+    // The part not under the floating tab bar.
+    viewport: Math.max(rowHeight, viewportHeight - bottomSpace),
+    maxScroll: Math.max(0, contentHeight - viewportHeight),
+  };
+  const locate = useCallback(async (id: string): Promise<Rect | null> => {
+    const now = placement.current;
+    const rowIndex = now.rows.findIndex((row) => row.kind === 'photos' && row.assets.some((asset) => asset.id === id));
+    const row = now.rows[rowIndex];
+    if (!row || row.kind !== 'photos') return null;
+    const column = row.assets.findIndex((asset) => asset.id === id);
+    const top = now.listHeaderHeight + (now.offsets[rowIndex] ?? 0);
+
+    let scroll = scrollOffsetRef.current;
+    if (top < scroll || top + now.rowHeight > scroll + now.viewport) {
+      scroll = Math.min(now.maxScroll, Math.max(0, top - now.viewport / 3));
+      listRef.current?.scrollToOffset({ offset: scroll, animated: false });
+      scrollOffsetRef.current = scroll;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+    const origin = await new Promise<{ x: number; y: number } | null>((resolve) => {
+      if (!gridView.current) resolve(null);
+      else gridView.current.measureInWindow((x, y) => resolve({ x, y }));
+    });
+    if (!origin) return null;
+    return {
+      x: origin.x + column * (now.tileSize + GAP),
+      y: origin.y + top - scroll,
+      width: now.tileSize,
+      height: now.tileSize,
+    };
+  }, [listRef]);
+  useEffect(() => () => clearTileLocator(locate), [locate]);
+
   const openAsset = useCallback(
-    (id: string) => {
+    async (id: string) => {
       setViewerAssets(assetsRef.current);
-      router.push(`/photo/${id}`);
+      setTileLocator(locate);
+      const asset = assetsRef.current.find((item) => item.id === id);
+      const from = asset ? await locate(id) : null;
+      if (!asset || !from) {
+        router.push(`/photo/${id}`);
+        return;
+      }
+      const screen = Dimensions.get('window');
+      const source = fromPhoneFor(asset)
+        ? { uri: asset.local!.uri }
+        : mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt);
+      setHiddenTile(id);
+      zoomOpen({
+        source: source ?? { uri: '' },
+        from,
+        to: fitRect(aspectOf(id, asset.width, asset.height), screen.width, screen.height),
+        onExpanded: () => router.push(`/photo/${id}`),
+      });
     },
-    [router],
+    [router, locate, fromPhoneFor, auth, derivative],
   );
 
   // --- selecting --------------------------------------------------------------
@@ -711,7 +794,8 @@ export function PhotoGrid({
               derivative={derivative}
               selecting={selecting}
               selected={selecting && selected.has(asset.id)}
-              fromPhone={!!asset.local && (preferPhoneFiles || isLocalOnly(asset) || !auth)}
+              fromPhone={fromPhoneFor(asset)}
+              hidden={hiddenId === asset.id}
               onPress={pressTile}
               styles={styles}
             />
@@ -719,7 +803,7 @@ export function PhotoGrid({
         </View>
       );
     },
-    [styles, rowHeight, tileSize, columns, auth, derivative, pressTile, selecting, selected, toggleDay, palette, preferPhoneFiles],
+    [styles, rowHeight, tileSize, columns, auth, derivative, pressTile, selecting, selected, toggleDay, palette, fromPhoneFor, hiddenId],
   );
 
   const labelAt = useCallback(
@@ -764,7 +848,7 @@ export function PhotoGrid({
   const showScrubber = rows.length > 0 && viewportHeight > 0 && contentHeight > viewportHeight * SCRUBBER_MIN_SCREENS;
 
   return (
-    <View style={styles.fill}>
+    <View style={styles.fill} ref={gridView} collapsable={false}>
       <GestureDetector gesture={gestures}>
         <Reanimated.View
           style={[styles.fill, pinchStyle]}

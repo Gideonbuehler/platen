@@ -108,6 +108,15 @@ export interface Page<T> {
   total?: number;
 }
 
+/** A photo's place on the map. */
+export interface PlacePoint {
+  id: string;
+  lat: number;
+  lng: number;
+  takenAt: string;
+  updatedAt: string;
+}
+
 /** A public link to an album or photo; its address is {public URL}/s/{key}. */
 export interface ShareLink {
   id: string;

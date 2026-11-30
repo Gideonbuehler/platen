@@ -8,6 +8,7 @@ import type {
   Memory,
   Person,
   PersonMergeSuggestion,
+  PlacePoint,
   AuthResponse,
   AuthTokens,
   CreateAlbumRequest,
@@ -369,6 +370,10 @@ export const api = {
     return request<TimelineBucket[]>(`/assets/timeline/buckets?${query.toString()}`);
   },
   asset: (id: string) => request<Asset>(`/assets/${id}`),
+  /** Every located photo, for the map. */
+  places: () => request<PlacePoint[]>('/assets/places'),
+  /** Chosen photos by id, at most 2000 at a time. */
+  lookupAssets: (ids: string[]) => request<Asset[]>('/assets/lookup', { method: 'POST', body: { ids } }),
   updateAsset: (id: string, body: { isFavorite?: boolean; isArchived?: boolean }) =>
     request<Asset>(`/assets/${id}`, { method: 'PATCH', body }),
   deleteAssets: (ids: string[], permanent = false) =>

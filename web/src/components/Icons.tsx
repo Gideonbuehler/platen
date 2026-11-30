@@ -45,6 +45,13 @@ export const IconPhotos = (p: IconProps) => (
   </Svg>
 );
 
+export const IconMap = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4Z" />
+    <path d="M9 4v14M15 6v14" />
+  </Svg>
+);
+
 export const IconSearch = (p: IconProps) => (
   <Svg {...p}>
     <circle cx="11" cy="11" r="7" />

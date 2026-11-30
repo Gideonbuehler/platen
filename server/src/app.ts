@@ -92,7 +92,8 @@ export async function buildApp(
         scriptSrcAttr: ["'none'"],
         // React writes theme variables and layout through style attributes.
         styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'blob:'],
+        // The Places map's tiles, from OpenStreetMap.
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://tile.openstreetmap.org'],
         mediaSrc: ["'self'", 'blob:'],
         fontSrc: ["'self'", 'data:'],
         connectSrc: ["'self'"],

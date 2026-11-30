@@ -5,6 +5,10 @@ import android.content.ClipData
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +18,8 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
+import java.nio.ByteBuffer
 
 /**
  * The few gallery things Android does that the Expo libraries do not:
@@ -26,6 +32,8 @@ import expo.modules.kotlin.modules.ModuleDefinition
  *   (it only passes on "view").
  * - Haptics through the system's own touch feedback, which is crisper than a
  *   vibration pattern and follows the phone's "touch feedback" setting.
+ * - Trimming a video without re-encoding it: the samples between two times
+ *   are copied into a new file, so it is quick and loses nothing.
  */
 class PlatenMediaModule : Module() {
   private val context: Context
@@ -58,6 +66,18 @@ class PlatenMediaModule : Module() {
         }
       }
       activity != null
+    }
+
+    // Copies the part of a video between two times into a new MP4. It starts
+    // at the keyframe at or before `startMs`, as a cut without re-encoding must.
+    AsyncFunction("trimVideoAsync") { input: String, output: String, startMs: Double, endMs: Double, promise: Promise ->
+      try {
+        val outputPath = Uri.parse(output).path ?: throw IllegalArgumentException("Nowhere to save the video.")
+        trimVideo(Uri.parse(input), File(outputPath), (startMs * 1000).toLong(), (endMs * 1000).toLong())
+        promise.resolve(null)
+      } catch (e: Exception) {
+        promise.reject("ERR_TRIM", e.message ?: "Could not trim the video.", e)
+      }
     }
 
     Function("canTrash") {
@@ -142,6 +162,65 @@ class PlatenMediaModule : Module() {
         pendingTrash?.resolve(payload.resultCode == Activity.RESULT_OK)
         pendingTrash = null
       }
+    }
+  }
+
+  private fun trimVideo(input: Uri, output: File, startUs: Long, endUs: Long) {
+    val extractor = MediaExtractor()
+    extractor.setDataSource(context, input, null)
+    var muxer: MediaMuxer? = null
+    try {
+      output.parentFile?.mkdirs()
+      val writer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+      muxer = writer
+
+      val tracks = HashMap<Int, Int>()
+      var bufferSize = 4 * 1024 * 1024
+      var rotation = 0
+      for (index in 0 until extractor.trackCount) {
+        val format = extractor.getTrackFormat(index)
+        val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+        val isVideo = mime.startsWith("video/")
+        if (!isVideo && !mime.startsWith("audio/")) continue
+        if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+          bufferSize = maxOf(bufferSize, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+        }
+        if (isVideo && format.containsKey(MediaFormat.KEY_ROTATION)) {
+          rotation = format.getInteger(MediaFormat.KEY_ROTATION)
+        }
+        extractor.selectTrack(index)
+        tracks[index] = writer.addTrack(format)
+      }
+      if (tracks.isEmpty()) throw IllegalArgumentException("There is no video or sound in this file.")
+      writer.setOrientationHint(rotation)
+      writer.start()
+
+      extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+      val buffer = ByteBuffer.allocate(bufferSize)
+      val info = MediaCodec.BufferInfo()
+      var baseUs = -1L
+      while (true) {
+        val size = extractor.readSampleData(buffer, 0)
+        if (size < 0) break
+        val timeUs = extractor.sampleTime
+        if (timeUs > endUs) break
+        if (baseUs < 0) baseUs = timeUs
+        val track = tracks[extractor.sampleTrackIndex]
+        // A sound sample from just before the keyframe the cut starts on is left out.
+        if (track != null && timeUs >= baseUs) {
+          info.offset = 0
+          info.size = size
+          info.presentationTimeUs = timeUs - baseUs
+          info.flags =
+            if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+          writer.writeSampleData(track, buffer, info)
+        }
+        extractor.advance()
+      }
+      writer.stop()
+    } finally {
+      muxer?.release()
+      extractor.release()
     }
   }
 

@@ -7,6 +7,7 @@ import type {
   DeviceAssetsResponse,
   Memory,
   Page,
+  PlacePoint,
   TimelineBucket,
   UploadCheckResponse,
   UploadResult,
@@ -366,6 +367,48 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
    * the same reason the timeline groups that way: a photo taken at 11pm on
    * someone's birthday should resurface on that birthday, not the day after.
    */
+  /**
+   * Where each photo was taken, for the map: every located photo and video,
+   * newest first, with no more than the map needs to place and draw it.
+   */
+  app.get('/places', async (request) => {
+    const { userId } = auth(request);
+    const rows = await sql<{ id: string; latitude: number; longitude: number; taken_at: Date; updated_at: Date }[]>`
+      SELECT a.id, e.latitude, e.longitude, a.taken_at, a.updated_at
+      FROM assets a
+      JOIN asset_exif e ON e.asset_id = a.id
+      WHERE a.owner_id = ${userId}
+        AND a.deleted_at IS NULL
+        AND a.is_archived = false
+        AND e.latitude IS NOT NULL
+        AND e.longitude IS NOT NULL
+        -- 0,0 is a camera that had no fix, not a photo taken in the Atlantic.
+        AND NOT (e.latitude = 0 AND e.longitude = 0)
+      ORDER BY a.taken_at DESC, a.id DESC
+    `;
+    return rows.map((row) => ({
+      id: row.id,
+      lat: row.latitude,
+      lng: row.longitude,
+      takenAt: row.taken_at.toISOString(),
+      updatedAt: row.updated_at.toISOString(),
+    })) satisfies PlacePoint[];
+  });
+
+  /** Chosen photos by id (the ones at a place on the map), newest first. */
+  app.post('/lookup', async (request) => {
+    const { userId } = auth(request);
+    const { ids } = z.object({ ids: z.array(z.string().uuid()).min(1).max(2000) }).parse(request.body);
+    const rows = await sql<AssetRow[]>`
+      SELECT ${sql.unsafe(assetColumnsWithExif())}
+      FROM assets a
+      LEFT JOIN asset_exif e ON e.asset_id = a.id
+      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.id = ANY(${ids}::uuid[])
+      ORDER BY a.taken_at DESC, a.id DESC
+    `;
+    return rows.map(toAssetDto);
+  });
+
   app.get('/memories', async (request) => {
     const { userId } = auth(request);
     const query = z

@@ -27,6 +27,7 @@ export function ZoomableImage({
   onTap,
   onZoomedChange,
   onError,
+  onLoad,
 }: {
   source: ImageSource | undefined;
   width: number;
@@ -37,6 +38,8 @@ export function ZoomableImage({
   onTap: () => void;
   onZoomedChange: (zoomed: boolean) => void;
   onError?: () => void;
+  /** The image has been drawn. */
+  onLoad?: () => void;
 }) {
   const scale = useSharedValue(1);
   const x = useSharedValue(0);
@@ -135,6 +138,7 @@ export function ZoomableImage({
           <Image
             source={source}
             onError={onError}
+            onLoad={onLoad}
             style={{ width, height }}
             contentFit="contain"
             transition={140}
