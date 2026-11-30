@@ -236,13 +236,21 @@ nonsense. The file is machine-specific and gitignored, along with the whole
 generated `android/` directory.
 
 **In the app:** enter your server address (`tower.local:2283` — the scheme is
-optional), sign in, then open **Library → Backup** and turn it on.
+optional), sign in, then tap your picture at the top right of **Photos**,
+open **Backup** and turn it on.
 
-Four tabs: **Photos, Search, Albums and Library**. Library is the hub — the
-people found in your photos, favourites, archive, trash, and the two things you
-configure once. Backup progress lives there rather than a screen deeper,
-because "is my phone actually backed up?" is the question this app exists to
-answer.
+Four tabs: **Photos, Search, Albums and For You**.
+
+- **Photos** is the timeline, with chips across the top to narrow it to
+  favourites, videos, screenshots or what is not backed up yet. Your picture
+  at the top right holds Backup and Settings, and its badge shows at a glance
+  whether the phone is backed up: a tick, a dot while photos are waiting, or a
+  crossed-out cloud when backup is off. That is the question this app exists
+  to answer, so it sits on the screen you open anyway.
+- **For You** leads with **On this day**: a big card per year that plays the
+  day as a story (tap for the next photo, hold to pause, swipe down to close).
+  Below are the people in your photos, your groups of them, Favourites, Places
+  and Lookalikes as tiles, and links to Archive and Trash.
 
 Search falls back to filenames and camera details when the server has
 `ENABLE_ML=false`, so the tab is never simply dead.
@@ -412,7 +420,7 @@ The cost is order-dependence, which is what the merge tool in the UI is for.
 faces are averaged, and two people whose averages are at least as alike as
 `FACE_MATCH_THRESHOLD` (the bar a single face has to clear to join a group)
 are offered as a pair to merge: at the top of **People** on the web, and under
-**Library** on the phone. People already given different names are never
+**For You** on the phone. People already given different names are never
 paired, and "Not the same" is remembered.
 
 Note the models are published for non-commercial research use. Fine for a

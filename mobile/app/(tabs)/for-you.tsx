@@ -13,50 +13,61 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaSource } from '../../src/lib/mediaSource';
-import { getStats, type BackupStats } from '../../src/lib/backup';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
-import type { PeopleGroup, Person } from '../../src/types';
+import type { Asset, Memory, PeopleGroup, Person } from '../../src/types';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
+import { MemoryCarousel } from '../../src/components/MemoryCarousel';
 import { PressableScale } from '../../src/components/PressableScale';
+import { Scrim } from '../../src/components/Scrim';
 
 /**
- * The hub tab.
+ * For You: what your library has to show you, rather than a list of where
+ * things are.
  *
- * People, the saved views, and the two things you configure once. Backup gets
- * a live progress line here because "is my phone actually backed up?" is the
- * question this app exists to answer, and burying it a screen deeper would
- * mean nobody ever checks.
+ * "On this day" leads, as big cards that play as stories; then the people in
+ * your photos and your groups of them; then the collections as tiles with
+ * their own photos on. Archive and Trash are small links at the end: places
+ * you go to on purpose, not things to browse.
+ *
+ * Backup and Settings moved to the picture at the top of Photos: you set them
+ * up once, and the backup badge there answers "am I backed up?" from the
+ * screen you are on anyway.
  */
-export default function LibraryScreen() {
+export default function ForYouScreen() {
   const tabBarSpace = useTabBarSpace();
-  const { palette, user } = useSession();
+  const { palette } = useSession();
   const router = useRouter();
   const styles = makeStyles(palette);
 
   const [people, setPeople] = useState<Person[]>([]);
   const [groups, setGroups] = useState<PeopleGroup[]>([]);
+  const [memories, setMemories] = useState<Memory[]>([]);
+  const [favourite, setFavourite] = useState<Asset | null>(null);
   const [suggestionCount, setSuggestionCount] = useState(0);
-  const [backup, setBackup] = useState<BackupStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const auth = useMediaAuth();
 
   const load = useCallback(async () => {
-    const [peopleResult, statsResult, suggestionsResult, groupsResult] = await Promise.allSettled([
+    const [peopleResult, memoriesResult, suggestionsResult, groupsResult, favouritesResult] = await Promise.allSettled([
       api.people(),
-      getStats(),
+      api.memories(),
       api.personSuggestions(),
       api.groups(),
+      api.favorites(),
     ]);
     if (peopleResult.status === 'fulfilled') setPeople(peopleResult.value);
     if (groupsResult.status === 'fulfilled') setGroups(groupsResult.value);
-    if (statsResult.status === 'fulfilled') setBackup(statsResult.value);
+    if (memoriesResult.status === 'fulfilled') setMemories(memoriesResult.value);
+    if (favouritesResult.status === 'fulfilled') {
+      const items = favouritesResult.value.items;
+      setFavourite(items.find((asset) => asset.type === 'image') ?? items[0] ?? null);
+    }
     setSuggestionCount(suggestionsResult.status === 'fulfilled' ? suggestionsResult.value.length : 0);
   }, []);
 
-  // Refresh on focus, so returning from the Backup screen shows the new count
-  // rather than a stale one.
+  // Refresh on focus: back from naming a person or making a group, it shows.
   useFocusEffect(
     useCallback(() => {
       void load().finally(() => setLoading(false));
@@ -70,9 +81,6 @@ export default function LibraryScreen() {
       </View>
     );
   }
-
-  const backedUp =
-    backup && backup.total > 0 ? Math.round(((backup.total - backup.pending) / backup.total) * 100) : null;
 
   return (
     <ScrollView
@@ -90,6 +98,8 @@ export default function LibraryScreen() {
         />
       }
     >
+      <MemoryCarousel memories={memories} />
+
       {/* ---- People ------------------------------------------------------ */}
       {people.length > 0 && (
         <View>
@@ -170,105 +180,76 @@ export default function LibraryScreen() {
         </View>
       )}
 
-      {/* ---- Saved views ------------------------------------------------- */}
-      <View style={styles.card}>
-        <Row icon="map-outline" label="Places" onPress={() => router.push('/places')} palette={palette} />
-        <Divider palette={palette} />
-        <Row icon="copy-outline" label="Lookalikes" onPress={() => router.push('/duplicates')} palette={palette} />
-        <Divider palette={palette} />
-        <Row
-          icon="heart-outline"
-          label="Favourites"
-          onPress={() => router.push('/collection/favorites')}
-          palette={palette}
-        />
-        <Divider palette={palette} />
-        <Row
-          icon="archive-outline"
-          label="Archive"
-          onPress={() => router.push('/collection/archive')}
-          palette={palette}
-        />
-        <Divider palette={palette} />
-        <Row
-          icon="trash-outline"
-          label="Trash"
-          onPress={() => router.push('/collection/trash')}
-          palette={palette}
-        />
+      {/* ---- Collections, as tiles ------------------------------------- */}
+      <View style={styles.tiles}>
+        <PressableScale style={[styles.tile, styles.tileTall]} onPress={() => router.push('/collection/favorites')}>
+          {favourite && auth ? (
+            <>
+              <Image
+                source={mediaSource(auth, `/assets/${favourite.id}/preview`, favourite.updatedAt)}
+                placeholder={mediaSource(auth, `/assets/${favourite.id}/thumbnail`, favourite.updatedAt)}
+                placeholderContentFit="cover"
+                onError={retryMediaAuth}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                transition={160}
+                cachePolicy="memory-disk"
+              />
+              <Scrim from="bottom" opacity={0.7} />
+            </>
+          ) : null}
+          <TileLabel icon="heart" label="Favourites" onPhoto={!!favourite && !!auth} palette={palette} />
+        </PressableScale>
+
+        <View style={styles.tileColumn}>
+          <PressableScale style={[styles.tile, styles.tileTint]} onPress={() => router.push('/places')}>
+            <Ionicons name="map" size={64} color={palette.accentMuted} style={styles.tileArt} />
+            <TileLabel icon="location" label="Places" palette={palette} />
+          </PressableScale>
+          <PressableScale style={styles.tile} onPress={() => router.push('/duplicates')}>
+            <Ionicons name="copy" size={64} color={palette.surfaceHover} style={styles.tileArt} />
+            <TileLabel icon="copy-outline" label="Lookalikes" palette={palette} />
+          </PressableScale>
+        </View>
       </View>
 
-      {/* ---- Backup ------------------------------------------------------ */}
-      <PressableScale style={styles.card} onPress={() => router.push('/backup')}>
-        <View style={styles.row}>
-          <Ionicons name="cloud-upload-outline" size={20} color={palette.textSecondary} />
-          <View style={styles.rowText}>
-            <Text style={styles.rowLabel}>Backup</Text>
-            <Text style={styles.rowSub}>
-              {backup === null
-                ? 'Tap to set up'
-                : backup.pending === 0
-                  ? 'Everything on this phone is backed up'
-                  : `${backup.pending.toLocaleString()} still to upload`}
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={palette.textTertiary} />
-        </View>
-
-        {backedUp !== null && (
-          <View style={styles.bar}>
-            <View style={[styles.barFill, { width: `${backedUp}%` }]} />
-          </View>
-        )}
-      </PressableScale>
-
-      {/* ---- Account ----------------------------------------------------- */}
-      <View style={styles.card}>
-        <Row
-          icon="settings-outline"
-          label="Settings"
-          sub={user?.email}
-          onPress={() => router.push('/settings')}
-          palette={palette}
-        />
+      {/* ---- Places you go on purpose ------------------------------------ */}
+      <View style={styles.links}>
+        <PressableScale style={styles.link} onPress={() => router.push('/collection/archive')}>
+          <Ionicons name="archive-outline" size={16} color={palette.textSecondary} />
+          <Text style={styles.linkText}>Archive</Text>
+        </PressableScale>
+        <PressableScale style={styles.link} onPress={() => router.push('/collection/trash')}>
+          <Ionicons name="trash-outline" size={16} color={palette.textSecondary} />
+          <Text style={styles.linkText}>Trash</Text>
+        </PressableScale>
       </View>
     </ScrollView>
   );
 }
 
-function Row({
+/** A tile's name in its corner: white over a photo, the theme's colours otherwise. */
+function TileLabel({
   icon,
   label,
-  sub,
-  onPress,
+  onPhoto = false,
   palette,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
-  sub?: string;
-  onPress: () => void;
+  onPhoto?: boolean;
   palette: ReturnType<typeof useSession>['palette'];
 }) {
-  const styles = makeStyles(palette);
+  const color = onPhoto ? '#fff' : palette.textPrimary;
   return (
-    <PressableScale style={styles.row} onPress={onPress}>
-      <Ionicons name={icon} size={20} color={palette.textSecondary} />
-      <View style={styles.rowText}>
-        <Text style={styles.rowLabel}>{label}</Text>
-        {sub && (
-          <Text style={styles.rowSub} numberOfLines={1}>
-            {sub}
-          </Text>
-        )}
-      </View>
-      <Ionicons name="chevron-forward" size={18} color={palette.textTertiary} />
-    </PressableScale>
+    <View style={{ position: 'absolute', left: spacing.md, bottom: spacing.md, right: spacing.md, gap: 4 }}>
+      <Ionicons name={icon} size={20} color={onPhoto ? '#fff' : palette.accent} />
+      <Text style={{ fontSize: fontSize.md, fontWeight: '600', color }} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
   );
 }
-
-const Divider = ({ palette }: { palette: ReturnType<typeof useSession>['palette'] }) => (
-  <View style={{ height: 1, backgroundColor: palette.borderSubtle, marginLeft: 40 }} />
-);
 
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
@@ -324,29 +305,28 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     },
     avatarImage: { width: '100%', height: '100%' },
     personName: { fontSize: fontSize.xs, color: p.textSecondary, textAlign: 'center' },
-    card: {
+    tiles: { flexDirection: 'row', gap: spacing.sm, height: 2 * 132 + spacing.sm },
+    tileColumn: { flex: 1, gap: spacing.sm },
+    tile: {
+      flex: 1,
       borderRadius: radius.lg,
+      overflow: 'hidden',
       backgroundColor: p.surfaceRaised,
       borderWidth: 1,
       borderColor: p.borderSubtle,
-      overflow: 'hidden',
     },
-    row: {
+    tileTall: { flex: 1 },
+    tileTint: { backgroundColor: p.accentMuted },
+    tileArt: { position: 'absolute', top: spacing.sm, right: spacing.sm },
+    links: { flexDirection: 'row', gap: spacing.sm },
+    link: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.md,
-      padding: spacing.md,
-    },
-    rowText: { flex: 1, gap: 2 },
-    rowLabel: { fontSize: fontSize.md, color: p.textPrimary },
-    rowSub: { fontSize: fontSize.xs, color: p.textTertiary },
-    bar: {
-      height: 4,
-      marginHorizontal: spacing.md,
-      marginBottom: spacing.md,
+      gap: spacing.xs,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
       borderRadius: radius.full,
-      backgroundColor: p.surfaceHover,
-      overflow: 'hidden',
+      backgroundColor: p.surfaceRaised,
     },
-    barFill: { height: '100%', borderRadius: radius.full, backgroundColor: p.accent },
+    linkText: { fontSize: fontSize.sm, color: p.textSecondary },
   });

@@ -121,7 +121,7 @@ export default function GroupEditScreen() {
           }
           ListEmptyComponent={
             <Text style={styles.empty}>
-              No people yet. Faces are found as photos are processed; give them names under Library → People.
+              No people yet. Faces are found as photos are processed; give them names under For You → People.
             </Text>
           }
           renderItem={({ item }) => {
