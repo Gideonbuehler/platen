@@ -1,0 +1,7 @@
+# Text files are LF everywhere, Windows checkouts included.
+#
+# The phone app's runtime version is a fingerprint of its native files. With
+# Windows line endings in a checkout, a build made on Windows got a different
+# fingerprint from the one CI computes, so the over-the-air updates CI
+# publishes never matched it and installed apps never took them.
+* text=auto eol=lf
