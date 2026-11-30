@@ -93,6 +93,34 @@ describe('groups of people', () => {
     assert.deepEqual((group.json() as { people: { id: string }[] }).people.map((p) => p.id), [kept]);
   });
 
+  it('say how many of the group are in each photo, counting each person once', async () => {
+    const [all, two, one, twice] = await Promise.all(
+      [1, 2, 3, 4].map(async () => (await upload(h.app, token, uniqueBytes())).asset.id),
+    );
+    const dee = await personIn('Dee', [all!, two!, one!]);
+    const eli = await personIn('Eli', [all!, two!]);
+    const fay = await personIn('Fay', [all!]);
+    // Two faces of the same person in one photo are still one of the group.
+    await personIn('Gus', []);
+    await h.sql`
+      INSERT INTO faces (asset_id, person_id, bbox_x, bbox_y, bbox_w, bbox_h)
+      VALUES (${twice!}, ${dee}, 0.1, 0.1, 0.2, 0.2), (${twice!}, ${dee}, 0.5, 0.5, 0.2, 0.2)
+    `;
+
+    const created = await h.app.inject({
+      method: 'POST',
+      url: '/api/groups',
+      headers: bearer(token),
+      payload: { name: 'Trio', personIds: [dee, eli, fay] },
+    });
+    const groupId = (created.json() as { id: string }).id;
+    const response = await h.app.inject({ method: 'GET', url: `/api/groups/${groupId}/assets`, headers: bearer(token) });
+    const counts = Object.fromEntries(
+      (response.json() as { items: { id: string; groupPeople: number }[] }).items.map((a) => [a.id, a.groupPeople]),
+    );
+    assert.deepEqual(counts, { [all!]: 3, [two!]: 2, [one!]: 1, [twice!]: 1 });
+  });
+
   it('refuse people from another library', async () => {
     const response = await h.app.inject({
       method: 'POST',

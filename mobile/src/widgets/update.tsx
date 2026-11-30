@@ -201,6 +201,7 @@ const toCandidate = (asset: Asset): PhotoCandidate => ({
   type: asset.type,
   takenAt: asset.takenAt,
   takenAtOffset: asset.takenAtOffset,
+  people: asset.groupPeople,
 });
 
 async function fetchSources(): Promise<Sources> {

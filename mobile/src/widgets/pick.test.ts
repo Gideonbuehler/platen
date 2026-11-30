@@ -128,6 +128,28 @@ describe('a widget rotating through a person or group', () => {
     assert.deepEqual(chooseRotation([photo(1), photo(2, 'video'), photo(3)], 1, 6).map((p) => p.id), ['p1', 'p3']);
   });
 
+  it('for a group, fills up with the photos showing the most of them together', () => {
+    const withPeople = (i: number, people: number) => ({ ...photo(i), people });
+    const all = [
+      ...Array.from({ length: 50 }, (_, i) => withPeople(i, 1)),
+      ...Array.from({ length: 20 }, (_, i) => withPeople(100 + i, 2)),
+      ...Array.from({ length: 3 }, (_, i) => withPeople(200 + i, 3)),
+    ];
+    for (const slot of [0, 1, 2, 3]) {
+      const picks = chooseRotation(all, slot, 6);
+      const counts = picks.map((p) => p.people);
+      assert.equal(picks.length, 6);
+      assert.equal(new Set(picks.map((p) => p.id)).size, 6);
+      // All three of the whole group, then the rest from photos of two; none of one.
+      assert.deepEqual(counts, [3, 3, 3, 2, 2, 2]);
+    }
+    // Plenty of whole-group photos: only those, still a different spread each slot.
+    const many = Array.from({ length: 30 }, (_, i) => withPeople(300 + i, 3)).concat(all);
+    const slotA = chooseRotation(many, 5, 6);
+    assert.ok(slotA.every((p) => p.people === 3));
+    assert.notDeepEqual(chooseRotation(many, 6, 6).map((p) => p.id), slotA.map((p) => p.id));
+  });
+
   it('moves to the next photo every period, round and round', () => {
     const half = 30 * 60 * 1000;
     assert.equal(rotationIndex(4, 0, half), 0);
