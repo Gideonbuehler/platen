@@ -119,6 +119,7 @@ function RootNavigator() {
         <Stack.Screen name="trim/[id]" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="places/index" options={{ title: 'Places' }} />
         <Stack.Screen name="places/photos" />
+        <Stack.Screen name="duplicates" options={{ title: 'Lookalikes' }} />
         <Stack.Screen
           name="photo/[id]"
           // No animation of its own: the photo grows into place over the grid

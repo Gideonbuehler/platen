@@ -70,8 +70,8 @@ const EDGE_ZONE = 64;
 const EDGE_SPEED = 14;
 /** Room the selection bar takes at the bottom of a screen with no tab bar. */
 const SELECTION_BAR_SPACE = 72;
-/** A selected tile draws back a little from its neighbours. */
-const SELECTED_SCALE = 0.9;
+/** A selected photo draws back this far from its neighbours, behind a frame. */
+const SELECTED_FRAME = 7;
 
 function formatDuration(ms: number): string {
   const total = Math.round(ms / 1000);
@@ -139,31 +139,6 @@ const Tile = memo(function Tile({
   onPress: (id: string) => void;
   styles: Styles;
 }) {
-  // Animated on the UI thread: a tile shrinks and rounds when selected, and
-  // the check circles fade in across the grid when selecting starts.
-  const picked = useSharedValue(selected ? 1 : 0);
-  const mode = useSharedValue(selecting ? 1 : 0);
-  useEffect(() => {
-    picked.value = withTiming(selected ? 1 : 0, { duration: duration.base, easing: easeOut });
-  }, [selected, picked]);
-  useEffect(() => {
-    mode.value = withTiming(selecting ? 1 : 0, { duration: duration.base, easing: easeOut });
-  }, [selecting, mode]);
-
-  const photoStyle = useAnimatedStyle(() => ({
-    borderRadius: picked.value * 8,
-    transform: [{ scale: 1 - picked.value * (1 - SELECTED_SCALE) }],
-  }));
-  const ringStyle = useAnimatedStyle(() => ({
-    opacity: mode.value,
-    transform: [{ scale: 0.85 + mode.value * 0.15 }],
-  }));
-  const fillStyle = useAnimatedStyle(() => ({
-    opacity: picked.value,
-    transform: [{ scale: 0.7 + picked.value * 0.3 }],
-  }));
-  const backdropStyle = useAnimatedStyle(() => ({ opacity: picked.value }));
-
   return (
     <Pressable
       onPress={() => onPress(asset.id)}
@@ -171,9 +146,7 @@ const Tile = memo(function Tile({
       style={{ width: size, height: size, marginRight: last ? 0 : GAP, opacity: hidden ? 0 : 1 }}
       accessibilityState={selecting ? { selected } : undefined}
     >
-      <Reanimated.View pointerEvents="none" style={[styles.selectedBackdrop, backdropStyle]} />
-      <Reanimated.View style={[styles.photo, photoStyle]}>
-        <Image
+      <Image
           // The phone's own file when it has one: no download, and there offline.
           source={
             fromPhone && asset.local
@@ -189,31 +162,54 @@ const Tile = memo(function Tile({
           onLoad={(event) => rememberAspect(asset.id, event.source.width, event.source.height)}
         />
 
-        {asset.type === 'video' && (
-          <View style={styles.videoBadge}>
-            <Text style={styles.videoBadgeText}>
-              {asset.durationMs ? formatDuration(asset.durationMs) : 'Video'}
-            </Text>
-          </View>
-        )}
+      {asset.type === 'video' && (
+        <View style={styles.videoBadge}>
+          <Text style={styles.videoBadgeText}>
+            {asset.durationMs ? formatDuration(asset.durationMs) : 'Video'}
+          </Text>
+        </View>
+      )}
 
-        {asset.isFavorite && <View style={styles.favouriteDot} />}
+      {asset.isFavorite && <View style={styles.favouriteDot} />}
 
-        {asset.local && !asset.local.backedUp && (
-          <View style={styles.notBackedUp} accessibilityLabel="Not backed up yet">
-            <Ionicons name="cloud-offline-outline" size={12} color="#fff" />
-          </View>
-        )}
-      </Reanimated.View>
+      {asset.local && !asset.local.backedUp && (
+        <View style={styles.notBackedUp} accessibilityLabel="Not backed up yet">
+          <Ionicons name="cloud-offline-outline" size={12} color="#fff" />
+        </View>
+      )}
 
-      <Reanimated.View pointerEvents="none" style={[styles.check, ringStyle]}>
-        <Reanimated.View style={[styles.checkFill, fillStyle]}>
-          <Ionicons name="checkmark" size={14} color="#fff" />
-        </Reanimated.View>
-      </Reanimated.View>
+      {selecting && <SelectionMarks selected={selected} styles={styles} />}
     </Pressable>
   );
 });
+
+/**
+ * A tile's check circle, and the frame that draws a selected photo back from
+ * its neighbours. Only there while selecting: a tile otherwise has no
+ * animations at all, which is what keeps scrolling smooth with hundreds of
+ * tiles mounted.
+ */
+function SelectionMarks({ selected, styles }: { selected: boolean; styles: Styles }) {
+  const picked = useSharedValue(selected ? 1 : 0);
+  useEffect(() => {
+    picked.value = withTiming(selected ? 1 : 0, { duration: duration.base, easing: easeOut });
+  }, [selected, picked]);
+  const frameStyle = useAnimatedStyle(() => ({ borderWidth: picked.value * SELECTED_FRAME }));
+  const fillStyle = useAnimatedStyle(() => ({
+    opacity: picked.value,
+    transform: [{ scale: 0.7 + picked.value * 0.3 }],
+  }));
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Reanimated.View style={[styles.selectedFrame, frameStyle]} />
+      <View style={styles.check}>
+        <Reanimated.View style={[styles.checkFill, fillStyle]}>
+          <Ionicons name="checkmark" size={14} color="#fff" />
+        </Reanimated.View>
+      </View>
+    </View>
+  );
+}
 
 /**
  * The photo grid: rows of square tiles under day headers.
@@ -874,8 +870,9 @@ export function PhotoGrid({
             onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
             onContentSizeChange={(_w, height) => setContentHeight(height)}
             initialNumToRender={Math.ceil(900 / rowHeight) + 4}
-            maxToRenderPerBatch={8}
-            windowSize={9}
+            maxToRenderPerBatch={10}
+            updateCellsBatchingPeriod={30}
+            windowSize={7}
             // Android's default clips off-screen rows by detaching them, which
             // is known to leave images blank when they come back.
             removeClippedSubviews={false}
@@ -965,8 +962,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderRadius: radius.full,
       backgroundColor: '#fff',
     },
-    photo: { flex: 1, overflow: 'hidden' },
-    selectedBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: p.accentMuted },
+    selectedFrame: { ...StyleSheet.absoluteFillObject, borderColor: p.surfaceBase },
     check: {
       position: 'absolute',
       left: 6,

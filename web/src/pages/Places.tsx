@@ -59,6 +59,10 @@ export function PlacesPage() {
     const map = L.map(element, { worldCopyJump: true }).setView([20, 0], 2);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
+      // OpenStreetMap turns away tile requests that do not say which site
+      // they are for, and the server tells browsers to send no Referer at
+      // all; the tiles are the one exception, and get the site's origin.
+      referrerPolicy: 'strict-origin-when-cross-origin',
       attribution: '&copy; OpenStreetMap contributors',
       className: resolved === 'dark' ? 'places-tiles-dark' : '',
     }).addTo(map);

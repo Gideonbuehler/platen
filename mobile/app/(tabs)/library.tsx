@@ -134,6 +134,8 @@ export default function LibraryScreen() {
       <View style={styles.card}>
         <Row icon="map-outline" label="Places" onPress={() => router.push('/places')} palette={palette} />
         <Divider palette={palette} />
+        <Row icon="copy-outline" label="Lookalikes" onPress={() => router.push('/duplicates')} palette={palette} />
+        <Divider palette={palette} />
         <Row
           icon="heart-outline"
           label="Favourites"

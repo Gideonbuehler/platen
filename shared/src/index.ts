@@ -330,6 +330,13 @@ export interface FaceStatus {
  * The label is left to the client. The server knows the year; only the client
  * knows the viewer's language and what "today" means where they are standing.
  */
+/** Photos that look nearly the same (GET /api/assets/duplicates), the one to keep first in each group. */
+export interface DuplicatesResponse {
+  /** False when the server has no image understanding (ML) to compare photos with. */
+  available: boolean;
+  groups: Asset[][];
+}
+
 /** A photo's place on the map (GET /api/assets/places). */
 export interface PlacePoint {
   id: string;

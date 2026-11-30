@@ -49,6 +49,16 @@ async function runDelete(choice: DeleteChoice, targets: DeleteTarget[]): Promise
 }
 
 /**
+ * Deletes these from Platen (to its trash) and from this phone (to its trash
+ * where it has one), without asking: for a screen that has already asked.
+ * Resolves null if Android's own confirmation was declined.
+ */
+export async function deleteEverywhere(assets: Asset[]): Promise<DeleteOutcome | null> {
+  const { links, backedUp } = await getGalleryLinks();
+  return runDelete('everywhere', deleteTargets(assets, links, backedUp));
+}
+
+/**
  * Asks how to delete these, does it, and reports what changed. Says nothing
  * more if the person cancels.
  */

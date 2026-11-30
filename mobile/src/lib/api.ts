@@ -16,6 +16,7 @@ import type {
   ServerInfo,
   ServerSettingValue,
   ServerSettingsResponse,
+  DuplicatesResponse,
   PlacePoint,
   ShareLink,
   User,
@@ -290,6 +291,8 @@ export const api = {
     request<Page<Asset>>(`/assets?favorite=true&limit=60${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
 
   asset: (id: string) => request<Asset>(`/assets/${id}`),
+  /** Photos that look nearly the same, grouped. */
+  duplicates: () => request<DuplicatesResponse>('/assets/duplicates'),
   /** Every located photo, for the map. */
   places: () => request<PlacePoint[]>('/assets/places'),
   /** Chosen photos by id, at most 2000 at a time. */

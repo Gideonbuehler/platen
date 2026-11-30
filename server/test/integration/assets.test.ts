@@ -229,3 +229,42 @@ describe('places', () => {
     );
   });
 });
+
+describe('lookalikes', () => {
+  /** A 512-dimension unit vector along `axis`, nudged a little along `nudgeAxis`. */
+  const vector = (axis: number, nudgeAxis = -1, nudge = 0): string => {
+    const values = Array.from({ length: 512 }, (_, i) => (i === axis ? 1 : i === nudgeAxis ? nudge : 0));
+    const length = Math.hypot(...values);
+    return `[${values.map((v) => v / length).join(',')}]`;
+  };
+
+  it('groups photos taken minutes apart that look the same, the one to keep first', async () => {
+    const first = await upload(h.app, token, uniqueBytes());
+    const second = await upload(h.app, token, uniqueBytes());
+    const different = await upload(h.app, token, uniqueBytes());
+    const ids = [first.asset.id, second.asset.id, different.asset.id];
+
+    await h.sql`UPDATE assets SET taken_at = '2023-03-03T10:00:00Z', width = 3000, height = 2000 WHERE id = ${ids[0]!}`;
+    await h.sql`UPDATE assets SET taken_at = '2023-03-03T10:00:30Z', width = 4000, height = 3000 WHERE id = ${ids[1]!}`;
+    await h.sql`UPDATE assets SET taken_at = '2023-03-03T10:01:00Z' WHERE id = ${ids[2]!}`;
+    await h.sql`
+      INSERT INTO asset_embeddings (asset_id, embedding, model) VALUES
+        (${ids[0]!}, ${vector(0)}::vector, 'test'),
+        (${ids[1]!}, ${vector(0, 1, 0.05)}::vector, 'test'),
+        (${ids[2]!}, ${vector(2)}::vector, 'test')
+      ON CONFLICT (asset_id) DO UPDATE SET embedding = EXCLUDED.embedding
+    `;
+
+    const response = await h.app.inject({ method: 'GET', url: '/api/assets/duplicates', headers: bearer(token) });
+    assert.equal(response.statusCode, 200, response.body);
+    const body = response.json() as { available: boolean; groups: { id: string }[][] };
+    assert.equal(body.available, true);
+    const group = body.groups.find((g) => g.some((asset) => ids.includes(asset.id)));
+    assert.ok(group, 'the lookalikes were not grouped');
+    // The bigger one first: it is the one to keep.
+    assert.deepEqual(
+      group.map((asset) => asset.id),
+      [ids[1], ids[0]],
+    );
+  });
+});
