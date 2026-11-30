@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
@@ -10,6 +10,7 @@ import { setGridColumns, useGridColumns } from '../src/lib/gridSize';
 import { useSession } from '../src/lib/session';
 import { fontSize, radius, spacing } from '../src/lib/theme';
 import { showAlert, showError } from '../src/lib/dialog';
+import { canSkipTrashPrompt, openTrashPromptSettings, trashPromptSkipped } from '../src/lib/nativeMedia';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -27,6 +28,16 @@ export default function SettingsScreen() {
 
   const [stats, setStats] = useState<{ assets: number; usageBytes: number } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  // Android's own "Allow Platen to move this photo to trash?" dialog. Read
+  // again on coming back, since the switch is in Android's settings.
+  const [trashPromptOff, setTrashPromptOff] = useState(trashPromptSkipped);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setTrashPromptOff(trashPromptSkipped());
+    });
+    return () => subscription.remove();
+  }, []);
 
   /**
    * Updates normally arrive by themselves: the app checks when it opens and
@@ -141,6 +152,19 @@ export default function SettingsScreen() {
           Automatic upload, Wi-Fi only, charging only, videos, and troubleshooting.
         </Text>
       </Pressable>
+
+      {canSkipTrashPrompt() && (
+        <Pressable style={styles.card} onPress={() => openTrashPromptSettings()}>
+          <Text style={styles.linkTitle}>
+            {trashPromptOff ? 'Deleting without Android asking' : 'Stop Android asking before each delete'}
+          </Text>
+          <Text style={styles.linkSubtitle}>
+            {trashPromptOff
+              ? 'On. Photos you delete go straight to the phone’s trash, where they stay for 30 days. Tap to change.'
+              : 'Android double-checks every delete from the phone. Turn on “Allow media management” for Platen to stop it.'}
+          </Text>
+        </Pressable>
+      )}
 
       {user?.isAdmin && (
         <Pressable style={styles.card} onPress={() => router.push('/server-settings')}>

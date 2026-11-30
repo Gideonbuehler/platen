@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
@@ -25,7 +26,9 @@ import java.nio.ByteBuffer
  * The few gallery things Android does that the Expo libraries do not:
  *
  * - Moving photos to the phone's own trash (Android 11+), so a delete can be
- *   undone for 30 days. expo-media-library only deletes outright.
+ *   undone for 30 days. expo-media-library only deletes outright. On Android
+ *   12+, once the person allows Platen "media management", Android stops
+ *   asking them to confirm each time.
  * - Sharing several files at once. expo-sharing takes a single file.
  * - Being handed a photo by the camera when its thumbnail is tapped. The
  *   camera asks with a "review" action, which React Native's Linking ignores
@@ -82,6 +85,29 @@ class PlatenMediaModule : Module() {
 
     Function("canTrash") {
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+    }
+
+    // With "media management" allowed (Android 12+), the trash request below
+    // is approved at once, without Android's "Allow Platen to move this photo
+    // to trash?" dialog.
+    Function("canSkipTrashPrompt") {
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && MediaStore.canManageMedia(context)
+    }
+
+    Function("canAskToSkipTrashPrompt") {
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    }
+
+    // Opens Android's page for Platen's "media management" switch.
+    Function("openSkipTrashPromptSettings") {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val intent = Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:${context.packageName}"))
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+      } else {
+        false
+      }
     }
 
     // Resolves true once Android has moved them, false if the person said no.
