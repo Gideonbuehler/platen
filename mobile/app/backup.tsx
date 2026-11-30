@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -34,6 +33,7 @@ import { useSession } from '../src/lib/session';
 import { formatBytes } from '../src/widgets/pick';
 import { refreshWidgets } from '../src/widgets/update';
 import { fontSize, radius, spacing } from '../src/lib/theme';
+import { showAlert, showError, showToast } from '../src/lib/dialog';
 
 function itemCount(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? 'item' : 'items'}`;
@@ -69,7 +69,7 @@ export default function BackupScreen() {
 
   const toggleEnabled = async (enabled: boolean) => {
     if (enabled && !(await ensurePermission())) {
-      Alert.alert(
+      showAlert(
         'Photo access needed',
         'Platen needs access to your photo library to back it up. Enable it in system settings.',
       );
@@ -103,15 +103,25 @@ export default function BackupScreen() {
     try {
       const found = await findFreeable();
       if (!found) {
-        Alert.alert('Can’t reach your server', 'Platen checks with it first, so nothing is removed that it does not have.');
+        showAlert(
+          'Can’t reach your server',
+          'Platen checks with it first, so nothing is removed that it does not have.',
+          undefined,
+          { icon: 'cloud-offline-outline' },
+        );
         return;
       }
       if (found.ids.length === 0) {
-        Alert.alert('Nothing to free up', 'Platen has none of the photos still on this phone, so there is nothing to remove.');
+        showAlert(
+          'Nothing to free up',
+          'Platen has none of the photos still on this phone, so there is nothing to remove.',
+          undefined,
+          { icon: 'checkmark-circle-outline', tone: 'accent' },
+        );
         return;
       }
       const size = found.bytes > 0 ? ` That frees about ${formatBytes(found.bytes)}.` : '';
-      Alert.alert(
+      showAlert(
         `Remove ${itemCount(found.ids.length)} from this phone?`,
         `They are in Platen, and stay there.${size}`,
         [
@@ -124,19 +134,20 @@ export default function BackupScreen() {
                 const freed = await freeUp(found);
                 if (freed.count === 0) return;
                 await refresh();
-                Alert.alert(
-                  'Space freed',
-                  `Removed ${itemCount(freed.count)}${freed.bytes > 0 ? `, about ${formatBytes(freed.bytes)}` : ''}.`,
+                showToast(
+                  `Freed ${freed.bytes > 0 ? `about ${formatBytes(freed.bytes)}` : `${itemCount(freed.count)}`}`,
+                  { tone: 'success' },
                 );
               } catch (err) {
-                Alert.alert('Could not remove them', err instanceof Error ? err.message : 'Unknown error');
+                showError('Could not remove them', err);
               }
             },
           },
         ],
+        { icon: 'phone-portrait-outline', tone: 'accent' },
       );
     } catch (err) {
-      Alert.alert('Could not check', err instanceof Error ? err.message : 'Unknown error');
+      showError('Could not check', err);
     } finally {
       setFreeing(false);
     }
@@ -144,7 +155,7 @@ export default function BackupScreen() {
 
   const startBackup = async (ignoreConditions = false) => {
     if (!(await ensurePermission())) {
-      Alert.alert('Photo access needed', 'Grant photo library access to run a backup.');
+      showAlert('Photo access needed', 'Grant photo library access to run a backup.');
       return;
     }
 
@@ -161,7 +172,7 @@ export default function BackupScreen() {
 
       if (result.blocked) {
         const done = result.uploaded + result.skipped;
-        Alert.alert(
+        showAlert(
           done > 0 ? 'Backup paused' : 'Backup is waiting',
           `${done > 0 ? `${done} item(s) backed up, then stopped. ` : ''}${result.blocked} You can change this under Backup settings below, or upload now anyway.`,
           [
@@ -170,13 +181,13 @@ export default function BackupScreen() {
           ],
         );
       } else if (result.failed > 0) {
-        Alert.alert(
+        showAlert(
           'Backup finished with problems',
           `${result.uploaded} uploaded, ${result.skipped} already on the server, ${result.failed} failed. Failed items are retried on the next run.`,
         );
       }
     } catch (err) {
-      Alert.alert('Backup failed', err instanceof Error ? err.message : 'Unknown error');
+      showError('Backup failed', err);
     } finally {
       setRunning(false);
       setProgress(null);
@@ -374,7 +385,7 @@ export default function BackupScreen() {
           onPress={async () => {
             const count = await syncLedgerFromServer();
             await refresh();
-            Alert.alert(
+            showAlert(
               'Synced with server',
               `Matched ${count.toLocaleString()} items already backed up from this device.`,
             );
@@ -386,7 +397,7 @@ export default function BackupScreen() {
         <Pressable
           style={[styles.button, styles.buttonSecondary]}
           onPress={() =>
-            Alert.alert(
+            showAlert(
               'Re-check every photo?',
               'Platen will offer your whole library again. Anything the server already has is detected and skipped, so nothing is duplicated — it just takes longer.',
               [

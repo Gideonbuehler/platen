@@ -9,6 +9,7 @@ import * as MediaLibrary from 'expo-media-library';
  * it, and everything here falls back to what the Expo libraries can do.
  */
 interface PlatenMediaModule {
+  haptic?(kind: HapticKind): boolean;
   canTrash(): boolean;
   trashAsync(ids: string[]): Promise<boolean>;
   shareAsync(uris: string[], mimeType: string, title: string): Promise<void>;
@@ -17,6 +18,24 @@ interface PlatenMediaModule {
 }
 
 const native = requireOptionalNativeModule<PlatenMediaModule>('PlatenMedia');
+
+/**
+ * A tap felt through the phone's own touch feedback.
+ *
+ * - longPress: something was picked up (selecting starts).
+ * - tick: a small step (one more photo selected, the grid changing size).
+ * - confirm / reject: something finished, or could not.
+ * - tap: a light press.
+ */
+export type HapticKind = 'longPress' | 'tick' | 'confirm' | 'reject' | 'tap';
+
+export function haptic(kind: HapticKind): void {
+  try {
+    native?.haptic?.(kind);
+  } catch {
+    // Feedback is a nicety; never let it break what was pressed.
+  }
+}
 
 /** Whether a phone delete goes to Android's trash (Android 11+), so it can be undone for 30 days. */
 export function phoneHasTrash(): boolean {

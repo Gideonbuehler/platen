@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
@@ -9,6 +9,7 @@ import { COLUMN_CHOICES } from '../src/lib/gridColumns';
 import { setGridColumns, useGridColumns } from '../src/lib/gridSize';
 import { useSession } from '../src/lib/session';
 import { fontSize, radius, spacing } from '../src/lib/theme';
+import { showAlert, showError } from '../src/lib/dialog';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -33,23 +34,23 @@ export default function SettingsScreen() {
    */
   const checkForUpdate = async () => {
     if (!Updates.isEnabled) {
-      Alert.alert('Updates are off', 'Development builds load code from your computer instead.');
+      showAlert('Updates are off', 'Development builds load code from your computer instead.');
       return;
     }
     setCheckingUpdate(true);
     try {
       const check = await Updates.checkForUpdateAsync();
       if (!check.isAvailable) {
-        Alert.alert('Up to date', 'You have the latest version of Platen.');
+        showAlert('Up to date', 'You have the latest version of Platen.');
         return;
       }
       await Updates.fetchUpdateAsync();
-      Alert.alert('Update ready', 'Restart Platen to use the new version.', [
+      showAlert('Update ready', 'Restart Platen to use the new version.', [
         { text: 'Later', style: 'cancel' },
         { text: 'Restart now', onPress: () => void Updates.reloadAsync() },
       ]);
     } catch (err) {
-      Alert.alert('Could not check for updates', err instanceof Error ? err.message : 'Unknown error');
+      showError('Could not check for updates', err);
     } finally {
       setCheckingUpdate(false);
     }
@@ -67,7 +68,7 @@ export default function SettingsScreen() {
   }, []);
 
   const confirmSignOut = () => {
-    Alert.alert(
+    showAlert(
       'Sign out?',
       'Automatic backup stops until you sign in again. Photos already on the server are unaffected.',
       [

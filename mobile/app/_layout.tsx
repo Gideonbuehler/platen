@@ -7,6 +7,7 @@ import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from '../src/lib/session';
+import { DialogHost } from '../src/components/DialogHost';
 import { onCameraReview, takeCameraReview } from '../src/lib/nativeMedia';
 import { routeForOpenedFile } from '../src/lib/openedFile';
 import '../src/lib/backgroundTask'; // registers the TaskManager task definition
@@ -129,6 +130,8 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <SessionProvider>
           <RootNavigator />
+          {/* The app's dialogs and toasts, above every screen. */}
+          <DialogHost />
         </SessionProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

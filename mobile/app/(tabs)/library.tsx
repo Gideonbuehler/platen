@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -20,6 +19,7 @@ import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Person } from '../../src/types';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
+import { PressableScale } from '../../src/components/PressableScale';
 
 /**
  * The hub tab.
@@ -99,7 +99,7 @@ export default function LibraryScreen() {
           <Text style={styles.sectionTitle}>People</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.peopleRow}>
             {people.map((person) => (
-              <Pressable
+              <PressableScale
                 key={person.id}
                 style={styles.person}
                 onPress={() => router.push(`/person/${person.id}`)}
@@ -121,17 +121,17 @@ export default function LibraryScreen() {
                 <Text style={styles.personName} numberOfLines={1}>
                   {person.name ?? 'Unnamed'}
                 </Text>
-              </Pressable>
+              </PressableScale>
             ))}
           </ScrollView>
           {suggestionCount > 0 && (
-            <Pressable style={styles.suggestions} onPress={() => router.push('/people-suggestions')}>
+            <PressableScale style={styles.suggestions} onPress={() => router.push('/people-suggestions')}>
               <Ionicons name="git-merge-outline" size={18} color={palette.accent} />
               <Text style={styles.suggestionsText}>
                 Same person? {suggestionCount} suggested merge{suggestionCount === 1 ? '' : 's'}
               </Text>
               <Ionicons name="chevron-forward" size={16} color={palette.textTertiary} />
-            </Pressable>
+            </PressableScale>
           )}
         </View>
       )}
@@ -142,7 +142,7 @@ export default function LibraryScreen() {
           <Text style={styles.sectionTitle}>On this phone</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.peopleRow}>
             {folders.map((folder) => (
-              <Pressable
+              <PressableScale
                 key={folder.id}
                 style={styles.folder}
                 onPress={() =>
@@ -160,7 +160,7 @@ export default function LibraryScreen() {
                   {folder.title}
                 </Text>
                 <Text style={styles.folderCount}>{folder.count}</Text>
-              </Pressable>
+              </PressableScale>
             ))}
           </ScrollView>
         </View>
@@ -191,7 +191,7 @@ export default function LibraryScreen() {
       </View>
 
       {/* ---- Backup ------------------------------------------------------ */}
-      <Pressable style={styles.card} onPress={() => router.push('/backup')}>
+      <PressableScale style={styles.card} onPress={() => router.push('/backup')}>
         <View style={styles.row}>
           <Ionicons name="cloud-upload-outline" size={20} color={palette.textSecondary} />
           <View style={styles.rowText}>
@@ -212,7 +212,7 @@ export default function LibraryScreen() {
             <View style={[styles.barFill, { width: `${backedUp}%` }]} />
           </View>
         )}
-      </Pressable>
+      </PressableScale>
 
       {/* ---- Account ----------------------------------------------------- */}
       <View style={styles.card}>
@@ -243,7 +243,7 @@ function Row({
 }) {
   const styles = makeStyles(palette);
   return (
-    <Pressable style={styles.row} onPress={onPress}>
+    <PressableScale style={styles.row} onPress={onPress}>
       <Ionicons name={icon} size={20} color={palette.textSecondary} />
       <View style={styles.rowText}>
         <Text style={styles.rowLabel}>{label}</Text>
@@ -254,7 +254,7 @@ function Row({
         )}
       </View>
       <Ionicons name="chevron-forward" size={18} color={palette.textTertiary} />
-    </Pressable>
+    </PressableScale>
   );
 }
 

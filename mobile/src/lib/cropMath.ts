@@ -5,7 +5,8 @@
  * (after rotating and flipping), so it means the same on the small preview
  * and on the full-size original it is finally cut from.
  *
- * Kept free of React Native imports so it can be unit-tested.
+ * Kept free of React Native imports so it can be unit-tested. `dragCrop` is a
+ * worklet: the editor runs it on the UI thread, under the finger.
  */
 
 /** Fractions of the shown photo, 0–1. */
@@ -30,7 +31,10 @@ export const UPRIGHT: Orientation = { rotation: 0, flipped: false };
 /** Which part of the crop box is being dragged. */
 export type Handle = 'move' | 'tl' | 'tr' | 'bl' | 'br' | 'l' | 'r' | 't' | 'b';
 
-const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+function clamp(value: number, low: number, high: number): number {
+  'worklet';
+  return Math.min(high, Math.max(low, value));
+}
 
 /** The photo's size once rotated. */
 export function orientedSize(width: number, height: number, rotation: Rotation): { width: number; height: number } {
@@ -84,6 +88,7 @@ export function fitRatio(rect: Rect, ratio: number): Rect {
  * the opposite corner held still.
  */
 export function dragCrop(start: Rect, handle: Handle, dx: number, dy: number, ratio: number | null, min: number): Rect {
+  'worklet';
   if (handle === 'move') {
     return { ...start, x: clamp(start.x + dx, 0, 1 - start.w), y: clamp(start.y + dy, 0, 1 - start.h) };
   }

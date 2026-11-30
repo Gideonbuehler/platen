@@ -32,7 +32,7 @@ import {
 import { auth, MEDIA_ROUTE, requireAuth } from '../middleware/auth.js';
 import { getCached, previewKey, setCached, thumbKey } from '../services/cache.js';
 import { enqueue } from '../jobs/queue.js';
-import { config } from '../config.js';
+import { config } from '../config.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { api } from '../lib/api';
@@ -10,6 +10,7 @@ import { setViewerAssets } from '../lib/viewer';
 import { Scrim } from './Scrim';
 import { fontSize, radius, spacing } from '../lib/theme';
 import type { Memory } from '../types';
+import { PressableScale } from './PressableScale';
 
 /**
  * "On this day", above the timeline.
@@ -65,7 +66,7 @@ export function MemoriesRow() {
           if (!cover) return null;
 
           return (
-            <Pressable key={memory.year} style={styles.card} onPress={() => open(memory)}>
+            <PressableScale key={memory.year} style={styles.card} onPress={() => open(memory)}>
               <Image
                 source={mediaSource(auth, `/assets/${cover.id}/thumbnail`, cover.updatedAt)}
                 onError={retryMediaAuth}
@@ -85,7 +86,7 @@ export function MemoriesRow() {
                   {memory.assetCount} {memory.assetCount === 1 ? 'photo' : 'photos'}
                 </Text>
               </View>
-            </Pressable>
+            </PressableScale>
           );
         })}
       </ScrollView>

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -17,6 +16,7 @@ import { useSession } from '../src/lib/session';
 import { describeValue, fromDisplay, toDisplay } from '../src/lib/settingValues';
 import { fontSize, radius, spacing } from '../src/lib/theme';
 import type { ServerSetting, ServerSettingValue, ServerSettingsResponse } from '../src/types';
+import { showAlert, showError } from '../src/lib/dialog';
 
 type Draft = Record<string, string | boolean>;
 
@@ -85,10 +85,10 @@ export default function ServerSettingsScreen() {
       const result = await api.updateServerSettings(changes);
       setData(result);
       if (result.settings.some((s) => s.pendingRestart)) {
-        Alert.alert('Saved', 'Some changes take effect after the container restarts.');
+        showAlert('Saved', 'Some changes take effect after the container restarts.');
       }
     } catch (err) {
-      Alert.alert('Could not save', err instanceof Error ? err.message : 'Unknown error');
+      showError('Could not save', err);
     } finally {
       setSaving(false);
     }
