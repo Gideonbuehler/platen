@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type {
   Asset,
+  DeviceAssetsResponse,
   Memory,
   Page,
   TimelineBucket,
@@ -288,14 +289,19 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { userId } = auth(request);
     const { deviceId } = z.object({ deviceId: z.string().min(1).max(200) }).parse(request.params);
 
-    const rows = await sql<{ device_asset_id: string }[]>`
-      SELECT device_asset_id FROM assets
+    const rows = await sql<{ id: string; device_asset_id: string }[]>`
+      SELECT id, device_asset_id FROM assets
       WHERE owner_id = ${userId}
         AND device_id = ${deviceId}
         AND device_asset_id IS NOT NULL
         AND deleted_at IS NULL
     `;
-    return { deviceAssetIds: rows.map((row) => row.device_asset_id) };
+    return {
+      deviceAssetIds: rows.map((row) => row.device_asset_id),
+      // Which server photo each one became, so the phone's gallery can show
+      // its own copy in place of the server's instead of both.
+      assets: rows.map((row) => ({ deviceAssetId: row.device_asset_id, assetId: row.id })),
+    } satisfies DeviceAssetsResponse;
   });
 
   /** Day-bucketed counts, so the web grid can size its scrollbar without

@@ -178,6 +178,12 @@ export interface UploadCheckResponse {
   existing: Record<string, string>;
 }
 
+/** What one phone has backed up: its own ids for the files, and what they became. */
+export interface DeviceAssetsResponse {
+  deviceAssetIds: string[];
+  assets: { deviceAssetId: string; assetId: string }[];
+}
+
 export interface UploadResult {
   asset: Asset;
   /** True when the checksum already existed and no new bytes were written. */

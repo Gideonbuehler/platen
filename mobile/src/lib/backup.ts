@@ -7,6 +7,7 @@ import { Platform } from 'react-native';
 import { getAccessToken, getServerUrl } from './api';
 import { uploadBlockedReason, type DeviceState } from './conditions';
 import { guessMimeType } from './mime';
+import type { DeviceAssetsResponse } from '../types';
 
 /**
  * Automatic camera-roll backup.
@@ -31,6 +32,8 @@ const KEYS = {
   chargingOnly: 'platen.backup.chargingOnly',
   includeVideos: 'platen.backup.includeVideos',
   ledger: 'platen.backup.ledger',
+  /** Phone media id → the server asset it became, for the gallery. */
+  links: 'platen.backup.links',
   deviceId: 'platen.backup.deviceId',
   lastRun: 'platen.backup.lastRun',
   stats: 'platen.backup.stats',
@@ -143,9 +146,33 @@ async function writeLedger(ledger: Set<string>): Promise<void> {
   await AsyncStorage.setItem(KEYS.ledger, JSON.stringify([...ledger]));
 }
 
+async function readLinks(): Promise<Record<string, string>> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.links);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeLinks(links: Record<string, string>): Promise<void> {
+  await AsyncStorage.setItem(KEYS.links, JSON.stringify(links));
+}
+
+/**
+ * What the gallery needs to know about the phone's photos: which ones a
+ * backup has sent, and which server photo each became (where known).
+ */
+export async function getGalleryLinks(): Promise<{ links: Record<string, string>; backedUp: Set<string> }> {
+  const [links, backedUp] = await Promise.all([readLinks(), readLedger()]);
+  return { links, backedUp };
+}
+
 /**
  * Rebuilds the ledger from the server after a reinstall, so a fresh install
- * does not re-upload a library the server already has.
+ * does not re-upload a library the server already has. Also learns which
+ * server photo each upload became, which the gallery uses to show the phone's
+ * own file in place of the server's.
  */
 export async function syncLedgerFromServer(): Promise<number> {
   const [base, token, deviceId] = await Promise.all([
@@ -162,10 +189,11 @@ export async function syncLedgerFromServer(): Promise<number> {
     );
     if (!response.ok) return 0;
 
-    const { deviceAssetIds } = (await response.json()) as { deviceAssetIds: string[] };
-    const ledger = await readLedger();
+    const { deviceAssetIds, assets = [] } = (await response.json()) as DeviceAssetsResponse;
+    const [ledger, links] = await Promise.all([readLedger(), readLinks()]);
     for (const id of deviceAssetIds) ledger.add(id);
-    await writeLedger(ledger);
+    for (const { deviceAssetId, assetId } of assets) links[deviceAssetId] = assetId;
+    await Promise.all([writeLedger(ledger), writeLinks(links)]);
     return deviceAssetIds.length;
   } catch {
     return 0;
@@ -238,6 +266,8 @@ export async function getStats(): Promise<BackupStats> {
 interface UploadOutcome {
   ok: boolean;
   duplicate: boolean;
+  /** The server photo it became, or already was. */
+  assetId?: string;
   error?: string;
 }
 
@@ -279,8 +309,8 @@ async function uploadAsset(
     });
 
     if (result.status >= 200 && result.status < 300) {
-      const body = JSON.parse(result.body) as { duplicate?: boolean };
-      return { ok: true, duplicate: body.duplicate === true };
+      const body = JSON.parse(result.body) as { duplicate?: boolean; asset?: { id?: string } };
+      return { ok: true, duplicate: body.duplicate === true, assetId: body.asset?.id };
     }
 
     let message = `Server returned ${result.status}`;
@@ -342,7 +372,7 @@ export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
   const blockedAtStart = await checkConditions();
   if (blockedAtStart) return { uploaded: 0, skipped: 0, failed: 0, remaining: 0, blocked: blockedAtStart };
 
-  const ledger = await readLedger();
+  const [ledger, links] = await Promise.all([readLedger(), readLinks()]);
   const assets = await listDeviceAssets(settings.includeVideos);
   const queue = assets.filter((asset) => !ledger.has(asset.id));
 
@@ -380,9 +410,10 @@ export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
       else uploaded++;
 
       ledger.add(asset.id);
+      if (outcome.assetId) links[asset.id] = outcome.assetId;
       // Persist as we go. Batching this would mean a killed background task
       // loses its record of work that genuinely completed.
-      await writeLedger(ledger);
+      await Promise.all([writeLedger(ledger), writeLinks(links)]);
     } else {
       failed++;
     }

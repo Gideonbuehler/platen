@@ -77,6 +77,27 @@ export interface Asset {
   exif: AssetExif | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * App-only, never sent by the server: this photo's file on this phone, when
+   * it has one. A photo that is only on the phone has an id of `local-…`.
+   */
+  local?: LocalCopy;
+}
+
+export interface LocalCopy {
+  /** The phone's media library id. */
+  id: string;
+  /** Readable file address, shown directly instead of downloading. */
+  uri: string;
+  /** False while it is only on the phone. */
+  backedUp: boolean;
+}
+
+/** What this phone has backed up: its own ids for the files, and what they became. */
+export interface DeviceAssetsResponse {
+  deviceAssetIds: string[];
+  /** Missing from servers older than the gallery. */
+  assets?: { deviceAssetId: string; assetId: string }[];
 }
 
 export interface Page<T> {

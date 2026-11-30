@@ -51,7 +51,10 @@ function RootNavigator() {
     // `segments[0]` is 'login' on the sign-in screen and '(tabs)' inside the
     // app, so a group never confuses the gate.
     const onLoginScreen = segments[0] === 'login';
-    if (!user && !onLoginScreen) router.replace('/login');
+    // A file opened from another app shows without signing in: it is on the
+    // phone, not the server.
+    const openingFile = (segments[0] as string | undefined) === 'open';
+    if (!user && !onLoginScreen && !openingFile) router.replace('/login');
     else if (user && onLoginScreen) router.replace('/');
   }, [user, loading, segments, router]);
 
@@ -92,6 +95,7 @@ function RootNavigator() {
         <Stack.Screen name="person/[id]" />
         <Stack.Screen name="people-suggestions" options={{ title: 'Same person?' }} />
         <Stack.Screen name="collection/[kind]" />
+        <Stack.Screen name="open" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen
           name="photo/[id]"
           options={{ title: '', headerTransparent: true, animation: 'fade' }}

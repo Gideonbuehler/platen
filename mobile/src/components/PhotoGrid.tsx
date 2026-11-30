@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -93,8 +94,13 @@ const Tile = memo(function Tile({
       style={{ width: size, height: size, marginRight: last ? 0 : GAP }}
     >
       <Image
-        source={mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt)}
-        onError={retryMediaAuth}
+        // The phone's own file when it has one: no download, and there offline.
+        source={
+          asset.local
+            ? { uri: asset.local.uri }
+            : mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt)
+        }
+        onError={asset.local ? undefined : retryMediaAuth}
         style={styles.tile}
         contentFit="cover"
         transition={120}
@@ -111,6 +117,12 @@ const Tile = memo(function Tile({
       )}
 
       {asset.isFavorite && <View style={styles.favouriteDot} />}
+
+      {asset.local && !asset.local.backedUp && (
+        <View style={styles.notBackedUp} accessibilityLabel="Not backed up yet">
+          <Ionicons name="cloud-offline-outline" size={12} color="#fff" />
+        </View>
+      )}
     </Pressable>
   );
 });
@@ -521,6 +533,14 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       backgroundColor: 'rgba(0,0,0,0.6)',
     },
     videoBadgeText: { fontSize: 10, color: '#fff', fontWeight: '600' },
+    notBackedUp: {
+      position: 'absolute',
+      right: 4,
+      top: 4,
+      padding: 3,
+      borderRadius: radius.full,
+      backgroundColor: 'rgba(0,0,0,0.55)',
+    },
     favouriteDot: {
       position: 'absolute',
       left: 5,

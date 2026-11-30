@@ -15,8 +15,12 @@ import { Image, type ImageSource } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import * as MediaLibrary from 'expo-media-library';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '../../src/lib/api';
+import { isLocalOnly, LOCAL_ID_PREFIX, localToAsset } from '../../src/lib/gallery';
+import { readLocalItem } from '../../src/lib/localLibrary';
+import { shareAsset } from '../../src/lib/shareMedia';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaQueryUrl, mediaSource } from '../../src/lib/mediaSource';
 import { ZoomableImage } from '../../src/components/ZoomableImage';
@@ -154,7 +158,13 @@ export default function PhotoScreen() {
     if (assets.length > 0) return;
     void (async () => {
       try {
-        setAssets([await api.asset(id)]);
+        if (id.startsWith(LOCAL_ID_PREFIX)) {
+          const item = await readLocalItem(id.slice(LOCAL_ID_PREFIX.length));
+          if (!item) throw new Error('This photo is no longer on the phone.');
+          setAssets([localToAsset(item, false)]);
+        } else {
+          setAssets([await api.asset(id)]);
+        }
         setIndex(0);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Could not load this photo.');
@@ -216,6 +226,47 @@ export default function PhotoScreen() {
     ]);
   }, [asset, assets.length, router]);
 
+  const [sharing, setSharing] = useState(false);
+  const share = useCallback(async () => {
+    if (!asset || sharing) return;
+    setSharing(true);
+    try {
+      await shareAsset(asset, auth);
+    } catch (err) {
+      Alert.alert('Could not share', err instanceof Error ? err.message : 'Unknown error');
+    } finally {
+      setSharing(false);
+    }
+  }, [asset, auth, sharing]);
+
+  /** A photo only on the phone: delete the phone's file. Nothing else has a copy. */
+  const confirmDeleteFromPhone = useCallback(() => {
+    const local = asset?.local;
+    if (!asset || !local) return;
+    Alert.alert('Delete from this phone?', 'It is not backed up, so it cannot be recovered.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            // Android may ask once more in its own words; that answer wins.
+            const deleted = await MediaLibrary.deleteAssetsAsync([local.id]);
+            if (!deleted) return;
+            setAssets((list) => {
+              const next = list.filter((item) => item.id !== asset.id);
+              if (next.length === 0) router.back();
+              return next;
+            });
+            setIndex((current) => Math.max(0, Math.min(current, assets.length - 2)));
+          } catch (err) {
+            Alert.alert('Could not delete', err instanceof Error ? err.message : 'Unknown error');
+          }
+        },
+      },
+    ]);
+  }, [asset, assets.length, router]);
+
   const getItemLayout = useCallback(
     (_: unknown, i: number) => ({ length: width, offset: width * i, index: i }),
     [width],
@@ -234,7 +285,7 @@ export default function PhotoScreen() {
     );
   }
 
-  if (!asset || !auth) {
+  if (!asset) {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={palette.accent} />
@@ -261,13 +312,17 @@ export default function PhotoScreen() {
         windowSize={3}
         maxToRenderPerBatch={3}
         renderItem={({ item, index: itemIndex }) => {
-          const preview = mediaSource(auth, `/assets/${item.id}/preview`, item.updatedAt);
+          // The phone's own file when it has one: full quality, no download.
+          const onPhone = item.local ? { uri: item.local.uri } : undefined;
+          const serverPreview = isLocalOnly(item)
+            ? undefined
+            : mediaSource(auth, `/assets/${item.id}/preview`, item.updatedAt);
 
           if (item.type === 'video') {
             return (
               <VideoPage
-                uri={mediaQueryUrl(auth, `/assets/${item.id}/original`) ?? ''}
-                poster={preview}
+                uri={item.local?.uri ?? mediaQueryUrl(auth, `/assets/${item.id}/original`) ?? ''}
+                poster={serverPreview ?? onPhone}
                 isActive={itemIndex === index}
                 width={width}
                 height={height}
@@ -277,14 +332,14 @@ export default function PhotoScreen() {
 
           return (
             <ZoomableImage
-              source={preview}
+              source={onPhone ?? serverPreview}
               width={width}
               height={height}
               active={itemIndex === index}
               recyclingKey={item.id}
               onTap={toggleChrome}
               onZoomedChange={setZoomed}
-              onError={retryMediaAuth}
+              onError={item.local ? undefined : retryMediaAuth}
             />
           );
         }}
@@ -316,20 +371,48 @@ export default function PhotoScreen() {
       >
         <Scrim from="bottom" opacity={0.7} />
 
-        <Action
-          icon={asset.isFavorite ? 'heart' : 'heart-outline'}
-          label="Favourite"
-          tint={asset.isFavorite ? palette.accent : '#fff'}
-          onPress={toggleFavourite}
-          palette={palette}
-        />
-        <Action
-          icon="information-circle-outline"
-          label="Info"
-          onPress={() => setInfoOpen(true)}
-          palette={palette}
-        />
-        <Action icon="trash-outline" label="Delete" onPress={confirmDelete} palette={palette} />
+        {isLocalOnly(asset) ? (
+          <>
+            <Action
+              icon={asset.local?.backedUp ? 'cloud-done-outline' : 'cloud-offline-outline'}
+              label={asset.local?.backedUp ? 'Backed up' : 'Not backed up'}
+              onPress={() => router.push('/backup')}
+              palette={palette}
+            />
+            <Action
+              icon={sharing ? 'hourglass-outline' : 'share-outline'}
+              label="Share"
+              onPress={share}
+              palette={palette}
+            />
+            {!asset.local?.backedUp && (
+              <Action icon="trash-outline" label="Delete" onPress={confirmDeleteFromPhone} palette={palette} />
+            )}
+          </>
+        ) : (
+          <>
+            <Action
+              icon={asset.isFavorite ? 'heart' : 'heart-outline'}
+              label="Favourite"
+              tint={asset.isFavorite ? palette.accent : '#fff'}
+              onPress={toggleFavourite}
+              palette={palette}
+            />
+            <Action
+              icon={sharing ? 'hourglass-outline' : 'share-outline'}
+              label="Share"
+              onPress={share}
+              palette={palette}
+            />
+            <Action
+              icon="information-circle-outline"
+              label="Info"
+              onPress={() => setInfoOpen(true)}
+              palette={palette}
+            />
+            <Action icon="trash-outline" label="Delete" onPress={confirmDelete} palette={palette} />
+          </>
+        )}
       </Animated.View>
 
       {/* ---- Info sheet ------------------------------------------------- */}
