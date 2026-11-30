@@ -161,10 +161,49 @@ async function writeLinks(links: Record<string, string>): Promise<void> {
 
 /** Records a photo the app uploaded itself (an edited copy), so backup does not send it again. */
 export async function rememberUpload(phoneId: string, assetId: string): Promise<void> {
+  await rememberUploads({ [phoneId]: assetId });
+}
+
+/** The same for several at once: one read and one write of the ledger. */
+async function rememberUploads(uploaded: Record<string, string>): Promise<void> {
   const [ledger, links] = await Promise.all([readLedger(), readLinks()]);
-  ledger.add(phoneId);
-  links[phoneId] = assetId;
+  for (const [phoneId, assetId] of Object.entries(uploaded)) {
+    ledger.add(phoneId);
+    links[phoneId] = assetId;
+  }
   await Promise.all([writeLedger(ledger), writeLinks(links)]);
+}
+
+/**
+ * Backs these phone photos up now, outside a backup run, whatever the backup
+ * settings say: favouriting a photo, or putting it in an album, needs its copy
+ * in Platen, and the person asked for that just now.
+ *
+ * Resolves phone id → Platen id for each one. Throws if one cannot be sent;
+ * the ones before it are still recorded.
+ */
+export async function backupNow(
+  phoneIds: string[],
+  onProgress?: (done: number, total: number) => void,
+): Promise<Record<string, string>> {
+  const [base, token, deviceId] = await Promise.all([getServerUrl(), getAccessToken(), getDeviceId()]);
+  if (!base || !token) throw new Error('Connect to your server to back these up first.');
+
+  const uploaded: Record<string, string> = {};
+  try {
+    for (const [index, phoneId] of phoneIds.entries()) {
+      const asset = await MediaLibrary.getAssetInfoAsync(phoneId);
+      const outcome = await uploadAsset(asset, base, token, deviceId);
+      if (!outcome.ok || !outcome.assetId) {
+        throw new Error(outcome.error ?? 'The server did not take the photo.');
+      }
+      uploaded[phoneId] = outcome.assetId;
+      onProgress?.(index + 1, phoneIds.length);
+    }
+  } finally {
+    if (Object.keys(uploaded).length > 0) await rememberUploads(uploaded);
+  }
+  return uploaded;
 }
 
 /**

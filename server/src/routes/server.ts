@@ -30,6 +30,7 @@ export async function serverRoutes(app: FastifyInstance): Promise<void> {
       apiVersion: API_VERSION,
       needsOnboarding: (row?.count ?? 0) === 0,
       allowRegistration: config.ALLOW_REGISTRATION,
+      publicUrl: config.PUBLIC_URL,
       features: { ml: config.ENABLE_ML, video: true, sharing: true },
     } satisfies ServerInfo;
   });

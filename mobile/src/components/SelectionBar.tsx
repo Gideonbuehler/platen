@@ -3,42 +3,44 @@ import { ActivityIndicator, StyleSheet, Text } from 'react-native';
 import Reanimated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
-import { getGalleryLinks } from '../lib/backup';
 import { confirmAndDelete } from '../lib/deleteMedia';
-import { deleteTargets } from '../lib/deletePlan';
 import { showAlert, showError, showToast } from '../lib/dialog';
 import { isLocalOnly } from '../lib/gallery';
 import { announceChange } from '../lib/galleryChanges';
 import { useMediaAuth } from '../lib/mediaAuth';
+import { duration } from '../lib/motion';
+import { ensureInPlaten } from '../lib/platenCopies';
 import { useSession } from '../lib/session';
 import { shareAssets } from '../lib/shareMedia';
 import { fontSize, radius, spacing } from '../lib/theme';
 import type { Asset } from '../types';
 import { AlbumPicker } from './AlbumPicker';
 import { PressableScale } from './PressableScale';
-import { duration } from '../lib/motion';
 
-type Busy = 'share' | 'favourite' | null;
+type Busy = 'share' | 'favourite' | 'album' | 'unalbum' | null;
 
-/** Platen's copies of these photos, including phone photos whose server copy is known. */
-async function platenIds(assets: Asset[]): Promise<{ ids: string[]; missing: number }> {
-  const { links, backedUp } = await getGalleryLinks();
-  const targets = deleteTargets(assets, links, backedUp);
-  const ids = targets.flatMap((target) => (target.serverId ? [target.serverId] : []));
-  return { ids, missing: targets.length - ids.length };
-}
+const items = (count: number) => (count === 1 ? '1 item' : `${count} items`);
+
+/** Says so when photos only on the phone have to be backed up before the rest can happen. */
+const backingUp = (count: number) => showToast(`Backing up ${items(count)} first…`, { icon: 'cloud-upload-outline' });
 
 /**
- * What can be done with the photos selected in a grid. Floats above the tab
- * bar, where the photo viewer's actions would be.
+ * What can be done with the photos selected in a grid. Sits where the tab bar
+ * was, which fades away while selecting.
+ *
+ * Favourites and albums live in Platen; photos only on the phone are backed
+ * up first, there and then, rather than turned away.
  */
 export function SelectionBar({
   selected,
   bottom,
+  album,
   onClose,
 }: {
   selected: Asset[];
   bottom: number;
+  /** In an album the person can change: offers taking photos out of it. */
+  album?: { id: string; name: string; onRemoved: (ids: string[]) => void };
   onClose: () => void;
 }) {
   const { palette } = useSession();
@@ -47,8 +49,7 @@ export function SelectionBar({
   const [busy, setBusy] = useState<Busy>(null);
   const [albumIds, setAlbumIds] = useState<string[] | null>(null);
 
-  const onlyOnPhone = selected.every(isLocalOnly);
-  const allFavourite = selected.length > 0 && selected.every((asset) => isLocalOnly(asset) || asset.isFavorite);
+  const allFavourite = selected.length > 0 && selected.every((asset) => asset.isFavorite);
 
   const share = async () => {
     setBusy('share');
@@ -65,11 +66,11 @@ export function SelectionBar({
     const value = !allFavourite;
     setBusy('favourite');
     try {
-      const { ids } = await platenIds(selected);
+      const { ids, replacements } = await ensureInPlaten(selected, backingUp);
       for (let start = 0; start < ids.length; start += 6) {
         await Promise.all(ids.slice(start, start + 6).map((id) => api.updateAsset(id, { isFavorite: value })));
       }
-      announceChange({ favourite: { ids, value } });
+      announceChange({ replace: replacements, favourite: { ids, value } });
       showToast(value ? 'Added to favourites' : 'Removed from favourites', { icon: value ? 'heart' : 'heart-outline' });
     } catch (err) {
       showError('Could not update favourites', err);
@@ -79,26 +80,46 @@ export function SelectionBar({
   };
 
   const addToAlbum = async () => {
-    const { ids, missing } = await platenIds(selected);
-    if (ids.length === 0) {
-      showAlert('Not backed up yet', 'Albums are in Platen, so these can go in one once they are backed up.', undefined, {
-        icon: 'cloud-offline-outline',
-      });
-      return;
+    setBusy('album');
+    try {
+      const { ids, replacements } = await ensureInPlaten(selected, backingUp);
+      announceChange({ replace: replacements });
+      setAlbumIds(ids);
+    } catch (err) {
+      showError('Could not back them up', err);
+    } finally {
+      setBusy(null);
     }
-    if (missing > 0) {
-      showAlert(
-        `${missing} not backed up yet`,
-        `Albums are in Platen, so ${missing === 1 ? 'that one is' : 'those are'} left out.`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Continue', onPress: () => setAlbumIds(ids) },
-        ],
-        { icon: 'cloud-offline-outline' },
-      );
-      return;
-    }
-    setAlbumIds(ids);
+  };
+
+  const removeFromAlbum = () => {
+    if (!album) return;
+    // Only Platen's photos can be in an album; nothing here is phone-only.
+    const ids = selected.filter((asset) => !isLocalOnly(asset)).map((asset) => asset.id);
+    showAlert(
+      `Remove ${items(ids.length)} from ${album.name}?`,
+      'They stay in your library.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          onPress: async () => {
+            setBusy('unalbum');
+            try {
+              await api.removeFromAlbum(album.id, ids);
+              album.onRemoved(ids);
+              onClose();
+              showToast(`Removed from ${album.name}`, { tone: 'success' });
+            } catch (err) {
+              showError('Could not remove them', err);
+            } finally {
+              setBusy(null);
+            }
+          },
+        },
+      ],
+      { icon: 'remove-circle-outline' },
+    );
   };
 
   const remove = () =>
@@ -122,18 +143,34 @@ export function SelectionBar({
         </Text>
 
         <BarButton icon="share-outline" label="Share" busy={busy === 'share'} onPress={share} styles={styles} palette={palette} />
-        {!onlyOnPhone && (
+        <BarButton
+          icon={allFavourite ? 'heart' : 'heart-outline'}
+          label={allFavourite ? 'Remove from favourites' : 'Favourite'}
+          busy={busy === 'favourite'}
+          onPress={favourite}
+          styles={styles}
+          palette={palette}
+          tint={allFavourite ? palette.accent : undefined}
+        />
+        {album ? (
           <BarButton
-            icon={allFavourite ? 'heart' : 'heart-outline'}
-            label={allFavourite ? 'Remove from favourites' : 'Favourite'}
-            busy={busy === 'favourite'}
-            onPress={favourite}
+            icon="remove-circle-outline"
+            label={`Remove from ${album.name}`}
+            busy={busy === 'unalbum'}
+            onPress={removeFromAlbum}
             styles={styles}
             palette={palette}
-            tint={allFavourite ? palette.accent : undefined}
+          />
+        ) : (
+          <BarButton
+            icon="albums-outline"
+            label="Add to album"
+            busy={busy === 'album'}
+            onPress={addToAlbum}
+            styles={styles}
+            palette={palette}
           />
         )}
-        <BarButton icon="albums-outline" label="Add to album" onPress={addToAlbum} styles={styles} palette={palette} />
         <BarButton icon="trash-outline" label="Delete" onPress={remove} styles={styles} palette={palette} />
       </Reanimated.View>
 

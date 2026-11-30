@@ -80,6 +80,8 @@ export interface PhotoGridProps {
   bottomSpace?: number;
   /** Long-press to select is on unless a screen turns it off. */
   selectable?: boolean;
+  /** Showing an album the person can change: selecting offers taking photos out of it. */
+  album?: { id: string; name: string; onRemoved: (ids: string[]) => void };
 }
 
 type Styles = ReturnType<typeof makeStyles>;
@@ -205,6 +207,7 @@ export function PhotoGrid({
   groupByDate = true,
   bottomSpace = 0,
   selectable = true,
+  album,
 }: PhotoGridProps) {
   const { palette } = useSession();
   const router = useRouter();
@@ -226,6 +229,7 @@ export function PhotoGrid({
     removed: new Set<string>(),
     leftPhone: new Set<string>(),
     favourite: new Map<string, boolean>(),
+    replace: new Map<string, Asset>(),
   }));
   useEffect(
     () =>
@@ -235,18 +239,28 @@ export function PhotoGrid({
             removed: new Set(current.removed),
             leftPhone: new Set(current.leftPhone),
             favourite: new Map(current.favourite),
+            replace: new Map(current.replace),
           };
           change.removed?.forEach((id) => next.removed.add(id));
           change.leftPhone?.forEach((id) => next.leftPhone.add(id));
           change.favourite?.ids.forEach((id) => next.favourite.set(id, change.favourite!.value));
+          Object.entries(change.replace ?? {}).forEach(([id, asset]) => next.replace.set(id, asset));
           return next;
         }),
       ),
     [],
   );
   const shown = useMemo(() => {
-    if (changes.removed.size === 0 && changes.leftPhone.size === 0 && changes.favourite.size === 0) return assets;
+    if (
+      changes.removed.size === 0 &&
+      changes.leftPhone.size === 0 &&
+      changes.favourite.size === 0 &&
+      changes.replace.size === 0
+    ) {
+      return assets;
+    }
     return assets
+      .map((asset) => changes.replace.get(asset.id) ?? asset)
       .filter((asset) => !changes.removed.has(asset.id))
       .map((asset) => {
         const favourite = changes.favourite.get(asset.id);
@@ -799,6 +813,7 @@ export function PhotoGrid({
 
       {selecting && (
         <SelectionBar
+          album={album}
           selected={selectedAssets}
           bottom={bottomSpace > 0 ? tabBarBottom : insets.bottom + spacing.md}
           onClose={clearSelection}

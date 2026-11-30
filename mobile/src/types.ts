@@ -39,6 +39,8 @@ export interface ServerInfo {
   apiVersion: number;
   needsOnboarding: boolean;
   allowRegistration: boolean;
+  /** Missing from servers older than share links on the phone. */
+  publicUrl?: string;
   features: { ml: boolean; video: boolean; sharing: boolean };
 }
 
@@ -104,6 +106,19 @@ export interface Page<T> {
   items: T[];
   nextCursor: string | null;
   total?: number;
+}
+
+/** A public link to an album or photo; its address is {public URL}/s/{key}. */
+export interface ShareLink {
+  id: string;
+  key: string;
+  albumId: string | null;
+  assetId: string | null;
+  hasPassword: boolean;
+  allowDownload: boolean;
+  expiresAt: string | null;
+  viewCount: number;
+  createdAt: string;
 }
 
 export interface Album {

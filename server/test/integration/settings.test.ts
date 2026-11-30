@@ -138,3 +138,12 @@ describe('server settings', () => {
     await h.sql`DELETE FROM server_settings`;
   });
 });
+
+describe('the public address', () => {
+  it('is told to apps, so share links work away from home', async () => {
+    assert.equal((await patch({ PUBLIC_URL: 'https://photos.example.com' })).statusCode, 200);
+    const info = await h.app.inject({ method: 'GET', url: '/api/server/info' });
+    assert.equal(info.json().publicUrl, 'https://photos.example.com');
+    await patch({ PUBLIC_URL: null });
+  });
+});
