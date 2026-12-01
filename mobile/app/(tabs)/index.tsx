@@ -9,6 +9,8 @@ import { applyPhotoFilter, PHOTO_FILTERS, type PhotoFilter } from '../../src/lib
 import type { DayCount } from '../../src/lib/gridRows';
 import { canReadLibrary, loadSavedTimeline, readLocalLibrary, saveTimeline } from '../../src/lib/localLibrary';
 import { useSession } from '../../src/lib/session';
+import { announceStacksChanged, onStacksChanged, useStacking } from '../../src/lib/stacking';
+import type { Stack } from '../../src/lib/stackPlan';
 import { warmThumbnails } from '../../src/lib/thumbnailCache';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Asset } from '../../src/types';
@@ -200,6 +202,7 @@ export default function TimelineScreen() {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
+    announceStacksChanged();
     await Promise.all([load(true), readPhone(false), syncLedgerFromServer()]);
     setLinks(await getGalleryLinks());
     setRefreshing(false);
@@ -227,6 +230,24 @@ export default function TimelineScreen() {
   );
 
   // The chips above the grid narrow what is loaded, so switching is instant.
+  // Lookalikes shown as one photo each, when stacking is on (Settings).
+  const stacking = useStacking();
+  const [stacks, setStacks] = useState<Stack[] | null>(null);
+  const loadStacks = useCallback(() => {
+    if (!stacking || !online) {
+      setStacks(null);
+      return;
+    }
+    api.stacks().then(
+      (response) => setStacks(response.available ? response.stacks : null),
+      () => {},
+    );
+  }, [stacking, online]);
+  useEffect(() => {
+    loadStacks();
+    return onStacksChanged(loadStacks);
+  }, [loadStacks]);
+
   const [filter, setFilter] = useState<PhotoFilter>('all');
   const shown = useMemo(() => applyPhotoFilter(assets, filter), [assets, filter]);
   const filterInfo = PHOTO_FILTERS.find((item) => item.key === filter)!;
@@ -272,6 +293,7 @@ export default function TimelineScreen() {
         assets={shown}
         // Only for the whole timeline while it fills; a filter shows part of it.
         expectedDays={filter === 'all' && cursor !== null ? days : null}
+        stacks={filter === 'all' ? stacks : null}
         loading={loading}
         refreshing={refreshing}
         onRefresh={onRefresh}

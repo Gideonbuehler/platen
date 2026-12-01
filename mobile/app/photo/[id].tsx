@@ -33,7 +33,8 @@ import {
   type DismissHandlers,
   type InfoHandlers,
 } from '../../src/components/ZoomableImage';
-import { getViewerAssets, indexOfAsset } from '../../src/lib/viewer';
+import { announceStacksChanged } from '../../src/lib/stacking';
+import { getViewerAssets, indexOfAsset, stackOf } from '../../src/lib/viewer';
 import { Scrim } from '../../src/components/Scrim';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
@@ -312,6 +313,24 @@ export default function PhotoScreen() {
   }, [id, from, assets.length, router]);
 
   const asset = assets[index];
+
+  // --- stacks: lookalikes the grid showed as one photo -----------------------
+  // The viewer pages through a stack's photos one after another; a pill says
+  // where in it you are, and takes the whole stack apart on request.
+  const [unstacked, setUnstacked] = useState<Set<string>>(() => new Set());
+  const stack = asset && !unstacked.has(asset.id) ? stackOf(asset.id) : null;
+  const unstack = useCallback(async () => {
+    if (!stack) return;
+    try {
+      await api.unstack(stack);
+      haptic('tick');
+      setUnstacked((current) => new Set([...current, ...stack]));
+      announceStacksChanged();
+      showToast('These photos show on their own now', { tone: 'success', icon: 'layers-outline' });
+    } catch (err) {
+      showError('Could not unstack them', err);
+    }
+  }, [stack]);
 
   // --- opening: the photo grows out of its tile ---------------------------
   const openStarted = useRef(false);
@@ -677,6 +696,21 @@ export default function PhotoScreen() {
           <Ionicons name="chevron-back" size={26} color="#fff" />
         </PressableScale>
 
+        {stack && asset && (
+          <PressableScale
+            style={styles.stackPill}
+            onPress={() => void unstack()}
+            accessibilityLabel={`Photo ${stack.indexOf(asset.id) + 1} of ${stack.length} in a stack of lookalikes. Tap to unstack.`}
+          >
+            <Ionicons name="layers-outline" size={14} color="#fff" />
+            <Text style={styles.stackPillText}>
+              {stack.indexOf(asset.id) + 1} of {stack.length}
+            </Text>
+            <View style={styles.stackPillDivider} />
+            <Text style={styles.stackPillText}>Unstack</Text>
+          </PressableScale>
+        )}
+
         {assets.length > 1 && (
           <Text style={styles.counter}>
             {index + 1} / {assets.length}
@@ -990,6 +1024,19 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       paddingBottom: spacing.lg,
     },
     iconButton: { padding: spacing.xs },
+    stackPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      height: 30,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.full,
+      backgroundColor: 'rgba(22,22,26,0.7)',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: 'rgba(255,255,255,0.14)',
+    },
+    stackPillText: { color: '#fff', fontSize: fontSize.xs, fontWeight: '600' },
+    stackPillDivider: { width: StyleSheet.hairlineWidth, height: 14, backgroundColor: 'rgba(255,255,255,0.4)' },
     counter: {
       color: 'rgba(255,255,255,0.9)',
       fontSize: fontSize.sm,
