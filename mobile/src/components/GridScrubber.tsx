@@ -13,6 +13,7 @@ import Reanimated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { duration, easeOut } from '../lib/motion';
+import { handleOffset, scrollForTouch } from '../lib/scrubber';
 import { useSession } from '../lib/session';
 import { fontSize, radius, spacing } from '../lib/theme';
 
@@ -29,7 +30,10 @@ import { fontSize, radius, spacing } from '../lib/theme';
  * date in the bubble comes from React, a few times a second.
  */
 
-const HANDLE_HEIGHT = 44;
+const HANDLE_HEIGHT = 40;
+/** Thin at rest, like the system's own scrollbar; a little wider while held. */
+const HANDLE_WIDTH = 4;
+const HANDLE_WIDTH_HELD = 7;
 const HIDE_AFTER_MS = 1500;
 const EDGE = 4;
 /** How often the date bubble is updated while dragging. */
@@ -101,9 +105,7 @@ export function GridScrubber({
   const pan = useMemo(() => {
     const scrub = (y: number) => {
       'worklet';
-      const travel = Math.max(1, trackHeight.value - HANDLE_HEIGHT);
-      const fraction = Math.min(1, Math.max(0, (y - HANDLE_HEIGHT / 2) / travel));
-      const offset = fraction * max.value;
+      const offset = scrollForTouch(y, trackHeight.value, HANDLE_HEIGHT, max.value);
       dragOffset.value = offset;
       scrollTo(listRef, 0, offset, false);
       const now = Date.now();
@@ -141,23 +143,22 @@ export function GridScrubber({
   }, [dragOffset, dragging, lastLabel, listRef, max, shown, touchable, trackHeight, updateLabel]);
 
   const trackStyle = useAnimatedStyle(() => ({ opacity: shown.value }));
-  const handleTop = () => {
-    'worklet';
-    const travel = Math.max(1, trackHeight.value - HANDLE_HEIGHT);
-    const offset = dragging.value ? dragOffset.value : scrollY.value;
-    const fraction = max.value > 0 ? Math.min(1, Math.max(0, offset / max.value)) : 0;
-    return fraction * travel;
-  };
-  const handleStyle = useAnimatedStyle(() => ({
-    top: handleTop(),
-    width: withTiming(dragging.value ? 12 : 8, { duration: duration.quick }),
-    backgroundColor: dragging.value ? palette.accent : palette.textSecondary,
-    opacity: dragging.value ? 1 : 0.85,
-  }));
-  const bubbleStyle = useAnimatedStyle(() => ({
-    top: Math.max(0, handleTop() + HANDLE_HEIGHT / 2 - 18),
-    opacity: dragging.value,
-  }));
+  // Every shared value is read right here, not in a helper: that is how
+  // Reanimated knows to redraw these styles as the grid scrolls.
+  const handleStyle = useAnimatedStyle(() => {
+    const held = dragging.value === 1;
+    return {
+      top: handleOffset(trackHeight.value, HANDLE_HEIGHT, held ? dragOffset.value : scrollY.value, max.value),
+      width: withTiming(held ? HANDLE_WIDTH_HELD : HANDLE_WIDTH, { duration: duration.quick }),
+      backgroundColor: held ? palette.accent : palette.textSecondary,
+      opacity: held ? 1 : 0.7,
+    };
+  });
+  const bubbleStyle = useAnimatedStyle(() => {
+    const held = dragging.value === 1;
+    const top = handleOffset(trackHeight.value, HANDLE_HEIGHT, held ? dragOffset.value : scrollY.value, max.value);
+    return { top: Math.max(0, top + HANDLE_HEIGHT / 2 - 18), opacity: dragging.value };
+  });
 
   return (
     <Reanimated.View
