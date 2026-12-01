@@ -6,8 +6,10 @@ import {
   dismissProgress,
   dismissScale,
   draggedRect,
+  infoProgress,
   MAX_SCALE,
   shouldDismiss,
+  shouldOpenInfo,
   zoomAbout,
 } from './zoomMath';
 
@@ -65,5 +67,21 @@ describe('swiping down to close', () => {
     assert.deepEqual(draggedRect(rest, 400, 800, 10, 100, 0.5), { x: 110, y: 425, width: 200, height: 150 });
     // At rest it is where it was.
     assert.deepEqual(draggedRect(rest, 400, 800, 0, 0, 1), rest);
+  });
+});
+
+describe('swiping up for the info panel', () => {
+  it('follows the finger up from closed, and down from open', () => {
+    assert.equal(infoProgress(0, -200, 400), 0.5);
+    assert.equal(infoProgress(1, 100, 400), 0.75);
+    assert.equal(infoProgress(0, 50, 400), 0, 'down from closed stays closed');
+    assert.equal(infoProgress(1, -100, 400), 1, 'up from open stays open');
+  });
+
+  it('opens on a flick up or most of the way, closes on a flick down', () => {
+    assert.equal(shouldOpenInfo(0.2, -900), true);
+    assert.equal(shouldOpenInfo(0.9, 900), false);
+    assert.equal(shouldOpenInfo(0.6, 0), true);
+    assert.equal(shouldOpenInfo(0.3, 0), false);
   });
 });

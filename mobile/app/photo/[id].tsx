@@ -27,7 +27,12 @@ import { confirmAndDelete, type DeleteOutcome } from '../../src/lib/deleteMedia'
 import { announceChange } from '../../src/lib/galleryChanges';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaQueryUrl, mediaSource } from '../../src/lib/mediaSource';
-import { ZoomableImage, type DismissHandlers } from '../../src/components/ZoomableImage';
+import {
+  INFO_SPRING,
+  ZoomableImage,
+  type DismissHandlers,
+  type InfoHandlers,
+} from '../../src/components/ZoomableImage';
 import { getViewerAssets, indexOfAsset } from '../../src/lib/viewer';
 import { Scrim } from '../../src/components/Scrim';
 import { useSession } from '../../src/lib/session';
@@ -37,9 +42,19 @@ import { showError, showToast } from '../../src/lib/dialog';
 import { ensureInPlaten } from '../../src/lib/platenCopies';
 import { PressableScale } from '../../src/components/PressableScale';
 import { canTrimVideo, haptic } from '../../src/lib/nativeMedia';
-import Reanimated, { FadeIn, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Reanimated, {
+  FadeIn,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import {
   aspectOf,
+  CLOSE_EASING,
+  CLOSE_MS,
   fitRect,
   locateTile,
   setHiddenTile,
@@ -136,7 +151,7 @@ export default function PhotoScreen() {
   const { palette } = useSession();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const styles = makeStyles(palette);
+  const styles = stylesFor(palette);
 
   const { width, height } = Dimensions.get('window');
 
@@ -164,7 +179,6 @@ export default function PhotoScreen() {
   const [chromeVisible, setChromeVisible] = useState(true);
   // While a photo is zoomed in, a drag pans it instead of paging.
   const [zoomed, setZoomed] = useState(false);
-  const toggleChrome = useCallback(() => setChromeVisible((v) => !v), []);
   const [infoOpen, setInfoOpen] = useState(false);
 
   /**
@@ -176,9 +190,67 @@ export default function PhotoScreen() {
   const backdropStyle = useAnimatedStyle(() => ({ opacity: 1 - dismissProgress.value }));
   const [swiping, setSwiping] = useState(false);
   const chromeBeforeSwipe = useRef(true);
+  // Closing: the moving photo has taken over from this screen's own.
+  const [handedOff, setHandedOff] = useState(false);
 
   const chrome = useRef(new Animated.Value(1)).current;
-  const sheet = useRef(new Animated.Value(0)).current;
+
+  /**
+   * The info panel, swiped up from the photo (or opened from Info) and down
+   * again. Its position lives on the UI thread and follows the finger; React
+   * only hears when it has settled open or closed. It stays mounted, so
+   * opening it does not first build it.
+   */
+  const infoShown = useSharedValue(0);
+  const infoHeight = useSharedValue(420);
+  const infoOpenRef = useRef(false);
+  infoOpenRef.current = infoOpen;
+  const openInfo = useCallback(() => {
+    setInfoOpen(true);
+    infoShown.value = withSpring(1, INFO_SPRING);
+  }, [infoShown]);
+  const closeInfo = useCallback(() => {
+    infoShown.value = withTiming(0, { duration: 220 }, (finished) => {
+      if (finished) runOnJS(setInfoOpen)(false);
+    });
+  }, [infoShown]);
+  const info = useMemo<InfoHandlers>(
+    () => ({
+      progress: infoShown,
+      height: infoHeight,
+      onOpen: () => setInfoOpen(true),
+      onClose: () => setInfoOpen(false),
+    }),
+    [infoShown, infoHeight],
+  );
+  // A tap on the photo puts the panel away first; otherwise it shows or hides the controls.
+  const onTapPhoto = useCallback(() => {
+    if (infoOpenRef.current) closeInfo();
+    else setChromeVisible((visible) => !visible);
+  }, [closeInfo]);
+
+  const sheetStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: (1 - infoShown.value) * (infoHeight.value + 40) }],
+  }));
+  const scrimStyle = useAnimatedStyle(() => ({ opacity: infoShown.value }));
+  // The photo lifts as the panel rises, so it stays in view above it.
+  const liftStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -infoShown.value * infoHeight.value * 0.45 }],
+  }));
+  const sheetDrag = Gesture.Pan()
+    .activeOffsetY(8)
+    .onUpdate((event) => {
+      infoShown.value = Math.min(1, Math.max(0, 1 - event.translationY / Math.max(1, infoHeight.value)));
+    })
+    .onEnd((event) => {
+      if (event.velocityY > 500 || infoShown.value < 0.6) {
+        infoShown.value = withTiming(0, { duration: 200 }, (finished) => {
+          if (finished) runOnJS(setInfoOpen)(false);
+        });
+      } else {
+        infoShown.value = withSpring(1, INFO_SPRING);
+      }
+    });
 
   useEffect(() => {
     Animated.timing(chrome, {
@@ -188,13 +260,6 @@ export default function PhotoScreen() {
     }).start();
   }, [chromeVisible, chrome]);
 
-  useEffect(() => {
-    Animated.timing(sheet, {
-      toValue: infoOpen ? 1 : 0,
-      duration: 220,
-      useNativeDriver: true,
-    }).start();
-  }, [infoOpen, sheet]);
 
   useEffect(() => {
     if (assets.length > 0) return;
@@ -252,15 +317,29 @@ export default function PhotoScreen() {
     const source = current.local
       ? { uri: current.local.uri }
       : mediaSource(auth, `/assets/${current.id}/preview`, current.updatedAt);
+    // This screen stays while the photo shrinks, see-through: once the moving
+    // copy is drawn over it, its own photo hides and its backdrop fades in
+    // step, and it goes when the photo has landed, by which time it shows
+    // nothing. Leaving earlier swapped what was on screen mid-move.
+    let gone = false;
+    const leave = () => {
+      if (gone) return;
+      gone = true;
+      router.back();
+    };
+    setChromeVisible(false);
     zoomClose({
       source: source ?? { uri: '' },
       from,
       to,
-      backdrop: 1 - dismissProgress.value,
-      onDone: () => {},
+      onShown: () => {
+        setHandedOff(true);
+        dismissProgress.value = withTiming(1, { duration: CLOSE_MS, easing: CLOSE_EASING });
+      },
+      onDone: leave,
     });
-    // A frame for the moving photo to be drawn over this screen before it goes.
-    requestAnimationFrame(() => requestAnimationFrame(() => router.back()));
+    // Should the overlay never answer, do not strand the viewer.
+    setTimeout(leave, CLOSE_MS + 1000);
   }, [assets, index, auth, router, dismissProgress]);
 
   const dismiss = useMemo(
@@ -290,14 +369,14 @@ export default function PhotoScreen() {
     useCallback(() => {
       const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
         if (infoOpen) {
-          setInfoOpen(false);
+          closeInfo();
           return true;
         }
         void close();
         return true;
       });
       return () => subscription.remove();
-    }, [close, infoOpen]),
+    }, [close, infoOpen, closeInfo]),
   );
 
   // Which photo is current, once a swipe has settled. Updating it part way
@@ -422,18 +501,15 @@ export default function PhotoScreen() {
         width={width}
         height={height}
         auth={auth}
-        onTap={toggleChrome}
+        onTap={onTapPhoto}
         onZoomedChange={setZoomed}
         dismiss={itemIndex === index ? dismiss : undefined}
+        info={itemIndex === index ? info : undefined}
       />
     ),
-    [index, width, height, auth, toggleChrome, dismiss],
+    [index, width, height, auth, onTapPhoto, dismiss, info],
   );
 
-  const wallClock = useMemo(
-    () => (asset ? captureWallClock(asset.takenAt, asset.takenAtOffset) : null),
-    [asset],
-  );
 
   if (error) {
     return (
@@ -460,28 +536,30 @@ export default function PhotoScreen() {
       {/* A little wider than the screen: each page carries a strip of black
           after it, so two photos never touch mid-swipe, and the strip of the
           current page sits just off the right edge. */}
-      <FlatList
-        style={{ width: pageWidth }}
-        data={assets}
-        keyExtractor={(item) => item.id}
-        horizontal
-        pagingEnabled
-        decelerationRate="fast"
-        scrollEnabled={!zoomed && !swiping}
-        showsHorizontalScrollIndicator={false}
-        initialScrollIndex={index}
-        getItemLayout={getItemLayout}
-        onMomentumScrollEnd={onSettled}
-        // Let go exactly on a page, nothing moves on and no momentum ends.
-        onScrollEndDrag={(event) => {
-          if (Math.abs(event.nativeEvent.velocity?.x ?? 1) < 0.01) onSettled(event);
-        }}
-        extraData={index}
-        windowSize={3}
-        maxToRenderPerBatch={3}
-        initialNumToRender={1}
-        renderItem={renderPage}
-      />
+      <Reanimated.View style={liftStyle}>
+        <FlatList
+          style={{ width: pageWidth, opacity: handedOff ? 0 : 1 }}
+          data={assets}
+          keyExtractor={(item) => item.id}
+          horizontal
+          pagingEnabled
+          decelerationRate="fast"
+          scrollEnabled={!zoomed && !swiping}
+          showsHorizontalScrollIndicator={false}
+          initialScrollIndex={index}
+          getItemLayout={getItemLayout}
+          onMomentumScrollEnd={onSettled}
+          // Let go exactly on a page, nothing moves on and no momentum ends.
+          onScrollEndDrag={(event) => {
+            if (Math.abs(event.nativeEvent.velocity?.x ?? 1) < 0.01) onSettled(event);
+          }}
+          extraData={index}
+          windowSize={3}
+          maxToRenderPerBatch={3}
+          initialNumToRender={1}
+          renderItem={renderPage}
+        />
+      </Reanimated.View>
 
       {/* ---- Top chrome ------------------------------------------------ */}
       <Animated.View
@@ -563,7 +641,7 @@ export default function PhotoScreen() {
             <Action
               icon="information-circle-outline"
               label="Info"
-              onPress={() => setInfoOpen(true)}
+              onPress={openInfo}
               palette={palette}
             />
             <Action icon="trash-outline" label="Delete" onPress={confirmDelete} palette={palette} />
@@ -571,92 +649,25 @@ export default function PhotoScreen() {
         )}
       </Animated.View>
 
-      {/* ---- Info sheet ------------------------------------------------- */}
-      {infoOpen && (
-        <>
-          <Animated.View style={[styles.scrim, { opacity: sheet }]}>
-            <Pressable style={StyleSheet.absoluteFill} onPress={() => setInfoOpen(false)} />
-          </Animated.View>
-
-          <Animated.View
-            style={[
-              styles.sheet,
-              {
-                paddingBottom: insets.bottom + spacing.lg,
-                transform: [
-                  { translateY: sheet.interpolate({ inputRange: [0, 1], outputRange: [400, 0] }) },
-                ],
-              },
-            ]}
-          >
+      {/* ---- Info panel ------------------------------------------------ */}
+      <Reanimated.View style={[styles.scrim, scrimStyle]} pointerEvents={infoOpen ? 'auto' : 'none'}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={closeInfo} accessibilityLabel="Close info" />
+      </Reanimated.View>
+      <Reanimated.View
+        style={[styles.sheet, { paddingBottom: insets.bottom + spacing.lg }, sheetStyle]}
+        onLayout={(event) => {
+          infoHeight.value = event.nativeEvent.layout.height;
+        }}
+        pointerEvents={infoOpen ? 'auto' : 'none'}
+      >
+        {/* The top of the panel is its handle: drag it down to put it away. */}
+        <GestureDetector gesture={sheetDrag}>
+          <View style={styles.grabArea} collapsable={false}>
             <View style={styles.grabber} />
-
-            <ScrollView contentContainerStyle={styles.sheetContent}>
-              <Text style={styles.sheetTitle} numberOfLines={1}>
-                {asset.originalFilename}
-              </Text>
-
-              {wallClock && (
-                <Text style={styles.sheetDate}>
-                  {wallClock.toLocaleDateString(undefined, {
-                    weekday: 'long',
-                    day: 'numeric',
-                    month: 'long',
-                    year: 'numeric',
-                    timeZone: 'UTC',
-                  })}
-                </Text>
-              )}
-
-              {(asset.exif?.fNumber || asset.exif?.iso || asset.exif?.focalLength) && (
-                <View style={styles.chips}>
-                  {asset.exif.fNumber ? (
-                    <Text style={styles.chip}>ƒ/{asset.exif.fNumber}</Text>
-                  ) : null}
-                  {asset.exif.exposureTime ? (
-                    <Text style={styles.chip}>{asset.exif.exposureTime}s</Text>
-                  ) : null}
-                  {asset.exif.iso ? <Text style={styles.chip}>ISO {asset.exif.iso}</Text> : null}
-                  {asset.exif.focalLength ? (
-                    <Text style={styles.chip}>{Math.round(asset.exif.focalLength)}mm</Text>
-                  ) : null}
-                </View>
-              )}
-
-              <View style={styles.divider} />
-
-              {asset.exif?.make && (
-                <Detail
-                  icon="camera-outline"
-                  primary={`${asset.exif.make} ${asset.exif.model ?? ''}`.trim()}
-                  secondary={asset.exif.lens ?? undefined}
-                  palette={palette}
-                />
-              )}
-
-              <Detail
-                icon="document-outline"
-                primary={formatBytes(asset.fileSize)}
-                secondary={
-                  asset.width && asset.height ? `${asset.width} × ${asset.height}` : undefined
-                }
-                palette={palette}
-              />
-
-              {asset.exif?.latitude != null && asset.exif?.longitude != null && (
-                <Detail
-                  icon="location-outline"
-                  primary={
-                    [asset.exif.city, asset.exif.country].filter(Boolean).join(', ') || 'Location'
-                  }
-                  secondary={`${asset.exif.latitude.toFixed(4)}, ${asset.exif.longitude.toFixed(4)}`}
-                  palette={palette}
-                />
-              )}
-            </ScrollView>
-          </Animated.View>
-        </>
-      )}
+          </View>
+        </GestureDetector>
+        <InfoContent asset={asset} palette={palette} />
+      </Reanimated.View>
     </Reanimated.View>
   );
 }
@@ -677,6 +688,7 @@ const ViewerPage = memo(function ViewerPage({
   onTap,
   onZoomedChange,
   dismiss,
+  info,
 }: {
   item: Asset;
   active: boolean;
@@ -686,6 +698,7 @@ const ViewerPage = memo(function ViewerPage({
   onTap: () => void;
   onZoomedChange: (zoomed: boolean) => void;
   dismiss: DismissHandlers | undefined;
+  info: InfoHandlers | undefined;
 }) {
   // The phone's own file when it has one: full quality, no download.
   const onPhone = item.local ? { uri: item.local.uri } : undefined;
@@ -718,9 +731,75 @@ const ViewerPage = memo(function ViewerPage({
           onError={item.local ? undefined : retryMediaAuth}
           onLoad={active ? zoomReady : undefined}
           dismiss={dismiss}
+          info={info}
         />
       )}
     </View>
+  );
+});
+
+/** What the info panel says about a photo. Memoised: it changes only with the photo. */
+const InfoContent = memo(function InfoContent({
+  asset,
+  palette,
+}: {
+  asset: Asset;
+  palette: ReturnType<typeof useSession>['palette'];
+}) {
+  const styles = stylesFor(palette);
+  const wallClock = captureWallClock(asset.takenAt, asset.takenAtOffset);
+  return (
+    <ScrollView contentContainerStyle={styles.sheetContent}>
+      <Text style={styles.sheetTitle} numberOfLines={1}>
+        {asset.originalFilename}
+      </Text>
+
+      <Text style={styles.sheetDate}>
+        {wallClock.toLocaleDateString(undefined, {
+          weekday: 'long',
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric',
+          timeZone: 'UTC',
+        })}
+      </Text>
+
+      {(asset.exif?.fNumber || asset.exif?.iso || asset.exif?.focalLength) && (
+        <View style={styles.chips}>
+          {asset.exif.fNumber ? <Text style={styles.chip}>ƒ/{asset.exif.fNumber}</Text> : null}
+          {asset.exif.exposureTime ? <Text style={styles.chip}>{asset.exif.exposureTime}s</Text> : null}
+          {asset.exif.iso ? <Text style={styles.chip}>ISO {asset.exif.iso}</Text> : null}
+          {asset.exif.focalLength ? <Text style={styles.chip}>{Math.round(asset.exif.focalLength)}mm</Text> : null}
+        </View>
+      )}
+
+      <View style={styles.divider} />
+
+      {asset.exif?.make && (
+        <Detail
+          icon="camera-outline"
+          primary={`${asset.exif.make} ${asset.exif.model ?? ''}`.trim()}
+          secondary={asset.exif.lens ?? undefined}
+          palette={palette}
+        />
+      )}
+
+      <Detail
+        icon="document-outline"
+        primary={formatBytes(asset.fileSize)}
+        secondary={asset.width && asset.height ? `${asset.width} × ${asset.height}` : undefined}
+        palette={palette}
+      />
+
+      {asset.exif?.latitude != null && asset.exif?.longitude != null && (
+        <Detail
+          icon="location-outline"
+          primary={[asset.exif.city, asset.exif.country].filter(Boolean).join(', ') || 'Location'}
+          secondary={`${asset.exif.latitude.toFixed(4)}, ${asset.exif.longitude.toFixed(4)}`}
+          palette={palette}
+        />
+      )}
+    </ScrollView>
   );
 });
 
@@ -737,7 +816,7 @@ function Action({
   onPress: () => void;
   palette: ReturnType<typeof useSession>['palette'];
 }) {
-  const styles = makeStyles(palette);
+  const styles = stylesFor(palette);
   return (
     <PressableScale style={styles.action} onPress={onPress} hitSlop={6} accessibilityLabel={label}>
       <Ionicons name={icon} size={22} color={tint} />
@@ -756,7 +835,7 @@ function Detail({
   secondary?: string;
   palette: ReturnType<typeof useSession>['palette'];
 }) {
-  const styles = makeStyles(palette);
+  const styles = stylesFor(palette);
   return (
     <View style={styles.detail}>
       <Ionicons name={icon} size={19} color={palette.textTertiary} />
@@ -766,6 +845,21 @@ function Detail({
       </View>
     </View>
   );
+}
+
+/**
+ * The screen's styles, made once per theme. Making them on every render, in
+ * the screen and again in every button and info row, was a large share of
+ * the work each time anything on this screen changed.
+ */
+const styleCache = new WeakMap<object, ReturnType<typeof makeStyles>>();
+function stylesFor(p: ReturnType<typeof useSession>['palette']): ReturnType<typeof makeStyles> {
+  let styles = styleCache.get(p);
+  if (!styles) {
+    styles = makeStyles(p);
+    styleCache.set(p, styles);
+  }
+  return styles;
 }
 
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
@@ -823,6 +917,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderTopLeftRadius: radius.xl,
       borderTopRightRadius: radius.xl,
     },
+    grabArea: { paddingTop: spacing.sm, paddingBottom: spacing.xs, alignItems: 'center' },
     grabber: {
       alignSelf: 'center',
       width: 36,

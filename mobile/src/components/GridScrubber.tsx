@@ -45,6 +45,7 @@ export function GridScrubber({
   maxOffset,
   labelAt,
   listRef,
+  onScrub,
 }: {
   /** The grid's scroll position. */
   scrollY: SharedValue<number>;
@@ -57,6 +58,11 @@ export function GridScrubber({
   listRef: AnimatedRef<any>;
   /** Keeps the track above a floating tab bar. */
   bottomInset?: number;
+  /**
+   * Where a drag is now, a few times a second, and once more when the finger
+   * lifts (`settled`): the grid fetches the photos there ahead of drawing them.
+   */
+  onScrub?: (offset: number, settled: boolean) => void;
 }) {
   const { palette } = useSession();
   const styles = useMemo(() => makeStyles(palette), [palette]);
@@ -77,7 +83,14 @@ export function GridScrubber({
   const [interactive, setInteractive] = useState(false);
   const touchable = useSharedValue(0);
   const [label, setLabel] = useState('');
-  const updateLabel = useCallback((offset: number) => setLabel(labelAt(offset)), [labelAt]);
+  const updateLabel = useCallback(
+    (offset: number) => {
+      setLabel(labelAt(offset));
+      onScrub?.(offset, false);
+    },
+    [labelAt, onScrub],
+  );
+  const settle = useCallback((offset: number) => onScrub?.(offset, true), [onScrub]);
 
   // Show while the grid scrolls; fade out a moment after it stops.
   useAnimatedReaction(
@@ -128,6 +141,7 @@ export function GridScrubber({
         .onUpdate((event) => scrub(event.y))
         .onFinalize(() => {
           dragging.value = 0;
+          runOnJS(settle)(dragOffset.value);
           runOnJS(setLabel)('');
           shown.value = withDelay(
             HIDE_AFTER_MS,
@@ -140,7 +154,7 @@ export function GridScrubber({
           );
         })
     );
-  }, [dragOffset, dragging, lastLabel, listRef, max, shown, touchable, trackHeight, updateLabel]);
+  }, [dragOffset, dragging, lastLabel, listRef, max, shown, touchable, trackHeight, updateLabel, settle]);
 
   const trackStyle = useAnimatedStyle(() => ({ opacity: shown.value }));
   // Every shared value is read right here, not in a helper: that is how

@@ -16,7 +16,9 @@ import {
   dismissScale,
   draggedRect,
   DOUBLE_TAP_SCALE,
+  infoProgress,
   shouldDismiss,
+  shouldOpenInfo,
   zoomAbout,
 } from '../lib/zoomMath';
 import { fitRect, type Rect } from '../lib/zoomTransition';
@@ -32,7 +34,19 @@ export interface DismissHandlers {
   onDismiss: (from: Rect) => void;
 }
 
+/** Swiping up for the info panel: the viewer draws the panel, the photo only drives it. */
+export interface InfoHandlers {
+  /** 0 closed, 1 open; written on the UI thread as the finger moves. */
+  progress: SharedValue<number>;
+  /** The panel's height, for how far a drag has to go. */
+  height: SharedValue<number>;
+  onOpen: () => void;
+  onClose: () => void;
+}
+
 const SPRING_BACK = { damping: 22, stiffness: 260 };
+/** The info panel settling open: quick, with no bounce past the top. */
+export const INFO_SPRING = { damping: 26, stiffness: 300, overshootClamping: true };
 
 /**
  * A full-screen photo you can zoom into.
@@ -56,6 +70,7 @@ export function ZoomableImage({
   placeholder,
   aspect = 1,
   dismiss,
+  info,
 }: {
   source: ImageSource | undefined;
   width: number;
@@ -74,6 +89,8 @@ export function ZoomableImage({
   aspect?: number;
   /** Swipe down to close; off when not given. */
   dismiss?: DismissHandlers;
+  /** Swipe up for the info panel, and down to put it away; off when not given. */
+  info?: InfoHandlers;
 }) {
   const scale = useSharedValue(1);
   const x = useSharedValue(0);
@@ -170,17 +187,41 @@ export function ZoomableImage({
   const onDismissCancel = dismiss?.onCancel;
   const onDismiss = dismiss?.onDismiss;
 
-  // Down only, and only at normal size: zoomed in, a drag looks around the
-  // photo; sideways, it pages to the next one.
-  const swipeDown = Gesture.Pan()
-    .enabled(!!dismiss && !zoomed)
-    .activeOffsetY(14)
+  const infoShown = info?.progress;
+  const infoHeight = info?.height;
+  const onInfoOpen = info?.onOpen;
+  const onInfoClose = info?.onClose;
+  // What a vertical drag is doing, decided as it starts: 1 closing the
+  // viewer, 2 moving the info panel, 0 nothing.
+  const mode = useSharedValue(0);
+  const infoFrom = useSharedValue(0);
+
+  // Only at normal size: zoomed in, a drag looks around the photo; sideways,
+  // it pages to the next one. Up pulls the info panel open; down puts it away
+  // when it is open, and closes the viewer when it is not.
+  const vertical = Gesture.Pan()
+    .enabled((!!dismiss || !!info) && !zoomed)
+    .activeOffsetY([-14, 14])
     .failOffsetX([-14, 14])
     .maxPointers(1)
-    .onStart(() => {
-      if (onDismissStart) runOnJS(onDismissStart)();
+    .onStart((event) => {
+      const open = infoShown ? infoShown.value : 0;
+      if (infoShown && (event.translationY < 0 || open > 0.01)) {
+        mode.value = 2;
+        infoFrom.value = open;
+      } else if (onDismiss && event.translationY > 0) {
+        mode.value = 1;
+        if (onDismissStart) runOnJS(onDismissStart)();
+      } else {
+        mode.value = 0;
+      }
     })
     .onUpdate((event) => {
+      if (mode.value === 2 && infoShown && infoHeight) {
+        infoShown.value = infoProgress(infoFrom.value, event.translationY, infoHeight.value);
+        return;
+      }
+      if (mode.value !== 1) return;
       const amount = dismissProgress(event.translationY, height);
       dragX.value = event.translationX;
       // Above the resting place it resists, so it is clear up is not a way out.
@@ -189,6 +230,17 @@ export function ZoomableImage({
       if (progress) progress.value = amount;
     })
     .onEnd((event, success) => {
+      if (mode.value === 2 && infoShown) {
+        if (success && shouldOpenInfo(infoShown.value, event.velocityY)) {
+          infoShown.value = withSpring(1, INFO_SPRING);
+          if (onInfoOpen) runOnJS(onInfoOpen)();
+        } else {
+          infoShown.value = withTiming(0, { duration: 200 });
+          if (onInfoClose) runOnJS(onInfoClose)();
+        }
+        return;
+      }
+      if (mode.value !== 1) return;
       if (success && shouldDismiss(dragY.value, event.velocityY, height)) {
         const from = draggedRect(rest, width, height, dragX.value, dragY.value, dragScale.value);
         if (onDismiss) runOnJS(onDismiss)(from);
@@ -201,7 +253,7 @@ export function ZoomableImage({
       if (onDismissCancel) runOnJS(onDismissCancel)();
     });
 
-  const gesture = Gesture.Simultaneous(pinch, pan, swipeDown, Gesture.Exclusive(doubleTap, singleTap));
+  const gesture = Gesture.Simultaneous(pinch, pan, vertical, Gesture.Exclusive(doubleTap, singleTap));
 
   const transform = useAnimatedStyle(() => ({
     transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }],

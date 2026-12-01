@@ -9,6 +9,8 @@ import Reanimated, {
   withTiming,
 } from 'react-native-reanimated';
 import {
+  CLOSE_EASING,
+  CLOSE_MS,
   onViewerReady,
   onZoomJob,
   setHiddenTile,
@@ -23,12 +25,17 @@ import {
  * photo, cropped to its tile at one end and whole at the other.
  *
  * Opening is unhurried: long enough to see the photo travel. Closing is
- * quicker, since the person is done with the photo, and decelerates all the
- * way in so it settles into its tile rather than stopping at it.
+ * quicker (CLOSE_MS), since the person is done with the photo, and decelerates
+ * all the way in so it settles into its tile rather than stopping at it.
+ *
+ * Nothing moves until the photo has actually been drawn. An image view loads
+ * asynchronously even from memory, so starting at once left a frame or two
+ * with the tile already hidden and no photo yet in its place: a flash.
  */
 
 const OPEN_MS = 420;
-const CLOSE_MS = 300;
+/** The most a photo waits to be drawn before moving anyway. */
+const DRAW_WAIT_MS = 150;
 /**
  * How long the full-screen photo waits for the viewer to draw its own sharp
  * copy before stepping aside anyway. Stepping aside sooner showed the viewer's
@@ -36,7 +43,6 @@ const CLOSE_MS = 300;
  */
 const READY_TIMEOUT_MS = 1500;
 const MOVE = Easing.bezier(0.3, 0, 0, 1);
-const SETTLE = Easing.bezier(0.2, 0, 0, 1);
 const FADE_MS = 160;
 
 export function ZoomOverlay() {
@@ -48,6 +54,10 @@ export function ZoomOverlay() {
   const backdrop = useSharedValue(0);
   const photo = useSharedValue(0);
   const waiting = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const drawWait = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The job waiting for its photo to be drawn, and what starts it.
+  const pending = useRef<ZoomJob | null>(null);
+  const beginRef = useRef<(job: ZoomJob) => void>(() => {});
 
   useEffect(() => {
     const place = (rect: Rect) => {
@@ -56,13 +66,13 @@ export function ZoomOverlay() {
       width.value = rect.width;
       height.value = rect.height;
     };
-    const moveTo = (rect: Rect, duration: number, done?: () => void, easing = MOVE) => {
+    const moveTo = (rect: Rect, duration: number, done: () => void, easing = MOVE) => {
       const timing = { duration, easing };
       x.value = withTiming(rect.x, timing);
       y.value = withTiming(rect.y, timing);
       width.value = withTiming(rect.width, timing);
       height.value = withTiming(rect.height, timing, (finished) => {
-        if (finished && done) runOnJS(done)();
+        if (finished) runOnJS(done)();
       });
     };
     const finish = () => {
@@ -79,15 +89,17 @@ export function ZoomOverlay() {
       backdrop.value = withTiming(0, { duration: FADE_MS });
     };
 
-    const unsubscribeJobs = onZoomJob((next) => {
-      if (waiting.current) clearTimeout(waiting.current);
-      waiting.current = null;
-      setJob(next);
-      place(next.from);
+    // The photo is drawn (or did not need waiting for any longer): go.
+    const begin = (next: ZoomJob) => {
+      if (pending.current !== next) return;
+      pending.current = null;
+      if (drawWait.current) clearTimeout(drawWait.current);
+      drawWait.current = null;
       photo.value = 1;
 
       if (next.kind === 'open') {
-        backdrop.value = 0;
+        // The tile empties in the same frame its photo appears above it.
+        if (next.hideId) setHiddenTile(next.hideId);
         backdrop.value = withTiming(1, { duration: OPEN_MS, easing: MOVE });
         moveTo(next.to, OPEN_MS, () => {
           next.onExpanded();
@@ -96,26 +108,36 @@ export function ZoomOverlay() {
         return;
       }
 
-      backdrop.value = next.backdrop ?? 1;
+      // Closing draws no backdrop of its own: the viewer is still there under
+      // the photo and fades its own, in step. Two dark layers at once, even
+      // for a frame, read as the screen flashing darker.
+      next.onShown();
+      const done = () => {
+        finish();
+        next.onDone();
+      };
       if (next.to) {
-        backdrop.value = withTiming(0, { duration: CLOSE_MS, easing: SETTLE });
-        moveTo(
-          next.to,
-          CLOSE_MS,
-          () => {
-            next.onDone();
-            finish();
-          },
-          SETTLE,
-        );
+        moveTo(next.to, CLOSE_MS, done, CLOSE_EASING);
       } else {
         // Nowhere to land: the photo fades where it is.
-        backdrop.value = withTiming(0, { duration: CLOSE_MS - 100 });
-        photo.value = withTiming(0, { duration: CLOSE_MS - 100 }, (finished) => {
-          if (finished) runOnJS(finish)();
+        photo.value = withTiming(0, { duration: CLOSE_MS, easing: CLOSE_EASING }, (finished) => {
+          if (finished) runOnJS(done)();
         });
-        next.onDone();
       }
+    };
+    beginRef.current = begin;
+
+    const unsubscribeJobs = onZoomJob((next) => {
+      if (waiting.current) clearTimeout(waiting.current);
+      if (drawWait.current) clearTimeout(drawWait.current);
+      waiting.current = null;
+      // Placed and invisible until its image has drawn (Image onLoad below).
+      place(next.from);
+      photo.value = 0;
+      backdrop.value = 0;
+      pending.current = next;
+      setJob(next);
+      drawWait.current = setTimeout(() => begin(next), DRAW_WAIT_MS);
     });
     const unsubscribeReady = onViewerReady(() => {
       if (waiting.current) stepAside();
@@ -124,8 +146,13 @@ export function ZoomOverlay() {
       unsubscribeJobs();
       unsubscribeReady();
       if (waiting.current) clearTimeout(waiting.current);
+      if (drawWait.current) clearTimeout(drawWait.current);
     };
   }, [x, y, width, height, backdrop, photo]);
+
+  const onDrawn = useCallback(() => {
+    if (pending.current) beginRef.current(pending.current);
+  }, []);
 
   const backdropStyle = useAnimatedStyle(() => ({ opacity: backdrop.value }));
   const photoStyle = useAnimatedStyle(() => ({
@@ -155,17 +182,27 @@ export function ZoomOverlay() {
         <>
           <Reanimated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} />
           <Reanimated.View style={[styles.photo, photoStyle]}>
-            {/* The thumbnail is already in memory, so the photo never starts blank;
-                the sharp version replaces it the moment it has loaded. */}
+            {/* Opening starts from the tile's thumbnail, already in memory, so
+                it can be drawn at once; the sharp version is laid over it and
+                shows the moment it has loaded. Closing shows the viewer's own
+                copy, likewise already loaded. */}
             <Image
-              source={job.source}
-              placeholder={job.kind === 'open' ? job.placeholder : undefined}
-              placeholderContentFit="cover"
+              source={job.kind === 'open' ? (job.placeholder ?? job.source) : job.source}
+              onLoad={onDrawn}
               style={styles.image}
               contentFit="cover"
               cachePolicy="memory-disk"
               transition={0}
             />
+            {job.kind === 'open' && job.placeholder && (
+              <Image
+                source={job.source}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                transition={0}
+              />
+            )}
           </Reanimated.View>
         </>
       )}
