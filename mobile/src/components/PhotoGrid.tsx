@@ -37,6 +37,7 @@ import {
   aspectOf,
   clearTileLocator,
   fitRect,
+  fromWindow,
   rememberAspect,
   setHiddenTile,
   setTileLocator,
@@ -57,6 +58,8 @@ import { SelectionBar } from './SelectionBar';
 import { duration, easeOut } from '../lib/motion';
 
 const GAP = 2;
+/** The most a tap waits for a photo's full-size version before opening it anyway. */
+const OPEN_WAIT_MS = 350;
 /** Day headers have a fixed height too, so every row's position is known. */
 const HEADER_HEIGHT = 44;
 /** The scrollbar appears once the grid is this many screens long. */
@@ -345,13 +348,7 @@ export function PhotoGrid({
     viewport: Math.max(rowHeight, viewportHeight - bottomSpace),
     maxScroll: Math.max(0, contentHeight - viewportHeight),
   };
-  /**
-   * Where the grid's top-left corner is on screen, as last measured while the
-   * grid was showing. The photo shrinking back from the viewer lands using
-   * this one: measured while the viewer still covers the grid, Android can
-   * report the grid without the space above it, and the photo landed short of
-   * its tile and then jumped.
-   */
+  /** Where the grid's top-left corner is on screen, as last measured. */
   const gridOrigin = useRef<{ x: number; y: number } | null>(null);
   const measureOrigin = useCallback(
     () =>
@@ -366,7 +363,7 @@ export function PhotoGrid({
     [],
   );
 
-  const locate = useCallback(async (id: string, measure = false): Promise<Rect | null> => {
+  const locate = useCallback(async (id: string): Promise<Rect | null> => {
     const now = placement.current;
     const rowIndex = now.rows.findIndex((row) => row.kind === 'photos' && row.assets.some((asset) => asset.id === id));
     const row = now.rows[rowIndex];
@@ -381,24 +378,29 @@ export function PhotoGrid({
       scrollY.value = scroll;
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }
-    const origin = measure || !gridOrigin.current ? await measureOrigin() : gridOrigin.current;
+    // The viewer is a see-through modal, so the grid stays laid out behind
+    // it and can be measured fresh; the last measurement is the fallback.
+    const origin = (await measureOrigin()) ?? gridOrigin.current;
     if (!origin) return null;
-    return {
+    return fromWindow({
       x: origin.x + column * (now.tileSize + GAP),
       y: origin.y + top - scroll,
       width: now.tileSize,
       height: now.tileSize,
-    };
+    });
   }, [listRef, measureOrigin, scrollY]);
   useEffect(() => () => clearTileLocator(locate), [locate]);
+
+  // Full-size versions being fetched ahead of a tap, by asset id (see warmTile).
+  const warming = useRef(new Map<string, Promise<unknown>>());
+  const warmTileRef = useRef<(id: string) => void>(() => {});
 
   const openAsset = useCallback(
     async (id: string) => {
       setViewerAssets(assetsRef.current);
       setTileLocator(locate);
       const asset = assetsRef.current.find((item) => item.id === id);
-      // The grid is on screen now, so this is the moment to measure it.
-      const from = asset ? await locate(id, true) : null;
+      const from = asset ? await locate(id) : null;
       if (!asset || !from) {
         router.push(`/photo/${id}`);
         return;
@@ -409,6 +411,14 @@ export function PhotoGrid({
       // the finger came down, so it is usually ready before the photo has
       // finished growing, and the viewer opens on it rather than on a
       // stretched thumbnail.
+      // Waits a moment for the full-size version, so the photo opens sharp
+      // rather than as a stretched thumbnail that sharpens a beat later. It
+      // usually arrived while the finger was down; if the server is slow the
+      // photo opens anyway after a short wait.
+      warmTileRef.current(id);
+      const ready = warming.current.get(id);
+      if (ready) await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, OPEN_WAIT_MS))]);
+
       const fromPhone = fromPhoneFor(asset);
       const tile = fromPhone
         ? { uri: asset.local!.uri }
@@ -438,14 +448,19 @@ export function PhotoGrid({
   // a tenth of a second or so before the tap is even recognised.
   const warmTile = useCallback(
     (id: string) => {
-      if (selectedRef.current.size > 0) return;
+      if (selectedRef.current.size > 0 || warming.current.has(id)) return;
       const asset = assetsRef.current.find((item) => item.id === id);
       if (!asset || asset.type !== 'image' || fromPhoneFor(asset)) return;
       const full = mediaSource(auth, `/assets/${asset.id}/preview`, asset.updatedAt);
-      if (full?.uri) void Image.prefetch(full.uri, { headers: full.headers, cachePolicy: 'memory-disk' }).catch(() => {});
+      if (!full?.uri) return;
+      const done = Image.prefetch(full.uri, { headers: full.headers, cachePolicy: 'memory-disk' }).catch(() => false);
+      warming.current.set(id, done);
+      // Kept only while it can still matter; a later tap fetches again from the disk cache.
+      void done.finally(() => setTimeout(() => warming.current.delete(id), 30_000));
     },
     [auth, fromPhoneFor],
   );
+  warmTileRef.current = warmTile;
   const clearSelection = useCallback(() => setSelected(new Set()), []);
 
   // A long press ends with the finger lifting, which the tile would otherwise

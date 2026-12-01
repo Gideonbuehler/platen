@@ -89,6 +89,28 @@ export function takeOpenedByZoom(): boolean {
   return was;
 }
 
+// --- whose coordinates -----------------------------------------------------------
+
+/**
+ * Where the overlay's own top-left corner is, by `measureInWindow`.
+ *
+ * Android's `measureInWindow` can report positions offset by about the status
+ * bar's height, while the overlay draws from the very top of the screen. A
+ * tile's measured position used as-is put the photo that much above its tile,
+ * so it landed short and then jumped down. Measuring the overlay the same way
+ * and taking the difference cancels whatever offset the phone applies.
+ */
+let overlayOrigin = { x: 0, y: 0 };
+
+export function setOverlayOrigin(origin: { x: number; y: number }): void {
+  overlayOrigin = origin;
+}
+
+/** A rectangle from `measureInWindow`, in the overlay's own coordinates. */
+export function fromWindow(rect: Rect): Rect {
+  return { ...rect, x: rect.x - overlayOrigin.x, y: rect.y - overlayOrigin.y };
+}
+
 // --- where a photo's tile is ------------------------------------------------------
 
 type Locator = (id: string) => Promise<Rect | null>;
