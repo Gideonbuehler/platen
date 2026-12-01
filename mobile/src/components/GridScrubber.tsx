@@ -38,6 +38,8 @@ const HIDE_AFTER_MS = 1500;
 const EDGE = 4;
 /** How often the date bubble is updated while dragging. */
 const LABEL_EVERY_MS = 70;
+/** How often the date pill at the top follows an ordinary scroll. */
+const PILL_EVERY_MS = 90;
 
 export function GridScrubber({
   bottomInset = 0,
@@ -92,6 +94,11 @@ export function GridScrubber({
   );
   const settle = useCallback((offset: number) => onScrub?.(offset, true), [onScrub]);
 
+  // The date at the top of the grid, in a pill while it scrolls.
+  const [pill, setPill] = useState('');
+  const lastPill = useSharedValue(0);
+  const updatePill = useCallback((offset: number) => setPill(labelAt(offset)), [labelAt]);
+
   // Show while the grid scrolls; fade out a moment after it stops.
   useAnimatedReaction(
     () => scrollY.value,
@@ -101,7 +108,15 @@ export function GridScrubber({
         touchable.value = 1;
         runOnJS(setInteractive)(true);
       }
-      shown.value = withTiming(1, { duration: 120 }, () => {
+      const at = Date.now();
+      if (at - lastPill.value > PILL_EVERY_MS) {
+        lastPill.value = at;
+        runOnJS(updatePill)(now);
+      }
+      shown.value = withTiming(1, { duration: 120 }, (finished) => {
+        // Settled: the pill shows exactly where it stopped, not the last
+        // date it happened to be told.
+        if (finished) runOnJS(updatePill)(scrollY.value);
         shown.value = withDelay(
           HIDE_AFTER_MS,
           withTiming(0, { duration: duration.base, easing: easeOut }, (finished) => {
@@ -174,33 +189,47 @@ export function GridScrubber({
     return { top: Math.max(0, top + HANDLE_HEIGHT / 2 - 18), opacity: dragging.value };
   });
 
+  // Hidden while the handle is held: the bubble beside it names the date then.
+  const pillStyle = useAnimatedStyle(() => ({ opacity: shown.value * (1 - dragging.value) }));
+
   return (
-    <Reanimated.View
-      style={[styles.track, { bottom: spacing.sm + bottomInset }, trackStyle]}
-      onLayout={(event) => {
-        trackHeight.value = event.nativeEvent.layout.height;
-      }}
-      pointerEvents="box-none"
-    >
-      {label.length > 0 && (
-        <Reanimated.View style={[styles.bubble, bubbleStyle]} pointerEvents="none">
-          <Text style={styles.bubbleText} numberOfLines={1}>
-            {label}
-          </Text>
+    <>
+      {pill.length > 0 && (
+        <Reanimated.View style={[styles.pillWrap, pillStyle]} pointerEvents="none">
+          <View style={styles.pill}>
+            <Text style={styles.pillText} numberOfLines={1}>
+              {pill}
+            </Text>
+          </View>
         </Reanimated.View>
       )}
+      <Reanimated.View
+        style={[styles.track, { bottom: spacing.sm + bottomInset }, trackStyle]}
+        onLayout={(event) => {
+          trackHeight.value = event.nativeEvent.layout.height;
+        }}
+        pointerEvents="box-none"
+      >
+        {label.length > 0 && (
+          <Reanimated.View style={[styles.bubble, bubbleStyle]} pointerEvents="none">
+            <Text style={styles.bubbleText} numberOfLines={1}>
+              {label}
+            </Text>
+          </Reanimated.View>
+        )}
 
-      <GestureDetector gesture={pan}>
-        {/* The whole strip is the touch target, so the handle need not be hit exactly. */}
-        <View style={styles.hitArea} collapsable={false} pointerEvents={interactive ? 'auto' : 'none'}>
-          <Reanimated.View
-            style={[styles.handle, handleStyle]}
-            accessibilityRole="adjustable"
-            accessibilityLabel="Scroll through photos by date"
-          />
-        </View>
-      </GestureDetector>
-    </Reanimated.View>
+        <GestureDetector gesture={pan}>
+          {/* The whole strip is the touch target, so the handle need not be hit exactly. */}
+          <View style={styles.hitArea} collapsable={false} pointerEvents={interactive ? 'auto' : 'none'}>
+            <Reanimated.View
+              style={[styles.handle, handleStyle]}
+              accessibilityRole="adjustable"
+              accessibilityLabel="Scroll through photos by date"
+            />
+          </View>
+        </GestureDetector>
+      </Reanimated.View>
+    </>
   );
 }
 
@@ -238,4 +267,14 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderColor: p.borderDefault,
     },
     bubbleText: { fontSize: fontSize.sm, fontWeight: '600', color: p.textPrimary },
+    pillWrap: { position: 'absolute', top: spacing.sm, left: 0, right: 0, alignItems: 'center' },
+    pill: {
+      paddingHorizontal: spacing.md,
+      paddingVertical: 6,
+      borderRadius: radius.full,
+      backgroundColor: p.surfaceOverlay,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: p.borderDefault,
+    },
+    pillText: { fontSize: fontSize.sm, fontWeight: '600', color: p.textPrimary },
   });

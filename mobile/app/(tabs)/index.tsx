@@ -6,6 +6,7 @@ import { api } from '../../src/lib/api';
 import { getGalleryLinks, syncLedgerFromServer } from '../../src/lib/backup';
 import { mergeGallery, type LocalItem } from '../../src/lib/gallery';
 import { applyPhotoFilter, PHOTO_FILTERS, type PhotoFilter } from '../../src/lib/photoFilters';
+import type { DayCount } from '../../src/lib/gridRows';
 import { canReadLibrary, loadSavedTimeline, readLocalLibrary, saveTimeline } from '../../src/lib/localLibrary';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
@@ -38,6 +39,9 @@ export default function TimelineScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const [local, setLocal] = useState<LocalItem[]>([]);
+  // How many photos each day holds, so the grid is its full height while the
+  // rest of the timeline loads behind the first page.
+  const [days, setDays] = useState<DayCount[] | null>(null);
   const [links, setLinks] = useState<{ links: Record<string, string>; backedUp: Set<string> }>({
     links: {},
     backedUp: new Set(),
@@ -92,6 +96,7 @@ export default function TimelineScreen() {
         if (reset && filling.current) filling.current.cancelled = true;
         const page = await api.timeline(reset ? undefined : (from ?? undefined));
         setOnline(true);
+        if (reset) void api.timelineBuckets().then(setDays, () => setDays(null));
         setServer((previous) => (reset ? page.items : [...previous, ...page.items]));
         setCursor(page.nextCursor);
         if (reset && page.nextCursor) void fillRest(page.nextCursor);
@@ -256,6 +261,8 @@ export default function TimelineScreen() {
         bottomSpace={tabBarSpace}
         preferPhoneFiles={!online}
         assets={shown}
+        // Only for the whole timeline while it fills; a filter shows part of it.
+        expectedDays={filter === 'all' && cursor !== null ? days : null}
         loading={loading}
         refreshing={refreshing}
         onRefresh={onRefresh}

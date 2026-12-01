@@ -206,8 +206,10 @@ export function ZoomableImage({
   // when it is open, and closes the viewer when it is not.
   const vertical = Gesture.Pan()
     .enabled((!!dismiss || !!info) && !zoomed)
-    .activeOffsetY([-14, 14])
-    .failOffsetX([-14, 14])
+    // A clearly vertical start before it takes over, and it gives way early
+    // to a sideways one: a slightly diagonal swipe pages, as it should.
+    .activeOffsetY([-20, 20])
+    .failOffsetX([-10, 10])
     .maxPointers(1)
     .onStart(() => {
       mode.value = -1;

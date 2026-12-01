@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
-import { buildRows, dayLabel, rowAt, rowOffsets } from './gridRows';
+import { buildRows, dayLabel, rowAt, rowOffsets, expectedDayAt, expectedHeight } from './gridRows';
 
 const today = new Date(2026, 10, 28, 12, 0, 0);
 const at = (iso: string, id: string) => ({ id, takenAt: iso, takenAtOffset: null });
@@ -44,5 +44,25 @@ describe('grid rows', () => {
 
   it('calls today Today', () => {
     assert.equal(dayLabel(new Date(Date.UTC(2026, 10, 28, 12)).toISOString(), null, today), 'Today');
+  });
+});
+
+describe('the whole timeline, before it has loaded', () => {
+  const days = [
+    { date: '2024-06-02', count: 5 },
+    { date: '2024-06-01', count: 3 },
+    { date: '2024-05-30', count: 0 },
+  ];
+
+  it('is as tall as every day it will hold: a header and rows of photos each', () => {
+    // 4 per row: day one is a header and 2 rows, day two a header and 1 row.
+    assert.equal(expectedHeight(days, 4, 40, 100), 40 + 200 + 40 + 100);
+  });
+
+  it('knows which day is where, so the scrollbar can name it before it loads', () => {
+    assert.equal(expectedDayAt(days, 4, 40, 100, 0), '2024-06-02');
+    assert.equal(expectedDayAt(days, 4, 40, 100, 239), '2024-06-02');
+    assert.equal(expectedDayAt(days, 4, 40, 100, 240), '2024-06-01');
+    assert.equal(expectedDayAt(days, 4, 40, 100, 380), null);
   });
 });

@@ -288,6 +288,9 @@ export const api = {
   timeline: (cursor?: string, limit = 300) =>
     request<Page<Asset>>(`/assets?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
 
+  /** Photos per day across the whole timeline, newest first: the grid sizes itself from it while loading. */
+  timelineBuckets: () => request<{ date: string; count: number }[]>('/assets/timeline/buckets'),
+
   favorites: (cursor?: string) =>
     request<Page<Asset>>(`/assets?favorite=true&limit=60${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
 

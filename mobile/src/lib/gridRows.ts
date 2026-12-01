@@ -116,3 +116,42 @@ export function rowAt(offsets: number[], offset: number): number {
   }
   return low;
 }
+
+/** Photos on one day, as the server counts them for the whole library. */
+export interface DayCount {
+  /** YYYY-MM-DD. */
+  date: string;
+  count: number;
+}
+
+/**
+ * How tall the grid will be once every photo has loaded, from the server's
+ * count of photos per day. The timeline loads in the background after the
+ * first page; sized only to what had loaded, the scrollbar's track kept
+ * growing under the finger, so dragging to the bottom early made the handle
+ * slide back up as more arrived.
+ */
+export function expectedHeight(days: DayCount[], columns: number, headerHeight: number, rowHeight: number): number {
+  let total = 0;
+  for (const day of days) {
+    if (day.count > 0) total += headerHeight + Math.ceil(day.count / columns) * rowHeight;
+  }
+  return total;
+}
+
+/** The day at `offset` in that expected layout, or null past its end. */
+export function expectedDayAt(
+  days: DayCount[],
+  columns: number,
+  headerHeight: number,
+  rowHeight: number,
+  offset: number,
+): string | null {
+  let at = 0;
+  for (const day of days) {
+    if (day.count <= 0) continue;
+    at += headerHeight + Math.ceil(day.count / columns) * rowHeight;
+    if (offset < at) return day.date;
+  }
+  return null;
+}
