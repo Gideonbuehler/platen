@@ -13,6 +13,15 @@ interface PlatenMediaModule {
   canTrash(): boolean;
   trashAsync(ids: string[]): Promise<boolean>;
   canSkipTrashPrompt?(): boolean;
+  canFlipWidgetPhotos?(): boolean;
+  showPhotoFlipper?(
+    widgetId: number,
+    photos: { assetId: string; base64: string; title: string; subtitle: string }[],
+    intervalMs: number,
+    showCaption: boolean,
+    widthDp: number,
+    heightDp: number,
+  ): Promise<void>;
   canAskToSkipTrashPrompt?(): boolean;
   openSkipTrashPromptSettings?(): boolean;
   shareAsync(uris: string[], mimeType: string, title: string): Promise<void>;
@@ -101,6 +110,31 @@ export async function deleteFromPhone(ids: string[]): Promise<string[]> {
 }
 
 const TRASH_BATCH = 1000;
+
+/**
+ * Whether this build can draw a photo widget that changes every few seconds
+ * (a flipper the home screen runs itself; see showPhotoFlipper).
+ */
+export function canFlipWidgetPhotos(): boolean {
+  try {
+    return native?.canFlipWidgetPhotos?.() ?? false;
+  } catch {
+    return false;
+  }
+}
+
+/** Draws a photo widget as a flipper over these photos, one every `intervalMs`. */
+export async function showPhotoFlipper(
+  widgetId: number,
+  photos: { assetId: string; base64: string; title: string; subtitle: string }[],
+  intervalMs: number,
+  showCaption: boolean,
+  widthDp: number,
+  heightDp: number,
+): Promise<void> {
+  if (!native?.showPhotoFlipper) throw new Error('Fast-changing widgets need the latest version of the app.');
+  await native.showPhotoFlipper(widgetId, photos, intervalMs, showCaption, widthDp, heightDp);
+}
 
 /** Whether several files can go to the share sheet at once. */
 export function canShareMany(): boolean {

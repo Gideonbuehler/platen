@@ -1,10 +1,14 @@
 package expo.modules.platenmedia
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -14,7 +18,10 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Base64
 import android.view.HapticFeedbackConstants
+import android.view.View
+import android.widget.RemoteViews
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -37,6 +44,10 @@ import java.nio.ByteBuffer
  *   vibration pattern and follows the phone's "touch feedback" setting.
  * - Trimming a video without re-encoding it: the samples between two times
  *   are copied into a new file, so it is quick and loses nothing.
+ * - Photo widgets that change every few seconds. Android redraws a widget on
+ *   its own at most every half hour, so these are drawn as a ViewFlipper: the
+ *   home screen is handed the photos once and flips through them itself,
+ *   without waking the app for each.
  */
 class PlatenMediaModule : Module() {
   private val context: Context
@@ -81,6 +92,53 @@ class PlatenMediaModule : Module() {
       } catch (e: Exception) {
         promise.reject("ERR_TRIM", e.message ?: "Could not trim the video.", e)
       }
+    }
+
+    Function("canFlipWidgetPhotos") { true }
+
+    // Draws a photo widget as a flipper over these photos. Each photo is a map
+    // of assetId, base64 (a JPEG), title and subtitle; tapping one opens it.
+    AsyncFunction("showPhotoFlipper") {
+      widgetId: Int, photos: List<Map<String, Any?>>, intervalMs: Int, showCaption: Boolean, widthDp: Int, heightDp: Int ->
+      val density = context.resources.displayMetrics.density
+      // Sized to the widget: a widget's bitmaps share a memory budget of about
+      // one and a half screens, and a dozen full photos would overrun it.
+      val targetWidth = (maxOf(widthDp, 110) * density).toInt().coerceAtMost(MAX_FLIP_EDGE)
+      val targetHeight = (maxOf(heightDp, 110) * density).toInt().coerceAtMost(MAX_FLIP_EDGE)
+
+      val views = RemoteViews(context.packageName, R.layout.platen_photo_flipper)
+      views.removeAllViews(R.id.platen_flipper)
+      views.setInt(R.id.platen_flipper, "setFlipInterval", maxOf(intervalMs, 1000))
+
+      photos.forEachIndexed { index, photo ->
+        val encoded = photo["base64"] as? String ?: return@forEachIndexed
+        val bitmap = decodeToCover(encoded, targetWidth, targetHeight) ?: return@forEachIndexed
+        val item = RemoteViews(context.packageName, R.layout.platen_photo_flip_item)
+        item.setImageViewBitmap(R.id.platen_flip_image, bitmap)
+        if (showCaption) {
+          item.setTextViewText(R.id.platen_flip_title, photo["title"] as? String ?: "")
+          item.setTextViewText(R.id.platen_flip_subtitle, photo["subtitle"] as? String ?: "")
+          item.setViewVisibility(R.id.platen_flip_caption, View.VISIBLE)
+        } else {
+          item.setViewVisibility(R.id.platen_flip_caption, View.GONE)
+        }
+        val assetId = photo["assetId"] as? String
+        if (assetId != null) {
+          val intent = Intent(Intent.ACTION_VIEW, Uri.parse("platen://photo/$assetId"))
+            .setPackage(context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          val pending = PendingIntent.getActivity(
+            context,
+            widgetId * 64 + index,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+          )
+          item.setOnClickPendingIntent(R.id.platen_flip_item, pending)
+        }
+        views.addView(R.id.platen_flipper, item)
+      }
+
+      AppWidgetManager.getInstance(context).updateAppWidget(widgetId, views)
     }
 
     Function("canTrash") {
@@ -191,6 +249,40 @@ class PlatenMediaModule : Module() {
     }
   }
 
+  /**
+   * A base64 JPEG decoded no larger than needed to cover width x height (the
+   * view crops it), in RGB_565: half the memory, and no photo needs alpha.
+   */
+  private fun decodeToCover(encoded: String, width: Int, height: Int): Bitmap? {
+    val bytes = try {
+      Base64.decode(encoded, Base64.DEFAULT)
+    } catch (e: IllegalArgumentException) {
+      return null
+    }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= width && bounds.outHeight / (sample * 2) >= height) sample *= 2
+    val options = BitmapFactory.Options().apply {
+      inSampleSize = sample
+      inPreferredConfig = Bitmap.Config.RGB_565
+    }
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+
+    val scale = maxOf(width.toFloat() / decoded.width, height.toFloat() / decoded.height)
+    if (scale >= 1f) return decoded
+    val scaled = Bitmap.createScaledBitmap(
+      decoded,
+      maxOf(1, (decoded.width * scale).toInt()),
+      maxOf(1, (decoded.height * scale).toInt()),
+      true
+    )
+    if (scaled !== decoded) decoded.recycle()
+    return scaled
+  }
+
   private fun trimVideo(input: Uri, output: File, startUs: Long, endUs: Long) {
     val extractor = MediaExtractor()
     extractor.setDataSource(context, input, null)
@@ -286,6 +378,8 @@ class PlatenMediaModule : Module() {
   }
 
   companion object {
+    /** The longest edge, in pixels, of each photo handed to a flipping widget. */
+    private const val MAX_FLIP_EDGE = 720
     private const val TRASH_REQUEST_CODE = 7391
     private const val REVIEW_EVENT = "onReview"
     private val REVIEW_ACTIONS = setOf(

@@ -13,7 +13,15 @@ import { PhotoWidget } from './PhotoWidget';
 import { RecentWidget } from './RecentWidget';
 import { StatsWidget } from './StatsWidget';
 import { optionsFor } from '../options';
-import { forgetWidget, photoForWidget, readRotations, readWidgetOptions, readWidgetSources } from '../sources';
+import { showPhotoFlipper } from '../../lib/nativeMedia';
+import {
+  flipperFor,
+  forgetWidget,
+  photoForWidget,
+  readRotations,
+  readWidgetOptions,
+  readWidgetSources,
+} from '../sources';
 
 /**
  * Android calls this, in a headless JS task, when a widget is added, resized
@@ -39,7 +47,14 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps): Promise<
     // A widget set to a person or group moves to its next photo once its
     // interval has passed, from the photos the app last saved for it.
     const [sources, options] = await Promise.all([readWidgetSources(), readWidgetOptions()]);
-    const photo = photoForWidget(widgetInfo.widgetId, snapshot, sources, await readRotations(sources), Date.now(), options);
+    const rotations = await readRotations(sources);
+    // A fast interval: the home screen flips through the photos itself.
+    const flipper = flipperFor(widgetInfo.widgetId, sources, options, rotations);
+    if (flipper) {
+      await showPhotoFlipper(widgetInfo.widgetId, flipper.photos, flipper.everyMs, flipper.showCaption, width, height);
+      return;
+    }
+    const photo = photoForWidget(widgetInfo.widgetId, snapshot, sources, rotations, Date.now(), options);
     const { showCaption } = optionsFor(widgetInfo.widgetId, options);
     renderWidget(
       <PhotoWidget snapshot={snapshot} photo={photo} showCaption={showCaption} width={width} height={height} />,
