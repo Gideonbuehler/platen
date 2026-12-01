@@ -39,7 +39,6 @@ import {
   fitRect,
   fromWindow,
   rememberAspect,
-  setHiddenTile,
   setTileLocator,
   useIsHiddenTile,
   zoomOpen,
@@ -424,10 +423,10 @@ export function PhotoGrid({
         ? { uri: asset.local!.uri }
         : mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt);
       const full = fromPhone ? tile : mediaSource(auth, `/assets/${asset.id}/preview`, asset.updatedAt);
-      setHiddenTile(id);
       zoomOpen({
         source: full ?? tile ?? { uri: '' },
         placeholder: tile,
+        hideId: id,
         from,
         to: fitRect(aspectOf(id, asset.width, asset.height), screen.width, screen.height),
         onExpanded: () => router.push(`/photo/${id}`),
@@ -854,6 +853,50 @@ export function PhotoGrid({
     [styles, rowHeight, tileSize, columns, auth, derivative, pressTile, warmTile, selecting, selected, toggleDay, palette, fromPhoneFor],
   );
 
+  /**
+   * Scrubbing: fetch the thumbnails where the scrollbar is.
+   *
+   * Dragging the scrollbar jumps the grid faster than tiles can load, and a
+   * tile's download is cancelled when its row scrolls away again, so nothing
+   * ever arrived. A prefetch is not cancelled: it lands in the cache and the
+   * tile draws from there. Only where the finger is moving slowly enough to
+   * be looking, and always where it lets go, so a fling across years does not
+   * queue thousands of downloads ahead of the ones that matter.
+   */
+  const scrubFetched = useRef(new Set<string>());
+  const lastScrub = useRef({ offset: 0, at: 0 });
+  const onScrub = useCallback(
+    (offset: number, settled: boolean) => {
+      const now = Date.now();
+      const moved = Math.abs(offset - lastScrub.current.offset);
+      const elapsed = Math.max(1, now - lastScrub.current.at);
+      lastScrub.current = { offset, at: now };
+      const screen = Math.max(rowHeight, viewportHeight);
+      // More than two screens per tenth of a second is skimming, not looking.
+      if (!settled && (moved / elapsed) * 100 > screen * 2) return;
+
+      const first = Math.max(0, rowAt(layout.offsets, offset - listHeaderHeight));
+      const last = rowAt(layout.offsets, offset - listHeaderHeight + screen * 1.5);
+      const urls: string[] = [];
+      let headers: Record<string, string> | undefined;
+      for (let i = first; i <= Math.max(first, last) && i < rows.length; i++) {
+        const row = rows[i]!;
+        if (row.kind !== 'photos') continue;
+        for (const asset of row.assets) {
+          if (fromPhoneFor(asset) || scrubFetched.current.has(asset.id)) continue;
+          const source = mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt);
+          if (!source?.uri) continue;
+          scrubFetched.current.add(asset.id);
+          urls.push(source.uri);
+          headers = source.headers;
+        }
+      }
+      if (scrubFetched.current.size > 5000) scrubFetched.current.clear();
+      if (urls.length > 0) void Image.prefetch(urls, { headers, cachePolicy: 'memory-disk' }).catch(() => {});
+    },
+    [rows, layout, listHeaderHeight, rowHeight, viewportHeight, fromPhoneFor, auth, derivative],
+  );
+
   const labelAt = useCallback(
     (offset: number) => rows[Math.max(0, rowAt(layout.offsets, offset - listHeaderHeight))]?.label ?? '',
     [rows, layout, listHeaderHeight],
@@ -945,6 +988,7 @@ export function PhotoGrid({
           maxOffset={maxOffset}
           labelAt={labelAt}
           listRef={listRef}
+          onScrub={onScrub}
         />
       )}
 

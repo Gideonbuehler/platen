@@ -37,9 +37,11 @@ import { showError, showToast } from '../../src/lib/dialog';
 import { ensureInPlaten } from '../../src/lib/platenCopies';
 import { PressableScale } from '../../src/components/PressableScale';
 import { canTrimVideo, haptic } from '../../src/lib/nativeMedia';
-import Reanimated, { FadeIn, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Reanimated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import {
   aspectOf,
+  CLOSE_EASING,
+  CLOSE_MS,
   fitRect,
   locateTile,
   setHiddenTile,
@@ -176,6 +178,8 @@ export default function PhotoScreen() {
   const backdropStyle = useAnimatedStyle(() => ({ opacity: 1 - dismissProgress.value }));
   const [swiping, setSwiping] = useState(false);
   const chromeBeforeSwipe = useRef(true);
+  // Closing: the moving photo has taken over from this screen's own.
+  const [handedOff, setHandedOff] = useState(false);
 
   const chrome = useRef(new Animated.Value(1)).current;
   const sheet = useRef(new Animated.Value(0)).current;
@@ -252,15 +256,29 @@ export default function PhotoScreen() {
     const source = current.local
       ? { uri: current.local.uri }
       : mediaSource(auth, `/assets/${current.id}/preview`, current.updatedAt);
+    // This screen stays while the photo shrinks, see-through: once the moving
+    // copy is drawn over it, its own photo hides and its backdrop fades in
+    // step, and it goes when the photo has landed, by which time it shows
+    // nothing. Leaving earlier swapped what was on screen mid-move.
+    let gone = false;
+    const leave = () => {
+      if (gone) return;
+      gone = true;
+      router.back();
+    };
+    setChromeVisible(false);
     zoomClose({
       source: source ?? { uri: '' },
       from,
       to,
-      backdrop: 1 - dismissProgress.value,
-      onDone: () => {},
+      onShown: () => {
+        setHandedOff(true);
+        dismissProgress.value = withTiming(1, { duration: CLOSE_MS, easing: CLOSE_EASING });
+      },
+      onDone: leave,
     });
-    // A frame for the moving photo to be drawn over this screen before it goes.
-    requestAnimationFrame(() => requestAnimationFrame(() => router.back()));
+    // Should the overlay never answer, do not strand the viewer.
+    setTimeout(leave, CLOSE_MS + 1000);
   }, [assets, index, auth, router, dismissProgress]);
 
   const dismiss = useMemo(
@@ -461,7 +479,7 @@ export default function PhotoScreen() {
           after it, so two photos never touch mid-swipe, and the strip of the
           current page sits just off the right edge. */}
       <FlatList
-        style={{ width: pageWidth }}
+        style={{ width: pageWidth, opacity: handedOff ? 0 : 1 }}
         data={assets}
         keyExtractor={(item) => item.id}
         horizontal

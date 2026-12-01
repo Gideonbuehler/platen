@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { ImageSource } from 'expo-image';
+import { Easing } from 'react-native-reanimated';
 
 /**
  * Opening a photo from the grid, and closing it again, as one movement: the
@@ -9,8 +10,14 @@ import type { ImageSource } from 'expo-image';
  * The photo that moves is drawn by ZoomOverlay (src/components/ZoomOverlay),
  * above every screen; the grid and the viewer only say where it starts and
  * ends. The viewer route has no animation of its own: it appears under the
- * overlay once the photo has grown, and goes from under it before it shrinks.
+ * overlay once the photo has grown. On closing it stays, see-through, while
+ * the photo shrinks and its own backdrop fades in step, and goes once both
+ * are done, so nothing on screen changes at the moment it leaves.
  */
+
+/** How long closing takes, and its curve: decelerating all the way into the tile. */
+export const CLOSE_MS = 300;
+export const CLOSE_EASING = Easing.bezier(0.2, 0, 0, 1);
 
 export interface Rect {
   x: number;
@@ -27,6 +34,8 @@ export type ZoomJob =
       source: ImageSource;
       /** The tile's own thumbnail, already in memory: shown until `source` arrives. */
       placeholder?: ImageSource;
+      /** The tile to leave empty while its photo is in flight, from the moment the photo is drawn. */
+      hideId?: string;
       from: Rect;
       to: Rect;
       /** Once the photo fills the screen: show the viewer under it. */
@@ -39,8 +48,9 @@ export type ZoomJob =
       from: Rect;
       /** The tile to land in, or null to fade away where it is. */
       to: Rect | null;
-      /** How dark the backdrop already is (a swipe down has been fading it); 1 by default. */
-      backdrop?: number;
+      /** The moving photo is drawn over the viewer's: it can hide its own and start fading. */
+      onShown: () => void;
+      /** The photo has landed (or faded): the viewer can go. */
       onDone: () => void;
     };
 
