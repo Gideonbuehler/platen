@@ -17,13 +17,14 @@ import {
   chooseRotation,
   type PhotoCandidate,
 } from './pick';
+import { optionsFor, ROTATION_SIZE, rotationSlotMs } from './options';
 import {
   photoForWidget,
   readRotation,
   readRotations,
+  readWidgetOptions,
   readWidgetSources,
-  ROTATION_SIZE,
-  sourceKey,
+  slowestIntervals,
   writeRotation,
   type Rotation,
   type WidgetSource,
@@ -135,19 +136,23 @@ async function run({ newPhoto }: { newPhoto?: boolean }): Promise<void> {
   await publish(snapshot);
 }
 
-/** Every rotation a widget is set to, refreshed once per slot (or now, when forced). */
+/**
+ * Every rotation a widget is set to, refreshed once per slot (or now, when
+ * forced). A slot lasts long enough for each photo to get its turn at the
+ * slowest interval chosen for that person or group.
+ */
 async function refreshRotations(force: boolean): Promise<void> {
-  const chosen = new Map<string, Exclude<WidgetSource, { kind: 'memories' }>>();
-  for (const source of Object.values(await readWidgetSources())) {
-    if (source.kind !== 'memories') chosen.set(sourceKey(source), source);
-  }
+  const chosen = slowestIntervals(await readWidgetSources(), await readWidgetOptions());
   await Promise.all(
-    [...chosen].map(async ([key, source]) => {
+    [...chosen].map(async ([key, { source, everyMs }]) => {
       const previous = await readRotation(key);
-      const slot = slotNow(force);
-      if (!force && previous && previous.slot === slot && previous.photos.length > 0) return;
+      const slotMs = rotationSlotMs(everyMs);
+      const slot = rotationSlot(slotMs, force);
+      if (!force && previous && previous.slot === slot && previous.slotMs === slotMs && previous.photos.length > 0) {
+        return;
+      }
       try {
-        await writeRotation(key, await buildRotation(source, slot, previous));
+        await writeRotation(key, { ...(await buildRotation(source, slot, previous)), slotMs });
       } catch (err) {
         // The last rotation keeps showing until the next try.
         console.warn(`Platen widgets: could not refresh ${key}`, err);
@@ -222,6 +227,10 @@ export const currentSlot = () => Math.floor(Date.now() / PHOTO_SLOT_MS);
 
 const slotNow = (force: boolean) =>
   Math.floor(Date.now() / PHOTO_SLOT_MS) + (force ? Math.floor(Math.random() * 1000) : 0);
+
+/** The slot a rotation of this slot length is picked for now; forced, a fresh pick. */
+export const rotationSlot = (slotMs: number, force = false) =>
+  Math.floor(Date.now() / slotMs) + (force ? Math.floor(Math.random() * 1000) : 0);
 
 async function readPhoto(
   previous: WidgetPhoto | null,
@@ -324,6 +333,7 @@ async function readStats(): Promise<WidgetStats> {
 async function publish(snapshot: WidgetSnapshot): Promise<void> {
   if (Platform.OS === 'android') {
     const sources = await readWidgetSources();
+    const options = await readWidgetOptions();
     const rotations = await readRotations(sources);
     const now = Date.now();
     await Promise.all([
@@ -332,7 +342,8 @@ async function publish(snapshot: WidgetSnapshot): Promise<void> {
         renderWidget: (info) => (
           <PhotoWidget
             snapshot={snapshot}
-            photo={photoForWidget(info.widgetId, snapshot, sources, rotations, now)}
+            photo={photoForWidget(info.widgetId, snapshot, sources, rotations, now, options)}
+            showCaption={optionsFor(info.widgetId, options).showCaption}
             width={info.width || 160}
             height={info.height || 160}
           />

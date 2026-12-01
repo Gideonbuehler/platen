@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { optionsFor, type WidgetOptions } from './options';
 import { rotationIndex } from './pick';
 import type { WidgetPhoto, WidgetSnapshot } from './snapshot';
 
@@ -17,12 +18,23 @@ export type WidgetSource =
   | { kind: 'group'; id: string; name: string };
 
 const SOURCES_KEY = 'platen.widget.sources';
+const OPTIONS_KEY = 'platen.widget.options';
 const ROTATION_PREFIX = 'platen.widget.rotation.';
 
-/** A rotation is refreshed by the app; the widget moves to its next photo this often on its own. */
-export const ROTATE_EVERY_MS = 30 * 60 * 1000;
-/** Photos in a rotation. */
-export const ROTATION_SIZE = 6;
+export async function readWidgetOptions(): Promise<Record<string, Partial<WidgetOptions>>> {
+  try {
+    const raw = await AsyncStorage.getItem(OPTIONS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, Partial<WidgetOptions>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function setWidgetOptions(widgetId: number, options: WidgetOptions): Promise<void> {
+  const all = await readWidgetOptions();
+  all[String(widgetId)] = options;
+  await AsyncStorage.setItem(OPTIONS_KEY, JSON.stringify(all));
+}
 
 export const sourceKey = (source: WidgetSource): string =>
   source.kind === 'memories' ? 'memories' : `${source.kind}:${source.id}`;
@@ -48,6 +60,11 @@ export async function forgetWidget(widgetId: number): Promise<void> {
   const gone = sources[String(widgetId)];
   delete sources[String(widgetId)];
   await AsyncStorage.setItem(SOURCES_KEY, JSON.stringify(sources));
+  const options = await readWidgetOptions();
+  if (String(widgetId) in options) {
+    delete options[String(widgetId)];
+    await AsyncStorage.setItem(OPTIONS_KEY, JSON.stringify(options));
+  }
   if (gone && gone.kind !== 'memories' && !Object.values(sources).some((s) => sourceKey(s) === sourceKey(gone))) {
     await AsyncStorage.removeItem(ROTATION_PREFIX + sourceKey(gone)).catch(() => {});
   }
@@ -55,8 +72,10 @@ export async function forgetWidget(widgetId: number): Promise<void> {
 
 export interface Rotation {
   photos: WidgetPhoto[];
-  /** The few-hour slot it was picked for; a new slot picks afresh. */
+  /** The slot it was picked for; a new slot picks afresh. */
   slot: number;
+  /** How long its slots are (rotationSlotMs); older rotations have none and are re-picked once. */
+  slotMs?: number;
 }
 
 export async function readRotation(key: string): Promise<Rotation | null> {
@@ -79,12 +98,33 @@ export function photoForWidget(
   sources: Record<string, WidgetSource>,
   rotations: Map<string, Rotation | null>,
   now: number,
+  options: Record<string, Partial<WidgetOptions>> = {},
 ): WidgetPhoto | null {
   const source = sources[String(widgetId)];
   if (!source || source.kind === 'memories') return snapshot.photo;
   const rotation = rotations.get(sourceKey(source));
   if (!rotation || rotation.photos.length === 0) return snapshot.photo;
-  return rotation.photos[rotationIndex(rotation.photos.length, now, ROTATE_EVERY_MS)] ?? snapshot.photo;
+  const every = optionsFor(widgetId, options).rotateEveryMs;
+  return rotation.photos[rotationIndex(rotation.photos.length, now, every)] ?? snapshot.photo;
+}
+
+/**
+ * The longest interval among the widgets showing each person or group: one
+ * rotation serves them all, so its photos must last for the slowest.
+ */
+export function slowestIntervals(
+  sources: Record<string, WidgetSource>,
+  options: Record<string, Partial<WidgetOptions>>,
+): Map<string, { source: Exclude<WidgetSource, { kind: 'memories' }>; everyMs: number }> {
+  const result = new Map<string, { source: Exclude<WidgetSource, { kind: 'memories' }>; everyMs: number }>();
+  for (const [id, source] of Object.entries(sources)) {
+    if (source.kind === 'memories') continue;
+    const everyMs = optionsFor(Number(id), options).rotateEveryMs;
+    const key = sourceKey(source);
+    const have = result.get(key);
+    if (!have || everyMs > have.everyMs) result.set(key, { source, everyMs });
+  }
+  return result;
 }
 
 /** Every rotation the widgets use, read once for drawing them. */

@@ -12,7 +12,8 @@ import { MemoriesWidget } from './MemoriesWidget';
 import { PhotoWidget } from './PhotoWidget';
 import { RecentWidget } from './RecentWidget';
 import { StatsWidget } from './StatsWidget';
-import { forgetWidget, photoForWidget, readRotations, readWidgetSources } from '../sources';
+import { optionsFor } from '../options';
+import { forgetWidget, photoForWidget, readRotations, readWidgetOptions, readWidgetSources } from '../sources';
 
 /**
  * Android calls this, in a headless JS task, when a widget is added, resized
@@ -35,11 +36,14 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps): Promise<
   const width = widgetInfo.width > 0 ? widgetInfo.width : 160;
   const height = widgetInfo.height > 0 ? widgetInfo.height : 160;
   if (widgetInfo.widgetName === PHOTO_WIDGET) {
-    // A widget set to a person or group moves to its next photo on each
-    // periodic update, from the photos the app last saved for it.
-    const sources = await readWidgetSources();
-    const photo = photoForWidget(widgetInfo.widgetId, snapshot, sources, await readRotations(sources), Date.now());
-    renderWidget(<PhotoWidget snapshot={snapshot} photo={photo} width={width} height={height} />);
+    // A widget set to a person or group moves to its next photo once its
+    // interval has passed, from the photos the app last saved for it.
+    const [sources, options] = await Promise.all([readWidgetSources(), readWidgetOptions()]);
+    const photo = photoForWidget(widgetInfo.widgetId, snapshot, sources, await readRotations(sources), Date.now(), options);
+    const { showCaption } = optionsFor(widgetInfo.widgetId, options);
+    renderWidget(
+      <PhotoWidget snapshot={snapshot} photo={photo} showCaption={showCaption} width={width} height={height} />,
+    );
   } else if (widgetInfo.widgetName === MEMORIES_WIDGET) {
     renderWidget(<MemoriesWidget snapshot={snapshot} width={widgetInfo.width || 250} height={widgetInfo.height || 160} />);
   } else if (widgetInfo.widgetName === RECENT_WIDGET) {
