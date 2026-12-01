@@ -17,12 +17,15 @@ const BACKGROUND = '#141418';
 export function PhotoWidget({
   snapshot,
   photo: chosen,
+  showCaption = true,
   width,
   height,
 }: {
   snapshot: WidgetSnapshot;
   /** This widget's photo, when it shows a person or group; else on this day. */
   photo?: WidgetPhoto | null;
+  /** The name and date across the bottom; off shows the photo alone. */
+  showCaption?: boolean;
   width: number;
   height: number;
 }) {
@@ -85,29 +88,31 @@ export function PhotoWidget({
         />
       </FlexWidget>
 
-      <FlexWidget
-        style={{
-          height: 'match_parent',
-          width: 'match_parent',
-          justifyContent: 'flex-end',
-          paddingHorizontal: 14,
-          paddingBottom: 12,
-          backgroundGradient: { from: '#00000000', to: '#000000a6', orientation: 'TOP_BOTTOM' },
-        }}
-      >
-        <TextWidget
-          text={photo.title}
-          maxLines={1}
-          truncate="END"
-          style={{ fontSize: 15, fontWeight: '700', color: '#ffffff' }}
-        />
-        <TextWidget
-          text={photo.subtitle}
-          maxLines={1}
-          truncate="END"
-          style={{ fontSize: 12, color: '#ffffffe6' }}
-        />
-      </FlexWidget>
+      {showCaption && (
+        <FlexWidget
+          style={{
+            height: 'match_parent',
+            width: 'match_parent',
+            justifyContent: 'flex-end',
+            paddingHorizontal: 14,
+            paddingBottom: 12,
+            backgroundGradient: { from: '#00000000', to: '#000000a6', orientation: 'TOP_BOTTOM' },
+          }}
+        >
+          <TextWidget
+            text={photo.title}
+            maxLines={1}
+            truncate="END"
+            style={{ fontSize: 15, fontWeight: '700', color: '#ffffff' }}
+          />
+          <TextWidget
+            text={photo.subtitle}
+            maxLines={1}
+            truncate="END"
+            style={{ fontSize: 12, color: '#ffffffe6' }}
+          />
+        </FlexWidget>
+      )}
     </OverlapWidget>
   );
 }
