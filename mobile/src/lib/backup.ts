@@ -8,6 +8,7 @@ import { getAccessToken, getServerUrl } from './api';
 import { uploadBlockedReason, type DeviceState } from './conditions';
 import { guessMimeType } from './mime';
 import type { DeviceAssetsResponse } from '../types';
+import { phoneCaptureTime } from './captureTime';
 
 /**
  * Automatic camera-roll backup.
@@ -347,6 +348,8 @@ async function uploadAsset(
   const isVideo = asset.mediaType === MediaLibrary.MediaType.video;
   const mimeType = guessMimeType(asset.filename || localUri, isVideo);
 
+  const takenAt = phoneCaptureTime(asset.creationTime, asset.modificationTime);
+
   try {
     const result = await FileSystem.uploadAsync(`${base}/api/assets/upload`, localUri, {
       httpMethod: 'POST',
@@ -354,7 +357,9 @@ async function uploadAsset(
       fieldName: 'file',
       mimeType,
       parameters: {
-        takenAt: new Date(asset.creationTime).toISOString(),
+        // Left out when the phone has no real date for the file: the server
+        // reads one from the photo itself or its filename, rather than 1970.
+        ...(takenAt !== null ? { takenAt: new Date(takenAt).toISOString() } : {}),
         deviceId,
         deviceAssetId: asset.id,
       },

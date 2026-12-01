@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import type { JobType } from '@platen/shared';
 import { config } from '../config.js';
+import { dateFromFilename, plausibleOrNull } from '../lib/capture-time.js';
 import { sql } from '../db/index.js';
 import {
   buildStoragePath,
@@ -36,6 +37,7 @@ interface AssetRow {
   original_filename: string;
   duration_ms: number | null;
   taken_at: Date;
+  created_at: Date;
   library_id: string | null;
   /** Root of the external library, joined in; null for uploaded assets. */
   library_root: string | null;
@@ -57,7 +59,7 @@ function resolveOriginal(asset: AssetRow): string {
 async function loadAsset(assetId: string): Promise<AssetRow | null> {
   const rows = await sql<AssetRow[]>`
     SELECT a.id, a.owner_id, a.type, a.storage_path, a.original_filename,
-           a.duration_ms, a.taken_at, a.library_id, l.path AS library_root
+           a.duration_ms, a.taken_at, a.created_at, a.library_id, l.path AS library_root
     FROM assets a
     LEFT JOIN external_libraries l ON l.id = a.library_id
     WHERE a.id = ${assetId}
@@ -85,6 +87,15 @@ async function handleMetadata(assetId: string): Promise<void> {
   const meta =
     asset.type === 'video' ? await readVideoMetadata(absolute) : await readImageMetadata(absolute);
 
+  // The file's own capture time when it has a real one; otherwise what the
+  // upload said, unless that is a placeholder 1970; otherwise the date in the
+  // filename; and failing everything, when it reached the server. Never 1970.
+  const takenAt =
+    meta.takenAt ??
+    plausibleOrNull(asset.taken_at) ??
+    dateFromFilename(asset.original_filename) ??
+    asset.created_at;
+
   await sql.begin(async (tx) => {
     await tx`
       UPDATE assets SET
@@ -92,7 +103,7 @@ async function handleMetadata(assetId: string): Promise<void> {
         height = ${meta.height},
         duration_ms = ${meta.durationMs},
         orientation = ${meta.orientation},
-        taken_at = COALESCE(${meta.takenAt}, taken_at),
+        taken_at = ${takenAt},
         taken_at_offset = COALESCE(${meta.takenAtOffset}, taken_at_offset)
       WHERE id = ${assetId}
     `;
@@ -125,8 +136,8 @@ async function handleMetadata(assetId: string): Promise<void> {
   });
 
   // The upload was filed under the client's guess at the capture date. Now that
-  // EXIF has given the real one, move the file if it belongs in another month.
-  await refileByCaptureDate(asset, meta.takenAt);
+  // the real one is known, move the file if it belongs in another month.
+  await refileByCaptureDate(asset, takenAt);
 
   await enqueue('thumbnail', { assetId }, `thumbnail:${assetId}`);
 
@@ -145,9 +156,7 @@ async function handleMetadata(assetId: string): Promise<void> {
  * simply records the new path. The one outcome we never want — a row pointing
  * at a path with no file — is the one this ordering rules out.
  */
-async function refileByCaptureDate(asset: AssetRow, exifTakenAt: Date | null): Promise<void> {
-  if (!exifTakenAt) return;
-
+async function refileByCaptureDate(asset: AssetRow, takenAt: Date): Promise<void> {
   // External files belong to the user, not to us. Tidying them into YYYY/MM
   // folders would be reorganising someone's own directory tree behind their
   // back — the single most alarming thing an indexer could do.
@@ -156,7 +165,7 @@ async function refileByCaptureDate(asset: AssetRow, exifTakenAt: Date | null): P
   const desiredPath = buildStoragePath(
     asset.owner_id,
     asset.id,
-    exifTakenAt,
+    takenAt,
     asset.original_filename,
   );
   if (desiredPath === asset.storage_path) return;

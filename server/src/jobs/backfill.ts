@@ -38,8 +38,23 @@ export async function queueUnscannedFaces(): Promise<number> {
   return enqueueMany('face-detect', unscanned.map((row) => row.id));
 }
 
-/** At startup: catch up whichever features are on. */
+/**
+ * Photos stored with a placeholder capture time, from before the server knew
+ * one when it saw one: a clock's zero of 1970 (or QuickTime's 1904). Reading
+ * their metadata again now settles them on a real date (see handleMetadata),
+ * after which they are no longer picked up here.
+ */
+export async function queueImplausibleDates(): Promise<number> {
+  const zeros = await sql<{ id: string }[]>`
+    SELECT id FROM assets WHERE deleted_at IS NULL AND taken_at < '1971-01-01T00:00:00Z'
+  `;
+  return enqueueMany('metadata', zeros.map((row) => row.id));
+}
+
+/** At startup: catch up whichever features are on, and repair dates. */
 export async function backfillEnabledFeatures(log: (message: string) => void): Promise<void> {
+  const redated = await queueImplausibleDates();
+  if (redated > 0) log(`Queued ${redated} photo(s) dated 1970 to find their real date.`);
   if (config.ENABLE_ML) {
     const queued = await queueMissingEmbeddings();
     if (queued > 0) log(`Queued ${queued} photo(s) for the search index.`);

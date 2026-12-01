@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as MediaLibrary from 'expo-media-library';
 import type { Asset } from '../types';
 import type { LocalItem } from './gallery';
+import { phoneCaptureTime } from './captureTime';
 
 /**
  * The phone's own photos and videos, for the gallery, and a saved copy of the
@@ -20,8 +21,9 @@ export async function canReadLibrary(ask: boolean): Promise<boolean> {
 
 function toLocalItem(asset: MediaLibrary.Asset): LocalItem {
   const isVideo = asset.mediaType === MediaLibrary.MediaType.video;
-  // Some files carry no creation time; the modification time is the next best.
-  const taken = asset.creationTime || asset.modificationTime;
+  // Some files carry no creation time (or a 1970 zero); the modification time
+  // is the next best, and with neither, now, rather than the bottom of 1970.
+  const taken = phoneCaptureTime(asset.creationTime, asset.modificationTime) ?? Date.now();
   return {
     id: asset.id,
     uri: asset.uri,

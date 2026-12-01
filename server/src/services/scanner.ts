@@ -4,6 +4,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { extname, join, relative } from 'node:path';
 import { config } from '../config.js';
 import { sql } from '../db/index.js';
+import { dateFromFilename } from '../lib/capture-time.js';
 import { externalRootPath } from '../lib/storage.js';
 import { enqueue } from '../jobs/queue.js';
 
@@ -224,16 +225,19 @@ export async function scanLibrary(libraryId: string): Promise<ScanResult> {
       return;
     }
 
+    const name = relativePath.split('/').pop() ?? relativePath;
     const inserted = await sql<{ id: string }[]>`
       INSERT INTO assets (
         owner_id, library_id, checksum, type, original_filename, storage_path,
         mime_type, file_size, taken_at, source_mtime
       ) VALUES (
         ${library.owner_id}, ${libraryId}, ${checksumBuffer}, ${kind.type},
-        ${relativePath.split('/').pop() ?? relativePath}, ${relativePath},
+        ${name}, ${relativePath},
         ${kind.mime}, ${file.size},
         -- Provisional: the metadata job replaces this with EXIF capture time.
-        ${file.mtime}, ${file.mtime}
+        -- A file's modified time is often just when it was copied here, so the
+        -- date in its name, if it has one, is the better guess.
+        ${dateFromFilename(name) ?? file.mtime}, ${file.mtime}
       )
       ON CONFLICT (owner_id, checksum) DO NOTHING
       RETURNING id
