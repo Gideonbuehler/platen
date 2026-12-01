@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { optionsFor, type WidgetOptions } from './options';
+import { canFlipWidgetPhotos } from '../lib/nativeMedia';
+import { FLIP_ROTATION_SIZE, flips, optionsFor, ROTATION_SIZE, type WidgetOptions } from './options';
 import { rotationIndex } from './pick';
 import type { WidgetPhoto, WidgetSnapshot } from './snapshot';
 
@@ -76,6 +77,8 @@ export interface Rotation {
   slot: number;
   /** How long its slots are (rotationSlotMs); older rotations have none and are re-picked once. */
   slotMs?: number;
+  /** How many photos were asked for (more for a flipping widget). */
+  size?: number;
 }
 
 export async function readRotation(key: string): Promise<Rotation | null> {
@@ -115,16 +118,53 @@ export function photoForWidget(
 export function slowestIntervals(
   sources: Record<string, WidgetSource>,
   options: Record<string, Partial<WidgetOptions>>,
-): Map<string, { source: Exclude<WidgetSource, { kind: 'memories' }>; everyMs: number }> {
-  const result = new Map<string, { source: Exclude<WidgetSource, { kind: 'memories' }>; everyMs: number }>();
+): Map<string, { source: Exclude<WidgetSource, { kind: 'memories' }>; everyMs: number; size: number }> {
+  const result = new Map<string, { source: Exclude<WidgetSource, { kind: 'memories' }>; everyMs: number; size: number }>();
   for (const [id, source] of Object.entries(sources)) {
     if (source.kind === 'memories') continue;
     const everyMs = optionsFor(Number(id), options).rotateEveryMs;
+    // A rotation that some widget flips through every few seconds gets more photos.
+    const size = flips(everyMs) ? FLIP_ROTATION_SIZE : ROTATION_SIZE;
     const key = sourceKey(source);
     const have = result.get(key);
-    if (!have || everyMs > have.everyMs) result.set(key, { source, everyMs });
+    result.set(key, {
+      source,
+      everyMs: Math.max(everyMs, have?.everyMs ?? 0),
+      size: Math.max(size, have?.size ?? 0),
+    });
   }
   return result;
+}
+
+/** What a flipping photo widget shows: all of its rotation, handed to the home screen at once. */
+export interface FlipperPlan {
+  photos: { assetId: string; base64: string; title: string; subtitle: string }[];
+  everyMs: number;
+  showCaption: boolean;
+}
+
+/**
+ * The flipper to draw for this widget, or null to draw it the ordinary way:
+ * when its interval is a fast one, it shows a person or group whose photos
+ * are on hand, and this build can draw flippers.
+ */
+export function flipperFor(
+  widgetId: number,
+  sources: Record<string, WidgetSource>,
+  options: Record<string, Partial<WidgetOptions>>,
+  rotations: Map<string, Rotation | null>,
+): FlipperPlan | null {
+  const { rotateEveryMs, showCaption } = optionsFor(widgetId, options);
+  if (!flips(rotateEveryMs) || !canFlipWidgetPhotos()) return null;
+  const source = sources[String(widgetId)];
+  if (!source || source.kind === 'memories') return null;
+  const rotation = rotations.get(sourceKey(source));
+  if (!rotation || rotation.photos.length === 0) return null;
+  return {
+    photos: rotation.photos.map(({ assetId, base64, title, subtitle }) => ({ assetId, base64, title, subtitle })),
+    everyMs: rotateEveryMs,
+    showCaption,
+  };
 }
 
 /** Every rotation the widgets use, read once for drawing them. */

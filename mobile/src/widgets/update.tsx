@@ -2,9 +2,10 @@ import { ExtensionStorage } from '@bacons/apple-targets';
 import * as FileSystem from 'expo-file-system';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { Platform } from 'react-native';
-import { requestWidgetUpdate } from 'react-native-android-widget';
+import { getWidgetInfo, requestWidgetUpdate, requestWidgetUpdateById } from 'react-native-android-widget';
 import { api, getAccessToken, previewUrl, thumbnailUrl } from '../lib/api';
 import { getBlockedReason, getSettings, getStats } from '../lib/backup';
+import { showPhotoFlipper } from '../lib/nativeMedia';
 import type { Asset } from '../types';
 import { BackupWidget } from './android/BackupWidget';
 import { PhotoWidget } from './android/PhotoWidget';
@@ -19,6 +20,7 @@ import {
 } from './pick';
 import { optionsFor, ROTATION_SIZE, rotationSlotMs } from './options';
 import {
+  flipperFor,
   photoForWidget,
   readRotation,
   readRotations,
@@ -144,15 +146,19 @@ async function run({ newPhoto }: { newPhoto?: boolean }): Promise<void> {
 async function refreshRotations(force: boolean): Promise<void> {
   const chosen = slowestIntervals(await readWidgetSources(), await readWidgetOptions());
   await Promise.all(
-    [...chosen].map(async ([key, { source, everyMs }]) => {
+    [...chosen].map(async ([key, { source, everyMs, size }]) => {
       const previous = await readRotation(key);
       const slotMs = rotationSlotMs(everyMs);
       const slot = rotationSlot(slotMs, force);
-      if (!force && previous && previous.slot === slot && previous.slotMs === slotMs && previous.photos.length > 0) {
-        return;
-      }
+      const current =
+        previous &&
+        previous.slot === slot &&
+        previous.slotMs === slotMs &&
+        (previous.size ?? ROTATION_SIZE) === size &&
+        previous.photos.length > 0;
+      if (!force && current) return;
       try {
-        await writeRotation(key, { ...(await buildRotation(source, slot, previous)), slotMs });
+        await writeRotation(key, { ...(await buildRotation(source, slot, previous, size)), slotMs, size });
       } catch (err) {
         // The last rotation keeps showing until the next try.
         console.warn(`Platen widgets: could not refresh ${key}`, err);
@@ -166,9 +172,10 @@ export async function buildRotation(
   source: Exclude<WidgetSource, { kind: 'memories' }>,
   slot: number,
   previous: Rotation | null,
+  size = ROTATION_SIZE,
 ): Promise<Rotation> {
   const page = source.kind === 'person' ? await api.personAssets(source.id) : await api.groupAssets(source.id);
-  const picks = chooseRotation(page.items.map(toCandidate), slot, ROTATION_SIZE);
+  const picks = chooseRotation(page.items.map(toCandidate), slot, size);
   const known = new Map((previous?.photos ?? []).map((photo) => [photo.assetId, photo]));
   const photos: WidgetPhoto[] = [];
   for (const pick of picks) {
@@ -336,18 +343,36 @@ async function publish(snapshot: WidgetSnapshot): Promise<void> {
     const options = await readWidgetOptions();
     const rotations = await readRotations(sources);
     const now = Date.now();
+    // Photo widgets one at a time: each is either a flipper the home screen
+    // runs itself (a fast interval) or drawn the ordinary way.
+    const photoWidgets = await getWidgetInfo(PHOTO_WIDGET).catch(() => []);
     await Promise.all([
-      requestWidgetUpdate({
-        widgetName: PHOTO_WIDGET,
-        renderWidget: (info) => (
-          <PhotoWidget
-            snapshot={snapshot}
-            photo={photoForWidget(info.widgetId, snapshot, sources, rotations, now, options)}
-            showCaption={optionsFor(info.widgetId, options).showCaption}
-            width={info.width || 160}
-            height={info.height || 160}
-          />
-        ),
+      ...photoWidgets.map(async (info) => {
+        const flipper = flipperFor(info.widgetId, sources, options, rotations);
+        if (flipper) {
+          await showPhotoFlipper(
+            info.widgetId,
+            flipper.photos,
+            flipper.everyMs,
+            flipper.showCaption,
+            info.width || 160,
+            info.height || 160,
+          );
+          return;
+        }
+        await requestWidgetUpdateById({
+          widgetName: PHOTO_WIDGET,
+          widgetId: info.widgetId,
+          renderWidget: () => (
+            <PhotoWidget
+              snapshot={snapshot}
+              photo={photoForWidget(info.widgetId, snapshot, sources, rotations, now, options)}
+              showCaption={optionsFor(info.widgetId, options).showCaption}
+              width={info.width || 160}
+              height={info.height || 160}
+            />
+          ),
+        });
       }),
       requestWidgetUpdate({
         widgetName: MEMORIES_WIDGET,

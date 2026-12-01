@@ -4,7 +4,16 @@ import type { WidgetConfigurationScreenProps } from 'react-native-android-widget
 import { api } from '../../lib/api';
 import { dark as palette, fontSize, radius, spacing } from '../../lib/theme';
 import { readSnapshot } from '../snapshot';
-import { optionsFor, ROTATE_CHOICES, rotationSlotMs, type WidgetOptions } from '../options';
+import { canFlipWidgetPhotos, showPhotoFlipper } from '../../lib/nativeMedia';
+import {
+  FLIP_ROTATION_SIZE,
+  flips,
+  optionsFor,
+  ROTATE_CHOICES,
+  ROTATION_SIZE,
+  rotationSlotMs,
+  type WidgetOptions,
+} from '../options';
 import {
   readRotation,
   readWidgetOptions,
@@ -92,14 +101,34 @@ export function WidgetConfigurationScreen({ widgetInfo, renderWidget, setResult 
         const previous = await readRotation(key);
         const slotMs = rotationSlotMs(chosen.rotateEveryMs);
         const slot = rotationSlot(slotMs);
+        const fast = flips(chosen.rotateEveryMs) && canFlipWidgetPhotos();
+        const size = fast ? FLIP_ROTATION_SIZE : ROTATION_SIZE;
         // Kept when it is still this slot's, so changing only the caption
         // does not swap the photo on show.
         const rotation =
-          previous && previous.slot === slot && previous.slotMs === slotMs && previous.photos.length > 0
+          previous &&
+          previous.slot === slot &&
+          previous.slotMs === slotMs &&
+          (previous.size ?? ROTATION_SIZE) === size &&
+          previous.photos.length > 0
             ? previous
-            : { ...(await buildRotation(choice.source, slot, previous)), slotMs };
+            : { ...(await buildRotation(choice.source, slot, previous, size)), slotMs, size };
         await writeRotation(key, rotation);
         photo = rotation.photos[0] ?? snapshot.photo;
+
+        // A fast interval: hand the home screen the whole rotation to flip through.
+        if (fast && rotation.photos.length > 0) {
+          await showPhotoFlipper(
+            widgetInfo.widgetId,
+            rotation.photos.map(({ assetId, base64, title, subtitle }) => ({ assetId, base64, title, subtitle })),
+            chosen.rotateEveryMs,
+            chosen.showCaption,
+            widgetInfo.width > 0 ? widgetInfo.width : 160,
+            widgetInfo.height > 0 ? widgetInfo.height : 160,
+          );
+          setResult('ok');
+          return;
+        }
       }
       renderWidget(
         <PhotoWidget
@@ -150,7 +179,7 @@ export function WidgetConfigurationScreen({ widgetInfo, renderWidget, setResult 
               <Text style={styles.label}>Change photo every</Text>
               <Text style={styles.detail}>For a person or group</Text>
               <View style={styles.chips}>
-                {ROTATE_CHOICES.map((choice) => {
+                {ROTATE_CHOICES.filter((choice) => !choice.flips || canFlipWidgetPhotos()).map((choice) => {
                   const active = choice.ms === options.rotateEveryMs;
                   return (
                     <Pressable
