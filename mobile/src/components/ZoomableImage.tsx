@@ -191,8 +191,10 @@ export function ZoomableImage({
   const infoHeight = info?.height;
   const onInfoOpen = info?.onOpen;
   const onInfoClose = info?.onClose;
-  // What a vertical drag is doing, decided as it starts: 1 closing the
-  // viewer, 2 moving the info panel, 0 nothing.
+  // What a vertical drag is doing: 1 closing the viewer, 2 moving the info
+  // panel, 0 nothing, -1 not decided yet. Decided on its first movement, not
+  // as it starts: on some Android versions the start event still reports no
+  // movement, so nothing was ever chosen and neither swipe did anything.
   const mode = useSharedValue(0);
   const infoFrom = useSharedValue(0);
 
@@ -204,19 +206,23 @@ export function ZoomableImage({
     .activeOffsetY([-14, 14])
     .failOffsetX([-14, 14])
     .maxPointers(1)
-    .onStart((event) => {
-      const open = infoShown ? infoShown.value : 0;
-      if (infoShown && (event.translationY < 0 || open > 0.01)) {
-        mode.value = 2;
-        infoFrom.value = open;
-      } else if (onDismiss && event.translationY > 0) {
-        mode.value = 1;
-        if (onDismissStart) runOnJS(onDismissStart)();
-      } else {
-        mode.value = 0;
-      }
+    .onStart(() => {
+      mode.value = -1;
     })
     .onUpdate((event) => {
+      if (mode.value === -1) {
+        const up = event.translationY < 0 || (event.translationY === 0 && event.velocityY < 0);
+        const open = infoShown ? infoShown.value : 0;
+        if (infoShown && (up || open > 0.01)) {
+          mode.value = 2;
+          infoFrom.value = open;
+        } else if (onDismiss && !up) {
+          mode.value = 1;
+          if (onDismissStart) runOnJS(onDismissStart)();
+        } else {
+          mode.value = 0;
+        }
+      }
       if (mode.value === 2 && infoShown && infoHeight) {
         infoShown.value = infoProgress(infoFrom.value, event.translationY, infoHeight.value);
         return;

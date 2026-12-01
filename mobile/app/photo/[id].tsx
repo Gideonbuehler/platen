@@ -547,6 +547,10 @@ export default function PhotoScreen() {
           scrollEnabled={!zoomed && !swiping}
           showsHorizontalScrollIndicator={false}
           initialScrollIndex={index}
+          // Also where the native list starts: initialScrollIndex alone scrolls
+          // there after the first frame, and that frame (black, or the first
+          // photo) could show as the moving photo stepped aside, as a flash.
+          contentOffset={{ x: index * pageWidth, y: 0 }}
           getItemLayout={getItemLayout}
           onMomentumScrollEnd={onSettled}
           // Let go exactly on a page, nothing moves on and no momentum ends.
@@ -676,6 +680,15 @@ export default function PhotoScreen() {
 const PAGE_GAP = 20;
 
 /**
+ * The current photo has loaded: let the moving photo step aside, two frames
+ * on. Loaded is not yet drawn, nor the list yet scrolled to it, and stepping
+ * aside before both could show a frame of black or of another photo.
+ */
+function revealWhenDrawn(): void {
+  requestAnimationFrame(() => requestAnimationFrame(zoomReady));
+}
+
+/**
  * One page of the viewer. Memoised: on a swipe only the two pages whose
  * `active` changes re-render, not every page mounted.
  */
@@ -713,7 +726,7 @@ const ViewerPage = memo(function ViewerPage({
           isActive={active}
           width={width}
           height={height}
-          onReady={active ? zoomReady : undefined}
+          onReady={active ? revealWhenDrawn : undefined}
         />
       ) : (
         <ZoomableImage
@@ -729,7 +742,7 @@ const ViewerPage = memo(function ViewerPage({
           onTap={onTap}
           onZoomedChange={onZoomedChange}
           onError={item.local ? undefined : retryMediaAuth}
-          onLoad={active ? zoomReady : undefined}
+          onLoad={active ? revealWhenDrawn : undefined}
           dismiss={dismiss}
           info={info}
         />
