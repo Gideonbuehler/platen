@@ -14,6 +14,7 @@ import {
 import {
   ActivityIndicator,
   BackHandler,
+  findNodeHandle,
   PixelRatio,
   Pressable,
   RefreshControl,
@@ -33,7 +34,7 @@ import Reanimated, {
   runOnJS,
   useAnimatedRef,
   useAnimatedStyle,
-  useScrollViewOffset,
+  useEvent,
   useSharedValue,
   withSequence,
   withTiming,
@@ -421,13 +422,13 @@ export function PhotoGrid({
   const [listHeaderHeight, setListHeaderHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
-  // Bumped when the scroll view mounts, so the position reader below attaches to it.
-  const [, setScrollMounts] = useState(0);
+  // The scroll view while it is mounted: not while the grid shows its spinner.
+  const [scrollNode, setScrollNode] = useState<ScrollView | null>(null);
   const scrollHooks = useRef<ScrollHooks>({ attach: () => {}, contentHeight: () => {} });
   scrollHooks.current = {
     attach: (node) => {
-      scrollRef(node ?? undefined);
-      if (node) setScrollMounts((count) => count + 1);
+      if (node) scrollRef(node);
+      setScrollNode(node);
     },
     contentHeight: setContentHeight,
   };
@@ -452,7 +453,26 @@ export function PhotoGrid({
   // scrolling, so the scrollbar trailed the photos. Code here reads it back
   // with `scrollY.value`, which is always current.
   const scrollY = useSharedValue(0);
-  useScrollViewOffset(scrollRef as unknown as Parameters<typeof useScrollViewOffset>[0], scrollY);
+  // Attached to the scroll view only once it exists. Reanimated's own
+  // useScrollViewOffset asks its ref for the view on first render, and while
+  // a grid is still loading there is no view yet: it threw, and the app
+  // closed as it opened.
+  const scrollEvents = useEvent<{ contentOffset: { y: number } }>(
+    (event) => {
+      'worklet';
+      scrollY.value = event.contentOffset.y;
+    },
+    SCROLL_EVENTS,
+  ) as unknown as {
+    workletEventHandler: { registerForEvents: (tag: number) => void; unregisterFromEvents: (tag: number) => void };
+  };
+  useEffect(() => {
+    const tag = scrollNode ? findNodeHandle(scrollNode) : null;
+    if (!tag) return;
+    const handler = scrollEvents.workletEventHandler;
+    handler.registerForEvents(tag);
+    return () => handler.unregisterFromEvents(tag);
+  }, [scrollNode, scrollEvents]);
 
   const assetsRef = useRef(shown);
   assetsRef.current = shown;
@@ -1156,6 +1176,8 @@ export function PhotoGrid({
 }
 
 const rowKey = (row: GridRow<Asset>) => row.key;
+/** Everything that moves the scroll view: dragging, flinging, and scrolling it from code. */
+const SCROLL_EVENTS = ['onScroll', 'onScrollBeginDrag', 'onScrollEndDrag', 'onMomentumScrollBegin', 'onMomentumScrollEnd'];
 /** Headers and rows of photos are recycled separately, each into its own kind. */
 const rowType = (row: GridRow<Asset>) => row.kind;
 
