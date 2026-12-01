@@ -325,3 +325,70 @@ describe('photos the phone dates 1970', () => {
     assert.equal(row!.taken_at.toISOString(), row!.created_at.toISOString());
   });
 });
+
+describe('copies', () => {
+  const scene = (sunX: number) => `
+    <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900">
+      <rect width="1200" height="900" fill="#4a90d9"/>
+      <circle cx="${sunX}" cy="220" r="110" fill="#f6e05e"/>
+      <path d="M0 650 Q 300 450 600 640 T 1200 600 V 900 H 0 Z" fill="#3a7d44"/>
+      <rect x="820" y="520" width="140" height="160" fill="#744210"/>
+    </svg>`;
+  const picture = async (sunX: number, width: number, quality: number) => {
+    const { default: sharp } = await import('sharp');
+    return sharp(Buffer.from(scene(sunX))).resize(width).jpeg({ quality }).toBuffer();
+  };
+
+  it('finds the same picture saved twice, the bigger first, and moves albums and favourites to it', async () => {
+    const { runJob } = await import('../../src/jobs/handlers.js');
+    const big = (await upload(h.app, token, await picture(300, 1200, 92), 'big.jpg')).asset.id;
+    const small = (await upload(h.app, token, await picture(300, 500, 40), 'small.jpg')).asset.id;
+    const other = (await upload(h.app, token, await picture(800, 1200, 92), 'other.jpg')).asset.id;
+    for (const id of [big, small, other]) {
+      await runJob('metadata', { assetId: id });
+      await runJob('thumbnail', { assetId: id });
+    }
+
+    const response = await h.app.inject({ method: 'GET', url: '/api/assets/copies', headers: bearer(token) });
+    assert.equal(response.statusCode, 200, response.body);
+    const body = response.json() as { groups: { id: string }[][]; pending: number };
+    const group = body.groups.find((g) => g.some((asset) => [big, small, other].includes(asset.id)));
+    assert.deepEqual(
+      group?.map((asset) => asset.id),
+      [big, small],
+    );
+
+    const album = await h.app.inject({
+      method: 'POST',
+      url: '/api/albums',
+      headers: bearer(token),
+      payload: { name: 'Trip', assetIds: [small] },
+    });
+    assert.ok(album.statusCode < 300, album.body);
+    const albumId = (album.json() as { id: string }).id;
+    await h.sql`UPDATE assets SET is_favorite = true WHERE id = ${small}`;
+
+    const merged = await h.app.inject({
+      method: 'POST',
+      url: '/api/assets/copies/merge',
+      headers: bearer(token),
+      payload: { groups: [{ keep: big, remove: [small] }] },
+    });
+    assert.equal(merged.statusCode, 200, merged.body);
+    const [kept] = await h.sql<{ is_favorite: boolean }[]>`SELECT is_favorite FROM assets WHERE id = ${big}`;
+    assert.equal(kept?.is_favorite, true);
+    const inAlbum = await h.sql`SELECT 1 FROM album_assets WHERE album_id = ${albumId} AND asset_id = ${big}`;
+    assert.equal(inAlbum.length, 1, 'the kept photo did not join the album');
+  });
+
+  it('will not merge photos that belong to someone else', async () => {
+    const mine = (await upload(h.app, token, uniqueBytes())).asset.id;
+    const response = await h.app.inject({
+      method: 'POST',
+      url: '/api/assets/copies/merge',
+      headers: bearer(token),
+      payload: { groups: [{ keep: mine, remove: ['00000000-0000-4000-8000-000000000000'] }] },
+    });
+    assert.equal(response.statusCode, 404);
+  });
+});

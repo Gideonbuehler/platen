@@ -51,7 +51,9 @@ describe('catch-up for search and faces', () => {
         [ready, scanned, video].sort(),
         'wrong photos queued for search',
       );
-      assert.equal(messages.length, 2);
+      assert.equal(messages.filter((m) => /search index|face scanning/.test(m)).length, 2);
+      // Copy detection is not a feature to turn on: every photo with a preview gets a fingerprint.
+      assert.deepEqual(await queued('fingerprint'), [ready, scanned, video].sort(), 'wrong photos queued for copies');
 
       // A restart runs it again; nothing is queued twice.
       const again: string[] = [];

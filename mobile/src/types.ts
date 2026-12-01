@@ -117,6 +117,14 @@ export interface DuplicatesResponse {
   groups: Asset[][];
 }
 
+/** Copies of the same picture saved in different files. */
+export interface CopiesResponse {
+  /** Each group starts with the one to keep. */
+  groups: Asset[][];
+  /** Photos not yet compared, while older ones are fingerprinted. */
+  pending: number;
+}
+
 /** A photo's place on the map. */
 export interface PlacePoint {
   id: string;

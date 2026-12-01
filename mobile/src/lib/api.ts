@@ -17,6 +17,7 @@ import type {
   ServerSettingValue,
   ServerSettingsResponse,
   DuplicatesResponse,
+  CopiesResponse,
   PeopleGroup,
   PlacePoint,
   ShareLink,
@@ -297,6 +298,11 @@ export const api = {
   asset: (id: string) => request<Asset>(`/assets/${id}`),
   /** Photos that look nearly the same, grouped. */
   duplicates: () => request<DuplicatesResponse>('/assets/duplicates'),
+  /** The same picture saved in more than one file, grouped, the one to keep first. */
+  copies: () => request<CopiesResponse>('/assets/copies'),
+  /** Hands each copy's albums and favourite to the one kept, before the copies are deleted. */
+  mergeCopies: (groups: { keep: string; remove: string[] }[]) =>
+    request<{ merged: number }>('/assets/copies/merge', { method: 'POST', body: { groups } }),
   /** Every located photo, for the map. */
   places: () => request<PlacePoint[]>('/assets/places'),
   /** Chosen photos by id, at most 2000 at a time. */

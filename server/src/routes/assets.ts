@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type {
   Asset,
+  CopiesResponse,
   DeviceAssetsResponse,
   DuplicatesResponse,
   Memory,
@@ -17,6 +18,7 @@ import { sql } from '../db/index.js';
 import { dateFromFilename, plausibleOrNull } from '../lib/capture-time.js';
 import { badRequest, forbidden, notFound, quotaExceeded } from '../lib/errors.js';
 import { assetColumns, assetColumnsWithExif, toAssetDto, type AssetRow } from '../lib/mappers.js';
+import { groupCopies } from '../lib/fingerprint.js';
 import { classify } from '../lib/media-types.js';
 import { queryBoolean } from '../lib/query.js';
 import { IMMUTABLE_PRIVATE, sendFile } from '../lib/send-file.js';
@@ -48,6 +50,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOOKALIKE_WINDOW_SECONDS = 10 * 60;
 const LOOKALIKE_DISTANCE = 0.06;
 const MAX_LOOKALIKE_GROUPS = 500;
+const MAX_COPY_GROUPS = 1000;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -517,6 +520,111 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       .sort((x, y) => Date.parse(y[0]!.takenAt) - Date.parse(x[0]!.takenAt))
       .slice(0, MAX_LOOKALIKE_GROUPS);
     return { available: true, groups } satisfies DuplicatesResponse;
+  });
+
+  /**
+   * Copies: the same picture saved in more than one file (re-saved, sent back
+   * through a messaging app, exported smaller), found by the fingerprint each
+   * thumbnail records (src/lib/fingerprint.ts). Byte-identical files never get
+   * this far: uploads are de-duplicated by checksum. Each group starts with
+   * the one to keep: a favourite, else the most pixels, else the one with its
+   * camera's details, else the biggest file, else the oldest.
+   */
+  app.get('/copies', async (request) => {
+    const { userId } = auth(request);
+    const printed = await sql<
+      { id: string; fingerprint: Buffer; width: number | null; height: number | null; type: 'image' | 'video'; duration_ms: number | null }[]
+    >`
+      SELECT id, fingerprint, width, height, type, duration_ms
+      FROM assets
+      WHERE owner_id = ${userId} AND deleted_at IS NULL AND is_archived = false AND fingerprint IS NOT NULL
+    `;
+    const [waiting] = await sql<{ count: number }[]>`
+      SELECT COUNT(*)::int AS count FROM assets
+      WHERE owner_id = ${userId} AND deleted_at IS NULL AND is_archived = false
+        AND fingerprint IS NULL AND thumb_status <> 'failed'
+    `;
+    const pending = waiting?.count ?? 0;
+
+    const found = groupCopies(
+      printed.map((row) => ({
+        id: row.id,
+        fingerprint: row.fingerprint,
+        width: row.width,
+        height: row.height,
+        type: row.type,
+        durationMs: row.duration_ms,
+      })),
+    );
+    if (found.length === 0) return { groups: [], pending } satisfies CopiesResponse;
+
+    const rows = await sql<AssetRow[]>`
+      SELECT ${sql.unsafe(assetColumnsWithExif())}
+      FROM assets a
+      LEFT JOIN asset_exif e ON e.asset_id = a.id
+      WHERE a.owner_id = ${userId} AND a.id = ANY(${found.flat()}::uuid[])
+    `;
+    const byId = new Map(rows.map((row) => [row.id, toAssetDto(row)]));
+    const hasCamera = (asset: Asset) => Number(Boolean(asset.exif?.make || asset.exif?.model));
+    const keepFirst = (x: Asset, y: Asset) =>
+      Number(y.isFavorite) - Number(x.isFavorite) ||
+      (y.width ?? 0) * (y.height ?? 0) - (x.width ?? 0) * (x.height ?? 0) ||
+      hasCamera(y) - hasCamera(x) ||
+      y.fileSize - x.fileSize ||
+      Date.parse(x.createdAt) - Date.parse(y.createdAt);
+
+    const groups = found
+      .map((ids) => ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])).sort(keepFirst))
+      .filter((group) => group.length > 1)
+      .sort((x, y) => Date.parse(y[0]!.takenAt) - Date.parse(x[0]!.takenAt))
+      .slice(0, MAX_COPY_GROUPS);
+    return { groups, pending } satisfies CopiesResponse;
+  });
+
+  /**
+   * Before copies are deleted: what they had moves to the one kept. Its
+   * albums gain it where a copy was in them (as the album's cover too, if a
+   * copy was), and it becomes a favourite if any copy was one. The copies
+   * themselves are deleted afterwards, by the usual delete, so the phone's
+   * trash is offered too.
+   */
+  app.post('/copies/merge', async (request) => {
+    const { userId } = auth(request);
+    const { groups } = z
+      .object({
+        groups: z
+          .array(z.object({ keep: z.string().uuid(), remove: z.array(z.string().uuid()).min(1).max(100) }))
+          .min(1)
+          .max(MAX_COPY_GROUPS),
+      })
+      .parse(request.body);
+
+    const ids = [...new Set(groups.flatMap((group) => [group.keep, ...group.remove]))];
+    const [owned] = await sql<{ count: number }[]>`
+      SELECT COUNT(*)::int AS count FROM assets WHERE owner_id = ${userId} AND id = ANY(${ids}::uuid[])
+    `;
+    if ((owned?.count ?? 0) !== ids.length) throw notFound('Photo not found');
+    if (groups.some((group) => group.remove.includes(group.keep))) throw badRequest('A photo cannot be kept and removed');
+
+    await sql.begin(async (tx) => {
+      for (const { keep, remove } of groups) {
+        await tx`
+          INSERT INTO album_assets (album_id, asset_id, added_by, added_at)
+          SELECT album_id, ${keep}, added_by, MIN(added_at) FROM album_assets
+          WHERE asset_id = ANY(${remove}::uuid[])
+          GROUP BY album_id, added_by
+          ON CONFLICT (album_id, asset_id) DO NOTHING
+        `;
+        await tx`UPDATE albums SET cover_asset_id = ${keep} WHERE cover_asset_id = ANY(${remove}::uuid[])`;
+        await tx`
+          UPDATE assets SET is_favorite = true
+          WHERE id = ${keep} AND EXISTS (
+            SELECT 1 FROM assets WHERE id = ANY(${remove}::uuid[]) AND is_favorite = true
+          )
+        `;
+      }
+    });
+    return { merged: groups.length };
   });
 
   /** Chosen photos by id (the ones at a place on the map), newest first. */

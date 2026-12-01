@@ -17,23 +17,32 @@ import { fontSize, radius, spacing } from '../src/lib/theme';
 import type { Asset } from '../src/types';
 
 /**
- * Lookalikes: bursts, retakes and the same shot saved twice, found by the
- * server. Each group starts with the one Platen would keep (a favourite, else
- * the most pixels); tap another to keep that one instead. Deleting moves the
- * rest to the trash, Platen's and the phone's, so it can be undone.
+ * Copies: the same picture saved in more than one file (re-saved, sent back
+ * through a messaging app, exported smaller), found by the server. Each group
+ * starts with the one Platen would keep (a favourite, else the most pixels);
+ * tap another to keep that one instead. Before the rest are deleted, the one
+ * kept takes over their albums and favourite; deleting moves them to the
+ * trash, Platen's and the phone's, so it can be undone.
  */
 
 const THUMB = 104;
 
-const items = (count: number) => `${count} ${count === 1 ? 'photo' : 'photos'}`;
+const items = (count: number) => `${count} ${count === 1 ? 'copy' : 'copies'}`;
 
-export default function DuplicatesScreen() {
+/** Size in megapixels, so the copies can be told apart at a glance. */
+function megapixels(asset: Asset): string | null {
+  if (!asset.width || !asset.height) return null;
+  const mp = (asset.width * asset.height) / 1_000_000;
+  return mp >= 10 ? `${Math.round(mp)} MP` : `${mp.toFixed(1)} MP`;
+}
+
+export default function CopiesScreen() {
   const { palette } = useSession();
   const styles = useMemo(() => makeStyles(palette), [palette]);
   const auth = useMediaAuth();
 
   const [groups, setGroups] = useState<Asset[][] | null>(null);
-  const [available, setAvailable] = useState(true);
+  const [pending, setPending] = useState(0);
   const [error, setError] = useState<string | null>(null);
   // The one to keep in each group, by its first photo's id; the server's choice unless changed.
   const [keepers, setKeepers] = useState<Record<string, string>>({});
@@ -41,22 +50,30 @@ export default function DuplicatesScreen() {
 
   useEffect(() => {
     api
-      .duplicates()
+      .copies()
       .then((response) => {
-        setAvailable(response.available);
+        setPending(response.pending);
         setGroups(response.groups);
       })
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not look for lookalikes.'));
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not look for copies.'));
   }, []);
 
   const keeperOf = useCallback((group: Asset[]) => keepers[group[0]!.id] ?? group[0]!.id, [keepers]);
   const extras = useCallback((group: Asset[]) => group.filter((asset) => asset.id !== keeperOf(group)), [keeperOf]);
 
-  /** Deletes these, and takes the groups they emptied off the list. */
-  const remove = useCallback(async (toDelete: Asset[], key: string) => {
+  /**
+   * Hands each group's albums and favourite to the one kept, deletes the rest,
+   * and takes the groups they emptied off the list.
+   */
+  const remove = useCallback(async (chosen: Asset[][], key: string) => {
+    const merges = chosen
+      .map((group) => ({ keep: keeperOf(group), remove: extras(group).map((asset) => asset.id) }))
+      .filter((merge) => merge.remove.length > 0);
+    if (merges.length === 0) return;
     setBusy(key);
     try {
-      const outcome = await deleteEverywhere(toDelete);
+      await api.mergeCopies(merges);
+      const outcome = await deleteEverywhere(chosen.flatMap(extras));
       if (!outcome) return;
       announceChange({ removed: outcome.removed });
       const gone = new Set(outcome.removed);
@@ -71,47 +88,49 @@ export default function DuplicatesScreen() {
     } finally {
       setBusy(null);
     }
-  }, []);
+  }, [keeperOf, extras]);
 
   const total = (groups ?? []).reduce((sum, group) => sum + group.length - 1, 0);
 
   const cleanUpAll = () =>
     showAlert(
       `Delete ${items(total)}?`,
-      'The one marked Keep stays in each group. The rest go to Platen’s trash for 30 days, and to this phone’s trash if they are on it.',
+      'The one marked Keep stays in each group, in every album its copies were in. The copies go to Platen’s trash for 30 days, and to this phone’s trash if they are on it.',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: () => void remove((groups ?? []).flatMap(extras), 'all') },
+        { text: 'Delete', style: 'destructive', onPress: () => void remove(groups ?? [], 'all') },
       ],
       { icon: 'copy-outline', tone: 'danger' },
     );
 
+  const stillComparing =
+    pending > 0 ? `Still comparing ${pending.toLocaleString()} ${pending === 1 ? 'photo' : 'photos'}; more may turn up.` : null;
+
   if (error || !groups) {
     return (
       <View style={styles.center}>
-        <Stack.Screen options={{ title: 'Lookalikes' }} />
+        <Stack.Screen options={{ title: 'Copies' }} />
         {error ? <Text style={styles.message}>{error}</Text> : <ActivityIndicator color={palette.accent} />}
       </View>
     );
   }
 
-  if (!available || groups.length === 0) {
+  if (groups.length === 0) {
     return (
       <View style={styles.center}>
-        <Stack.Screen options={{ title: 'Lookalikes' }} />
-        <Ionicons name={available ? 'checkmark-circle-outline' : 'sparkles-outline'} size={36} color={palette.textTertiary} />
+        <Stack.Screen options={{ title: 'Copies' }} />
+        <Ionicons name="checkmark-circle-outline" size={36} color={palette.textTertiary} />
         <Text style={styles.message}>
-          {available
-            ? 'No lookalikes. Bursts and retakes of the same shot show up here.'
-            : 'Finding lookalikes needs the server’s machine learning turned on, the same that powers search.'}
+          No copies. A picture saved more than once, in different files, shows up here.
         </Text>
+        {stillComparing && <Text style={styles.note}>{stillComparing}</Text>}
       </View>
     );
   }
 
   return (
     <View style={styles.root}>
-      <Stack.Screen options={{ title: 'Lookalikes' }} />
+      <Stack.Screen options={{ title: 'Copies' }} />
       <FlatList
         data={groups}
         keyExtractor={(group) => group[0]!.id}
@@ -119,13 +138,15 @@ export default function DuplicatesScreen() {
         ListHeaderComponent={
           <View style={styles.summary}>
             <Text style={styles.summaryText}>
-              {groups.length} {groups.length === 1 ? 'group' : 'groups'} · {items(total)} you could delete
+              {groups.length} {groups.length === 1 ? 'picture' : 'pictures'} saved more than once · {items(total)} you
+              could delete
             </Text>
+            {stillComparing && <Text style={styles.note}>{stillComparing}</Text>}
             <PressableScale onPress={cleanUpAll} disabled={busy !== null} style={styles.cleanAll}>
               {busy === 'all' ? (
                 <ActivityIndicator size="small" color="#fff" />
               ) : (
-                <Text style={styles.cleanAllText}>Clean up all</Text>
+                <Text style={styles.cleanAllText}>Delete all copies</Text>
               )}
             </PressableScale>
           </View>
@@ -161,12 +182,17 @@ export default function DuplicatesScreen() {
                         <Ionicons name={kept ? 'checkmark' : 'trash-outline'} size={12} color="#fff" />
                         {kept && <Text style={styles.badgeText}>Keep</Text>}
                       </View>
+                      {megapixels(asset) && (
+                        <View style={styles.size}>
+                          <Text style={styles.sizeText}>{megapixels(asset)}</Text>
+                        </View>
+                      )}
                     </PressableScale>
                   );
                 })}
               </ScrollView>
               <PressableScale
-                onPress={() => void remove(extras(group), key)}
+                onPress={() => void remove([group], key)}
                 disabled={busy !== null}
                 style={styles.groupButton}
               >
@@ -196,6 +222,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       backgroundColor: p.surfaceBase,
     },
     message: { color: p.textSecondary, fontSize: fontSize.md, textAlign: 'center', lineHeight: 22 },
+    note: { color: p.textTertiary, fontSize: fontSize.xs, textAlign: 'center' },
     list: { padding: spacing.md, gap: spacing.md },
     summary: { gap: spacing.sm, marginBottom: spacing.sm },
     summaryText: { color: p.textSecondary, fontSize: fontSize.sm },
@@ -234,6 +261,17 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     badgeKeep: { backgroundColor: p.accent },
     badgeDrop: { backgroundColor: 'rgba(0,0,0,0.55)' },
     badgeText: { color: '#fff', fontSize: 11, fontWeight: '700' },
+    size: {
+      position: 'absolute',
+      right: 6,
+      bottom: 6,
+      paddingHorizontal: 5,
+      height: 18,
+      justifyContent: 'center',
+      borderRadius: radius.full,
+      backgroundColor: 'rgba(0,0,0,0.55)',
+    },
+    sizeText: { color: '#fff', fontSize: 10, fontWeight: '600' },
     groupButton: { alignSelf: 'flex-end', paddingVertical: spacing.xs, paddingHorizontal: spacing.sm },
     groupButtonText: { color: p.danger, fontWeight: '600', fontSize: fontSize.sm },
   });
