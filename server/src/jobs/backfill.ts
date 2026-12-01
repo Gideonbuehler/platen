@@ -51,10 +51,20 @@ export async function queueImplausibleDates(): Promise<number> {
   return enqueueMany('metadata', zeros.map((row) => row.id));
 }
 
+/** Photos with a thumbnail but no fingerprint yet, so copies of them can be found. */
+export async function queueMissingFingerprints(): Promise<number> {
+  const missing = await sql<{ id: string }[]>`
+    SELECT id FROM assets WHERE deleted_at IS NULL AND thumb_status = 'ready' AND fingerprint IS NULL
+  `;
+  return enqueueMany('fingerprint', missing.map((row) => row.id));
+}
+
 /** At startup: catch up whichever features are on, and repair dates. */
 export async function backfillEnabledFeatures(log: (message: string) => void): Promise<void> {
   const redated = await queueImplausibleDates();
   if (redated > 0) log(`Queued ${redated} photo(s) dated 1970 to find their real date.`);
+  const unprinted = await queueMissingFingerprints();
+  if (unprinted > 0) log(`Queued ${unprinted} photo(s) for copy detection.`);
   if (config.ENABLE_ML) {
     const queued = await queueMissingEmbeddings();
     if (queued > 0) log(`Queued ${queued} photo(s) for the search index.`);

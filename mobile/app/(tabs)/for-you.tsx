@@ -206,9 +206,9 @@ export default function ForYouScreen() {
             <Ionicons name="map" size={64} color={palette.accentMuted} style={styles.tileArt} />
             <TileLabel icon="location" label="Places" palette={palette} />
           </PressableScale>
-          <PressableScale style={styles.tile} onPress={() => router.push('/duplicates')}>
+          <PressableScale style={styles.tile} onPress={() => router.push('/copies')}>
             <Ionicons name="copy" size={64} color={palette.surfaceHover} style={styles.tileArt} />
-            <TileLabel icon="copy-outline" label="Lookalikes" palette={palette} />
+            <TileLabel icon="copy-outline" label="Copies" palette={palette} />
           </PressableScale>
         </View>
       </View>

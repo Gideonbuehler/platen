@@ -118,7 +118,7 @@ function RootNavigator() {
         <Stack.Screen name="trim/[id]" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="places/index" options={{ title: 'Places' }} />
         <Stack.Screen name="places/photos" />
-        <Stack.Screen name="duplicates" options={{ title: 'Lookalikes' }} />
+        <Stack.Screen name="copies" options={{ title: 'Copies' }} />
         <Stack.Screen name="memory" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="group/[id]" />
         <Stack.Screen name="group-edit" />

@@ -359,6 +359,14 @@ export interface DuplicatesResponse {
   groups: Asset[][];
 }
 
+/** Copies of the same picture saved in different files (GET /api/assets/copies). */
+export interface CopiesResponse {
+  /** Each group starts with the one to keep. */
+  groups: Asset[][];
+  /** Photos not yet compared, while older ones are fingerprinted. */
+  pending: number;
+}
+
 /** A photo's place on the map (GET /api/assets/places). */
 export interface PlacePoint {
   id: string;
@@ -394,7 +402,8 @@ export type JobType =
   | 'trash-purge'
   | 'file-purge'
   | 'sidecar'
-  | 'sidecar-sweep';
+  | 'sidecar-sweep'
+  | 'fingerprint';
 
 export interface JobStats {
   type: JobType;
