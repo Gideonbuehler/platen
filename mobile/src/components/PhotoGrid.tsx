@@ -70,7 +70,8 @@ import { retryMediaAuth, useMediaAuth } from '../lib/mediaAuth';
 import { noteGridBusy } from '../lib/thumbnailCache';
 import { mediaSource, type MediaAuth } from '../lib/mediaSource';
 import { useSession } from '../lib/session';
-import { setViewerAssets } from '../lib/viewer';
+import { applyStacks, expandStacks, type Stack } from '../lib/stackPlan';
+import { setViewerAssets, setViewerStacks } from '../lib/viewer';
 import { fontSize, radius, spacing } from '../lib/theme';
 import type { Asset } from '../types';
 import { GridScrubber } from './GridScrubber';
@@ -138,6 +139,11 @@ export interface PhotoGridProps {
    * crawl when it jumped.
    */
   preferPhoneFiles?: boolean;
+  /**
+   * Lookalikes to show as one photo each, the rest behind it (Photos only).
+   * Opening a stack's photo pages through all of it.
+   */
+  stacks?: Stack[] | null;
 }
 
 type Styles = ReturnType<typeof makeStyles>;
@@ -155,6 +161,7 @@ const Tile = memo(function Tile({
   selecting,
   selected,
   fromPhone,
+  stackCount,
   onPress,
   onPressIn,
   styles,
@@ -168,6 +175,8 @@ const Tile = memo(function Tile({
   selected: boolean;
   /** Draw the phone's own file rather than Platen's thumbnail. */
   fromPhone: boolean;
+  /** How many photos this one stands for, when it is the top of a stack. */
+  stackCount?: number;
   onPress: (id: string) => void;
   /** A finger came down: a tap may follow, so the full-size photo starts loading. */
   onPressIn: (id: string) => void;
@@ -210,6 +219,13 @@ const Tile = memo(function Tile({
       )}
 
       {asset.isFavorite && <View style={styles.favouriteDot} />}
+
+      {stackCount !== undefined && (
+        <View style={styles.stackBadge} accessibilityLabel={`Stack of ${stackCount} lookalikes`}>
+          <Ionicons name="layers" size={11} color="#fff" />
+          <Text style={styles.stackBadgeText}>{stackCount}</Text>
+        </View>
+      )}
 
       {asset.local && !asset.local.backedUp && (
         <View style={styles.notBackedUp} accessibilityLabel="Not backed up yet">
@@ -324,6 +340,7 @@ export function PhotoGrid({
   album,
   preferPhoneFiles = false,
   expectedDays = null,
+  stacks = null,
 }: PhotoGridProps) {
   const { palette } = useSession();
   const router = useRouter();
@@ -388,7 +405,13 @@ export function PhotoGrid({
       });
   }, [assets, changes]);
 
-  const rows = useMemo(() => buildRows(shown, columns, groupByDate), [shown, columns, groupByDate]);
+  // Each stack of lookalikes down to its top photo; the grid lays out what is left.
+  const stacked = useMemo(() => applyStacks(shown, stacks), [shown, stacks]);
+  const visible = stacked.shown;
+  const stackedRef = useRef(stacked);
+  stackedRef.current = stacked;
+
+  const rows = useMemo(() => buildRows(visible, columns, groupByDate), [visible, columns, groupByDate]);
   const layout = useMemo(() => rowOffsets(rows, HEADER_HEIGHT, rowHeight), [rows, rowHeight]);
 
   const listRef = useRef<FlashList<GridRow<Asset>>>(null);
@@ -433,6 +456,8 @@ export function PhotoGrid({
 
   const assetsRef = useRef(shown);
   assetsRef.current = shown;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const fromPhoneFor = useCallback(
     (asset: Asset) => !!asset.local && (preferPhoneFiles || isLocalOnly(asset) || !auth),
     [preferPhoneFiles, auth],
@@ -468,7 +493,9 @@ export function PhotoGrid({
     [],
   );
 
-  const locate = useCallback(async (id: string): Promise<Rect | null> => {
+  const locate = useCallback(async (asked: string): Promise<Rect | null> => {
+    // A photo behind a stack goes back to where the stack is.
+    const id = stackedRef.current.coverOf.get(asked) ?? asked;
     const now = placement.current;
     const rowIndex = now.rows.findIndex((row) => row.kind === 'photos' && row.assets.some((asset) => asset.id === id));
     const row = now.rows[rowIndex];
@@ -503,7 +530,15 @@ export function PhotoGrid({
 
   const openAsset = useCallback(
     async (id: string) => {
-      setViewerAssets(assetsRef.current);
+      // Each stack opens up in the viewer: its top photo, then the ones behind it.
+      const { behind } = stackedRef.current;
+      setViewerAssets(expandStacks(visibleRef.current, behind));
+      const stackMembers = new Map<string, string[]>();
+      for (const [cover, hidden] of behind) {
+        const members = [cover, ...hidden.map((asset) => asset.id)];
+        for (const member of members) stackMembers.set(member, members);
+      }
+      setViewerStacks(stackMembers);
       setTileLocator(locate);
       const asset = assetsRef.current.find((item) => item.id === id);
       const tileRect = asset ? await locate(id) : null;
@@ -759,7 +794,7 @@ export function PhotoGrid({
   // Runs on the JS thread: each step changes the selection, which is React
   // state anyway. Handlers are read through a ref so the gesture is built once
   // and a re-render mid-drag does not cancel it.
-  const order = useMemo(() => shown.map((asset) => asset.id), [shown]);
+  const order = useMemo(() => visible.map((asset) => asset.id), [visible]);
   const positionOf = useMemo(() => new Map(order.map((id, index) => [id, index])), [order]);
   const dragInfo = useRef({ rows, offsets: layout.offsets, tileSize, listHeaderHeight, order, positionOf });
   dragInfo.current = { rows, offsets: layout.offsets, tileSize, listHeaderHeight, order, positionOf };
@@ -939,6 +974,7 @@ export function PhotoGrid({
               selecting={selecting}
               selected={selecting && selected.has(asset.id)}
               fromPhone={fromPhoneFor(asset)}
+              stackCount={stacked.countOf.get(asset.id)}
               onPress={pressTile}
               onPressIn={warmTile}
               styles={styles}
@@ -947,7 +983,7 @@ export function PhotoGrid({
         </View>
       );
     },
-    [styles, rowHeight, tileSize, columns, auth, derivative, pressTile, warmTile, selecting, selected, toggleDay, palette, fromPhoneFor],
+    [styles, rowHeight, tileSize, columns, auth, derivative, pressTile, warmTile, selecting, selected, toggleDay, palette, fromPhoneFor, stacked],
   );
 
   /**
@@ -1166,6 +1202,19 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderRadius: radius.full,
       backgroundColor: 'rgba(0,0,0,0.55)',
     },
+    stackBadge: {
+      position: 'absolute',
+      right: 4,
+      top: 4,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      paddingHorizontal: 5,
+      height: 18,
+      borderRadius: radius.full,
+      backgroundColor: 'rgba(0,0,0,0.55)',
+    },
+    stackBadgeText: { fontSize: 10, color: '#fff', fontWeight: '700' },
     favouriteDot: {
       position: 'absolute',
       left: 5,

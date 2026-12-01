@@ -10,6 +10,7 @@ import type {
   Memory,
   Page,
   PlacePoint,
+  StacksResponse,
   TimelineBucket,
   UploadCheckResponse,
   UploadResult,
@@ -172,6 +173,90 @@ async function loadOwnedAsset(assetId: string, userId: string): Promise<AssetRow
 // ---------------------------------------------------------------------------
 // Routes
 // ---------------------------------------------------------------------------
+
+/**
+ * Lookalikes: photos taken within a few minutes of each other that look
+ * nearly the same to the CLIP model search uses (bursts, retakes). Grouped,
+ * with the one to keep first in each, newest group first. Needs the search
+ * embeddings; `available` is false without them. With `skipUnstacked`, photos
+ * the person took out of a stack are left out of every group.
+ */
+async function lookalikeGroups(
+  userId: string,
+  skipUnstacked: boolean,
+): Promise<{ available: boolean; groups: Asset[][] }> {
+  const [embedded] = await sql<{ present: boolean }[]>`
+    SELECT EXISTS (
+      SELECT 1 FROM asset_embeddings e JOIN assets a ON a.id = e.asset_id WHERE a.owner_id = ${userId}
+    ) AS present
+  `;
+  if (!embedded?.present) return { available: false, groups: [] };
+
+  const pairs = await sql<{ a: string; b: string }[]>`
+    SELECT a.id AS a, b.id AS b
+    FROM assets a
+    JOIN assets b
+      ON b.owner_id = a.owner_id
+     AND b.taken_at BETWEEN a.taken_at AND a.taken_at + (${`${LOOKALIKE_WINDOW_SECONDS} seconds`})::interval
+     AND (b.taken_at > a.taken_at OR b.id > a.id)
+    JOIN asset_embeddings ea ON ea.asset_id = a.id
+    JOIN asset_embeddings eb ON eb.asset_id = b.id
+    WHERE a.owner_id = ${userId}
+      AND a.deleted_at IS NULL AND b.deleted_at IS NULL
+      AND a.is_archived = false AND b.is_archived = false
+      AND a.type = 'image' AND b.type = 'image'
+      AND (ea.embedding <=> eb.embedding) < ${LOOKALIKE_DISTANCE}
+      ${
+        skipUnstacked
+          ? sql`AND NOT EXISTS (SELECT 1 FROM unstacked_assets u WHERE u.asset_id IN (a.id, b.id))`
+          : sql``
+      }
+  `;
+
+  // Pairs into groups: a burst of five is one group, not ten pairs.
+  const parent = new Map<string, string>();
+  const root = (id: string): string => {
+    let at = id;
+    while (parent.get(at) !== undefined && parent.get(at) !== at) at = parent.get(at)!;
+    parent.set(id, at);
+    return at;
+  };
+  for (const { a, b } of pairs) {
+    if (!parent.has(a)) parent.set(a, a);
+    if (!parent.has(b)) parent.set(b, b);
+    const ra = root(a);
+    const rb = root(b);
+    if (ra !== rb) parent.set(rb, ra);
+  }
+  const members = new Map<string, string[]>();
+  for (const id of parent.keys()) {
+    const group = members.get(root(id)) ?? [];
+    group.push(id);
+    members.set(root(id), group);
+  }
+  if (members.size === 0) return { available: true, groups: [] };
+
+  const rows = await sql<AssetRow[]>`
+    SELECT ${sql.unsafe(assetColumnsWithExif())}
+    FROM assets a
+    LEFT JOIN asset_exif e ON e.asset_id = a.id
+    WHERE a.owner_id = ${userId} AND a.id = ANY(${[...parent.keys()]}::uuid[])
+  `;
+  const byId = new Map(rows.map((row) => [row.id, toAssetDto(row)]));
+
+  // The one to keep: a favourite, else the most pixels, else the biggest file.
+  const keepFirst = (x: Asset, y: Asset) =>
+    Number(y.isFavorite) - Number(x.isFavorite) ||
+    (y.width ?? 0) * (y.height ?? 0) - (x.width ?? 0) * (x.height ?? 0) ||
+    y.fileSize - x.fileSize ||
+    Date.parse(x.takenAt) - Date.parse(y.takenAt);
+
+  const groups = [...members.values()]
+    .map((ids) => ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])).sort(keepFirst))
+    .filter((group) => group.length > 1)
+    .sort((x, y) => Date.parse(y[0]!.takenAt) - Date.parse(x[0]!.takenAt));
+  return { available: true, groups };
+}
 
 export async function assetRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
@@ -445,81 +530,37 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     })) satisfies PlacePoint[];
   });
 
-  /**
-   * Lookalikes: photos taken within a few minutes of each other that look
-   * nearly the same to the CLIP model search uses (bursts, retakes, the same
-   * shot saved twice). Exact copies never get this far: uploads are
-   * de-duplicated by checksum. Grouped, with the one to keep first in each.
-   */
+  /** Lookalikes, grouped, the one to keep first in each (see lookalikeGroups). */
   app.get('/duplicates', async (request) => {
     const { userId } = auth(request);
-    const [embedded] = await sql<{ present: boolean }[]>`
-      SELECT EXISTS (
-        SELECT 1 FROM asset_embeddings e JOIN assets a ON a.id = e.asset_id WHERE a.owner_id = ${userId}
-      ) AS present
+    const { available, groups } = await lookalikeGroups(userId, false);
+    return { available, groups: groups.slice(0, MAX_LOOKALIKE_GROUPS) } satisfies DuplicatesResponse;
+  });
+
+  /**
+   * Stacks: lookalikes shown in the timeline as one photo, the best of them,
+   * with the rest behind it. The same groups as /duplicates, less the photos
+   * the person took out of a stack.
+   */
+  app.get('/stacks', async (request) => {
+    const { userId } = auth(request);
+    const { available, groups } = await lookalikeGroups(userId, true);
+    return {
+      available,
+      stacks: groups.map((group) => ({ cover: group[0]!.id, ids: group.map((asset) => asset.id) })),
+    } satisfies StacksResponse;
+  });
+
+  /** Takes photos out of their stacks, for good: they show on their own again. */
+  app.post('/stacks/unstack', async (request) => {
+    const { userId } = auth(request);
+    const { ids } = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) }).parse(request.body);
+    const result = await sql`
+      INSERT INTO unstacked_assets (asset_id, owner_id)
+      SELECT id, owner_id FROM assets WHERE owner_id = ${userId} AND id = ANY(${ids}::uuid[])
+      ON CONFLICT (asset_id) DO NOTHING
     `;
-    if (!embedded?.present) return { available: false, groups: [] } satisfies DuplicatesResponse;
-
-    const pairs = await sql<{ a: string; b: string }[]>`
-      SELECT a.id AS a, b.id AS b
-      FROM assets a
-      JOIN assets b
-        ON b.owner_id = a.owner_id
-       AND b.taken_at BETWEEN a.taken_at AND a.taken_at + (${`${LOOKALIKE_WINDOW_SECONDS} seconds`})::interval
-       AND (b.taken_at > a.taken_at OR b.id > a.id)
-      JOIN asset_embeddings ea ON ea.asset_id = a.id
-      JOIN asset_embeddings eb ON eb.asset_id = b.id
-      WHERE a.owner_id = ${userId}
-        AND a.deleted_at IS NULL AND b.deleted_at IS NULL
-        AND a.is_archived = false AND b.is_archived = false
-        AND a.type = 'image' AND b.type = 'image'
-        AND (ea.embedding <=> eb.embedding) < ${LOOKALIKE_DISTANCE}
-    `;
-
-    // Pairs into groups: a burst of five is one group, not ten pairs.
-    const parent = new Map<string, string>();
-    const root = (id: string): string => {
-      let at = id;
-      while (parent.get(at) !== undefined && parent.get(at) !== at) at = parent.get(at)!;
-      parent.set(id, at);
-      return at;
-    };
-    for (const { a, b } of pairs) {
-      if (!parent.has(a)) parent.set(a, a);
-      if (!parent.has(b)) parent.set(b, b);
-      const ra = root(a);
-      const rb = root(b);
-      if (ra !== rb) parent.set(rb, ra);
-    }
-    const members = new Map<string, string[]>();
-    for (const id of parent.keys()) {
-      const group = members.get(root(id)) ?? [];
-      group.push(id);
-      members.set(root(id), group);
-    }
-    if (members.size === 0) return { available: true, groups: [] } satisfies DuplicatesResponse;
-
-    const rows = await sql<AssetRow[]>`
-      SELECT ${sql.unsafe(assetColumnsWithExif())}
-      FROM assets a
-      LEFT JOIN asset_exif e ON e.asset_id = a.id
-      WHERE a.owner_id = ${userId} AND a.id = ANY(${[...parent.keys()]}::uuid[])
-    `;
-    const byId = new Map(rows.map((row) => [row.id, toAssetDto(row)]));
-
-    // The one to keep: a favourite, else the most pixels, else the biggest file.
-    const keepFirst = (x: Asset, y: Asset) =>
-      Number(y.isFavorite) - Number(x.isFavorite) ||
-      (y.width ?? 0) * (y.height ?? 0) - (x.width ?? 0) * (x.height ?? 0) ||
-      y.fileSize - x.fileSize ||
-      Date.parse(x.takenAt) - Date.parse(y.takenAt);
-
-    const groups = [...members.values()]
-      .map((ids) => ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])).sort(keepFirst))
-      .filter((group) => group.length > 1)
-      .sort((x, y) => Date.parse(y[0]!.takenAt) - Date.parse(x[0]!.takenAt))
-      .slice(0, MAX_LOOKALIKE_GROUPS);
-    return { available: true, groups } satisfies DuplicatesResponse;
+    return { unstacked: result.count };
   });
 
   /**

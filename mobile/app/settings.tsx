@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
@@ -8,6 +8,7 @@ import { unregisterBackgroundBackup } from '../src/lib/backgroundTask';
 import { COLUMN_CHOICES } from '../src/lib/gridColumns';
 import { setGridColumns, useGridColumns } from '../src/lib/gridSize';
 import { useSession } from '../src/lib/session';
+import { setStacking, useStacking } from '../src/lib/stacking';
 import { fontSize, radius, spacing } from '../src/lib/theme';
 import { showAlert, showError } from '../src/lib/dialog';
 import { canSkipTrashPrompt, openTrashPromptSettings, trashPromptSkipped } from '../src/lib/nativeMedia';
@@ -25,6 +26,7 @@ export default function SettingsScreen() {
   const router = useRouter();
   const styles = makeStyles(palette);
   const columns = useGridColumns();
+  const stacking = useStacking();
 
   const [stats, setStats] = useState<{ assets: number; usageBytes: number } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -146,6 +148,23 @@ export default function SettingsScreen() {
         <Text style={styles.linkSubtitle}>You can also pinch any photo grid to resize it.</Text>
       </View>
 
+      <View style={styles.card}>
+        <View style={styles.switchRow}>
+          <View style={styles.switchText}>
+            <Text style={styles.linkTitle}>Stack lookalikes</Text>
+            <Text style={styles.linkSubtitle}>
+              Bursts and retakes show in Photos as one photo, the best of them, with a count. Open it to see the rest.
+            </Text>
+          </View>
+          <Switch
+            value={stacking}
+            onValueChange={setStacking}
+            trackColor={{ true: palette.accent, false: palette.surfaceHover }}
+            accessibilityLabel="Stack lookalikes"
+          />
+        </View>
+      </View>
+
       <Pressable style={styles.card} onPress={() => router.push('/backup')}>
         <Text style={styles.linkTitle}>Backup settings</Text>
         <Text style={styles.linkSubtitle}>
@@ -226,6 +245,8 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       color: p.textTertiary,
     },
     row: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
+    switchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+    switchText: { flex: 1, gap: 2 },
     rowLabel: { fontSize: fontSize.sm, color: p.textSecondary },
     rowValue: { flexShrink: 1, fontSize: fontSize.sm, color: p.textPrimary, textAlign: 'right' },
     linkTitle: { fontSize: fontSize.md, fontWeight: '600', color: p.textPrimary },

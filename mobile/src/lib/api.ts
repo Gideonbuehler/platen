@@ -18,6 +18,7 @@ import type {
   ServerSettingsResponse,
   DuplicatesResponse,
   CopiesResponse,
+  StacksResponse,
   PeopleGroup,
   PlacePoint,
   ShareLink,
@@ -298,6 +299,10 @@ export const api = {
   asset: (id: string) => request<Asset>(`/assets/${id}`),
   /** Photos that look nearly the same, grouped. */
   duplicates: () => request<DuplicatesResponse>('/assets/duplicates'),
+  /** Lookalikes to show in Photos as one photo each. */
+  stacks: () => request<StacksResponse>('/assets/stacks'),
+  /** Takes photos out of their stacks for good. */
+  unstack: (ids: string[]) => request<{ unstacked: number }>('/assets/stacks/unstack', { method: 'POST', body: { ids } }),
   /** The same picture saved in more than one file, grouped, the one to keep first. */
   copies: () => request<CopiesResponse>('/assets/copies'),
   /** Hands each copy's albums and favourite to the one kept, before the copies are deleted. */

@@ -23,6 +23,18 @@ export function getViewerAssets(): Asset[] {
   return assets;
 }
 
+/** The stacks among them: each photo in a stack, by id, to every photo of its stack. */
+let stacks = new Map<string, string[]>();
+
+export function setViewerStacks(next: Map<string, string[]>): void {
+  stacks = next;
+}
+
+/** The photos of the stack this one is in, the cover first, or null when it is in none. */
+export function stackOf(id: string): string[] | null {
+  return stacks.get(id) ?? null;
+}
+
 /** Position of an asset in the current list, or -1 when it is not present. */
 export function indexOfAsset(id: string): number {
   return assets.findIndex((asset) => asset.id === id);

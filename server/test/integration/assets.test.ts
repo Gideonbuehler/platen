@@ -392,3 +392,55 @@ describe('copies', () => {
     assert.equal(response.statusCode, 404);
   });
 });
+
+describe('stacks', () => {
+  const vector = (axis: number, nudgeAxis = -1, nudge = 0): string => {
+    const values = Array.from({ length: 512 }, (_, i) => (i === axis ? 1 : i === nudgeAxis ? nudge : 0));
+    const length = Math.hypot(...values);
+    return `[${values.map((v) => v / length).join(',')}]`;
+  };
+
+  it('puts a burst behind its best photo, and lets a photo out for good', async () => {
+    const ids = [
+      (await upload(h.app, token, uniqueBytes())).asset.id,
+      (await upload(h.app, token, uniqueBytes())).asset.id,
+      (await upload(h.app, token, uniqueBytes())).asset.id,
+    ];
+    await h.sql`UPDATE assets SET taken_at = '2021-08-08T08:00:00Z', width = 3000, height = 2000 WHERE id = ${ids[0]!}`;
+    await h.sql`UPDATE assets SET taken_at = '2021-08-08T08:00:01Z', width = 4000, height = 3000 WHERE id = ${ids[1]!}`;
+    await h.sql`UPDATE assets SET taken_at = '2021-08-08T08:00:02Z', width = 3000, height = 2000 WHERE id = ${ids[2]!}`;
+    await h.sql`
+      INSERT INTO asset_embeddings (asset_id, embedding, model) VALUES
+        (${ids[0]!}, ${vector(7)}::vector, 'test'),
+        (${ids[1]!}, ${vector(7, 8, 0.05)}::vector, 'test'),
+        (${ids[2]!}, ${vector(7, 9, 0.05)}::vector, 'test')
+      ON CONFLICT (asset_id) DO UPDATE SET embedding = EXCLUDED.embedding
+    `;
+
+    const stacksOf = async () => {
+      const response = await h.app.inject({ method: 'GET', url: '/api/assets/stacks', headers: bearer(token) });
+      assert.equal(response.statusCode, 200, response.body);
+      const body = response.json() as { available: boolean; stacks: { cover: string; ids: string[] }[] };
+      assert.equal(body.available, true);
+      return body.stacks.find((stack) => stack.ids.some((id) => ids.includes(id)));
+    };
+
+    const stack = await stacksOf();
+    assert.equal(stack?.cover, ids[1], 'the biggest photo is not on top');
+    assert.deepEqual([...stack!.ids].sort(), [...ids].sort());
+
+    const unstacked = await h.app.inject({
+      method: 'POST',
+      url: '/api/assets/stacks/unstack',
+      headers: bearer(token),
+      payload: { ids: [ids[2]] },
+    });
+    assert.equal(unstacked.statusCode, 200, unstacked.body);
+    assert.deepEqual([...(await stacksOf())!.ids].sort(), [ids[0], ids[1]].sort());
+
+    // Lookalikes still sees every photo: unstacking only changes the timeline.
+    const lookalikes = await h.app.inject({ method: 'GET', url: '/api/assets/duplicates', headers: bearer(token) });
+    const group = (lookalikes.json() as { groups: { id: string }[][] }).groups.find((g) => g.some((a) => ids.includes(a.id)));
+    assert.equal(group?.length, 3);
+  });
+});

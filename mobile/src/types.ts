@@ -117,6 +117,14 @@ export interface DuplicatesResponse {
   groups: Asset[][];
 }
 
+/** Lookalikes shown in the timeline as one photo. */
+export interface StacksResponse {
+  /** False when the server has no image understanding (ML) to compare photos with. */
+  available: boolean;
+  /** Each stack's photos, by id, the cover (the one shown) first. */
+  stacks: { cover: string; ids: string[] }[];
+}
+
 /** Copies of the same picture saved in different files. */
 export interface CopiesResponse {
   /** Each group starts with the one to keep. */
