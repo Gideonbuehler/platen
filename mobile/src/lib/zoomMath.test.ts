@@ -78,10 +78,10 @@ describe('swiping up for the info panel', () => {
     assert.equal(infoProgress(1, -100, 400), 1, 'up from open stays open');
   });
 
-  it('opens on a flick up or most of the way, closes on a flick down', () => {
-    assert.equal(shouldOpenInfo(0.2, -900), true);
-    assert.equal(shouldOpenInfo(0.9, 900), false);
-    assert.equal(shouldOpenInfo(0.6, 0), true);
-    assert.equal(shouldOpenInfo(0.3, 0), false);
+  it('opens on a light flick up or a quarter of the way, closes on a flick down', () => {
+    assert.equal(shouldOpenInfo(0.1, -400), true, 'a light flick');
+    assert.equal(shouldOpenInfo(0.9, 400), false);
+    assert.equal(shouldOpenInfo(0.3, 0), true, 'a short, slow swipe');
+    assert.equal(shouldOpenInfo(0.2, 0), false);
   });
 });

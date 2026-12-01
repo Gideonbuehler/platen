@@ -8,7 +8,6 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from '../src/lib/session';
 import { DialogHost } from '../src/components/DialogHost';
-import { ZoomOverlay } from '../src/components/ZoomOverlay';
 import { onCameraReview, takeCameraReview } from '../src/lib/nativeMedia';
 import { routeForOpenedFile } from '../src/lib/openedFile';
 import '../src/lib/backgroundTask'; // registers the TaskManager task definition
@@ -125,11 +124,12 @@ function RootNavigator() {
         <Stack.Screen name="group-edit" />
         <Stack.Screen
           name="photo/[id]"
-          // No animation of its own: the photo grows into place over the grid
-          // (ZoomOverlay), and the viewer fades itself in when opened otherwise.
-          // A see-through modal, so the grid stays drawn behind it: swiping a
-          // photo down reveals the grid as the backdrop fades, and the photo
-          // closing can be measured into a tile that is really on screen.
+          // No animation of its own: the photo grows into place over the grid,
+          // and the viewer fades itself in when opened otherwise.
+          // A see-through modal, so the grid stays drawn behind it: the photo
+          // grows out of its tile and shrinks back into it on this screen
+          // (FlyingPhoto), and swiping it down reveals the grid as the
+          // backdrop fades.
           options={{
             title: '',
             headerTransparent: true,
@@ -150,8 +150,6 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <SessionProvider>
           <RootNavigator />
-          {/* The photo moving between a grid and the viewer. */}
-          <ZoomOverlay />
           {/* The app's dialogs and toasts, above every screen. */}
           <DialogHost />
         </SessionProvider>

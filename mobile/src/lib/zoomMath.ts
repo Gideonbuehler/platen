@@ -96,10 +96,13 @@ export function infoProgress(start: number, dy: number, panelHeight: number): nu
   return Math.min(1, Math.max(0, start - dy / Math.max(1, panelHeight)));
 }
 
-/** Whether letting go leaves the panel open: flicked up, or dragged most of the way without a flick down. */
+/**
+ * Whether letting go leaves the panel open: a flick up, even a light one, or
+ * a quarter of the way without a flick down. A short, easy swipe is enough.
+ */
 export function shouldOpenInfo(progress: number, velocityY: number): boolean {
   'worklet';
-  if (velocityY < -500) return true;
-  if (velocityY > 500) return false;
-  return progress > 0.4;
+  if (velocityY < -300) return true;
+  if (velocityY > 300) return false;
+  return progress > 0.25;
 }

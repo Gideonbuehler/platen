@@ -3,7 +3,6 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import {
   ActivityIndicator,
   BackHandler,
-  Dimensions,
   FlatList,
   PixelRatio,
   Pressable,
@@ -34,14 +33,11 @@ import { onGalleryChange } from '../lib/galleryChanges';
 import { haptic } from '../lib/nativeMedia';
 import { setGridSelecting } from '../lib/selectionMode';
 import {
-  aspectOf,
   clearTileLocator,
-  fitRect,
-  fromWindow,
   rememberAspect,
+  setOpening,
   setTileLocator,
   useIsHiddenTile,
-  zoomOpen,
   type Rect,
 } from '../lib/zoomTransition';
 import { assetAtPoint, dragSelection, type DragMode } from '../lib/gridSelection';
@@ -381,12 +377,13 @@ export function PhotoGrid({
     // it and can be measured fresh; the last measurement is the fallback.
     const origin = (await measureOrigin()) ?? gridOrigin.current;
     if (!origin) return null;
-    return fromWindow({
+    // In window coordinates: the viewer converts them into its own.
+    return {
       x: origin.x + column * (now.tileSize + GAP),
       y: origin.y + top - scroll,
       width: now.tileSize,
       height: now.tileSize,
-    });
+    };
   }, [listRef, measureOrigin, scrollY]);
   useEffect(() => () => clearTileLocator(locate), [locate]);
 
@@ -399,38 +396,27 @@ export function PhotoGrid({
       setViewerAssets(assetsRef.current);
       setTileLocator(locate);
       const asset = assetsRef.current.find((item) => item.id === id);
-      const from = asset ? await locate(id) : null;
-      if (!asset || !from) {
-        router.push(`/photo/${id}`);
-        return;
-      }
-      const screen = Dimensions.get('window');
-      // Grows from the tile's thumbnail, which is already in memory, into the
-      // same full-size version the viewer shows; that one started loading when
-      // the finger came down, so it is usually ready before the photo has
-      // finished growing, and the viewer opens on it rather than on a
-      // stretched thumbnail.
-      // Waits a moment for the full-size version, so the photo opens sharp
-      // rather than as a stretched thumbnail that sharpens a beat later. It
-      // usually arrived while the finger was down; if the server is slow the
-      // photo opens anyway after a short wait.
-      warmTileRef.current(id);
-      const ready = warming.current.get(id);
-      if (ready) await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, OPEN_WAIT_MS))]);
+      const tileRect = asset ? await locate(id) : null;
+      if (asset && tileRect) {
+        // Waits a moment for the full-size version, so the photo opens sharp
+        // rather than as a stretched thumbnail that sharpens a beat later. It
+        // usually arrived while the finger was down; if the server is slow the
+        // photo opens anyway after a short wait.
+        warmTileRef.current(id);
+        const ready = warming.current.get(id);
+        if (ready) await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, OPEN_WAIT_MS))]);
 
-      const fromPhone = fromPhoneFor(asset);
-      const tile = fromPhone
-        ? { uri: asset.local!.uri }
-        : mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt);
-      const full = fromPhone ? tile : mediaSource(auth, `/assets/${asset.id}/preview`, asset.updatedAt);
-      zoomOpen({
-        source: full ?? tile ?? { uri: '' },
-        placeholder: tile,
-        hideId: id,
-        from,
-        to: fitRect(aspectOf(id, asset.width, asset.height), screen.width, screen.height),
-        onExpanded: () => router.push(`/photo/${id}`),
-      });
+        // The viewer grows the photo out of its tile itself (FlyingPhoto),
+        // from the tile's thumbnail, already in memory, into the full-size
+        // version the viewer then shows.
+        const fromPhone = fromPhoneFor(asset);
+        const thumbnail = fromPhone
+          ? { uri: asset.local!.uri }
+          : mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt);
+        const full = fromPhone ? thumbnail : mediaSource(auth, `/assets/${asset.id}/preview`, asset.updatedAt);
+        if (full) setOpening({ id, tile: tileRect, source: full, placeholder: thumbnail });
+      }
+      router.push(`/photo/${id}`);
     },
     [router, locate, fromPhoneFor, auth, derivative],
   );

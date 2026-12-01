@@ -40,6 +40,8 @@ export interface InfoHandlers {
   progress: SharedValue<number>;
   /** The panel's height, for how far a drag has to go. */
   height: SharedValue<number>;
+  /** A drag on the panel has begun: the viewer stops paging sideways meanwhile. */
+  onDragStart: () => void;
   onOpen: () => void;
   onClose: () => void;
 }
@@ -191,6 +193,7 @@ export function ZoomableImage({
   const infoHeight = info?.height;
   const onInfoOpen = info?.onOpen;
   const onInfoClose = info?.onClose;
+  const onInfoDragStart = info?.onDragStart;
   // What a vertical drag is doing: 1 closing the viewer, 2 moving the info
   // panel, 0 nothing, -1 not decided yet. Decided on its first movement, not
   // as it starts: on some Android versions the start event still reports no
@@ -216,6 +219,7 @@ export function ZoomableImage({
         if (infoShown && (up || open > 0.01)) {
           mode.value = 2;
           infoFrom.value = open;
+          if (onInfoDragStart) runOnJS(onInfoDragStart)();
         } else if (onDismiss && !up) {
           mode.value = 1;
           if (onDismissStart) runOnJS(onDismissStart)();
@@ -237,7 +241,10 @@ export function ZoomableImage({
     })
     .onEnd((event, success) => {
       if (mode.value === 2 && infoShown) {
-        if (success && shouldOpenInfo(infoShown.value, event.velocityY)) {
+        // Decided by where it is and how it was moving, even when the drag was
+        // cut short (the photo strip taking a sideways drift): snapping shut
+        // then was why the panel only stayed after a long swipe.
+        if (shouldOpenInfo(infoShown.value, event.velocityY)) {
           infoShown.value = withSpring(1, INFO_SPRING);
           if (onInfoOpen) runOnJS(onInfoOpen)();
         } else {

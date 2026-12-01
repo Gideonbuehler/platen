@@ -57,12 +57,14 @@ import {
   CLOSE_MS,
   fitRect,
   locateTile,
+  OPEN_EASING,
+  OPEN_MS,
+  relativeTo,
   setHiddenTile,
-  takeOpenedByZoom,
-  zoomClose,
-  zoomReady,
+  takeOpening,
   type Rect,
 } from '../../src/lib/zoomTransition';
+import { FlyingPhoto, type Flight } from '../../src/components/FlyingPhoto';
 
 /** The camera's own wall clock, matching the web client. */
 function captureWallClock(takenAt: string, offset: string | null): Date {
@@ -162,12 +164,9 @@ export default function PhotoScreen() {
   const [error, setError] = useState<string | null>(null);
   const auth = useMediaAuth();
 
-  // Opened by tapping a tile, the photo has already grown into place over the
-  // grid (src/lib/zoomTransition.ts); opened any other way, the viewer fades in.
-  // The moving photo steps aside once this screen's own sharp copy has drawn
-  // (onLoad below calls zoomReady), not after a fixed delay: stepping aside
-  // early showed the blurry placeholder for a moment.
-  const [openedByZoom] = useState(takeOpenedByZoom);
+  // Opened by tapping a tile, the photo grows out of it (startOpen below);
+  // opened any other way, the viewer fades in.
+  const [opening] = useState(() => takeOpening(id));
 
   /**
    * Chrome and the info sheet are overlays, never layout.
@@ -176,7 +175,7 @@ export default function PhotoScreen() {
    * was usually hidden, so every photo sat in a letterbox above dead space.
    * Media now fills the screen and everything else floats above it.
    */
-  const [chromeVisible, setChromeVisible] = useState(true);
+  const [chromeVisible, setChromeVisible] = useState(!opening);
   // While a photo is zoomed in, a drag pans it instead of paging.
   const [zoomed, setZoomed] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -186,12 +185,22 @@ export default function PhotoScreen() {
    * the photo shrinks with the finger the backdrop fades and the grid shows
    * behind it, with the photo's tile left empty for it to drop back into.
    */
-  const dismissProgress = useSharedValue(0);
+  // Opening from a tile, the backdrop starts clear and fades in as the photo grows.
+  const dismissProgress = useSharedValue(opening ? 1 : 0);
   const backdropStyle = useAnimatedStyle(() => ({ opacity: 1 - dismissProgress.value }));
   const [swiping, setSwiping] = useState(false);
   const chromeBeforeSwipe = useRef(true);
-  // Closing: the moving photo has taken over from this screen's own.
-  const [handedOff, setHandedOff] = useState(false);
+  /**
+   * The photo moving between its tile and the full screen, drawn above the
+   * pages. While it flies the pages are hidden, and it stands in for them.
+   */
+  const [flight, setFlight] = useState<Flight | null>(null);
+  const flightKey = useRef(0);
+  const [pagesShown, setPagesShown] = useState(!opening);
+  // This screen's top-left corner by measureInWindow, to turn tile positions
+  // (measured the same way) into its own coordinates.
+  const origin = useRef<{ x: number; y: number } | null>(null);
+  const rootRef = useRef<View>(null);
 
   const chrome = useRef(new Animated.Value(1)).current;
 
@@ -218,8 +227,15 @@ export default function PhotoScreen() {
     () => ({
       progress: infoShown,
       height: infoHeight,
-      onOpen: () => setInfoOpen(true),
-      onClose: () => setInfoOpen(false),
+      onDragStart: () => setSwiping(true),
+      onOpen: () => {
+        setSwiping(false);
+        setInfoOpen(true);
+      },
+      onClose: () => {
+        setSwiping(false);
+        setInfoOpen(false);
+      },
     }),
     [infoShown, infoHeight],
   );
@@ -297,30 +313,81 @@ export default function PhotoScreen() {
 
   const asset = assets[index];
 
-  // Closing: the photo shrinks back into its tile in the grid behind, which
-  // scrolls it into view if it is not; with no tile to go to, it fades.
-  // `dragged` is where a swipe down left the photo, to carry on from there.
+  // --- opening: the photo grows out of its tile ---------------------------
+  const openStarted = useRef(false);
+  const opened = useRef({ landed: false, drawn: false, done: false });
+  // The flying photo goes only once it has landed and the page under it has
+  // drawn its own copy, two frames on, so there is never a frame of neither.
+  const finishOpen = useCallback(() => {
+    const state = opened.current;
+    if (!state.landed || !state.drawn || state.done) return;
+    state.done = true;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        setFlight(null);
+        setHiddenTile(null);
+        setChromeVisible(true);
+      }),
+    );
+  }, []);
+  const onActiveDrawn = useCallback(() => {
+    opened.current.drawn = true;
+    finishOpen();
+  }, [finishOpen]);
+
+  const startOpen = useCallback(() => {
+    if (!opening || openStarted.current || !origin.current) return;
+    const current = assets.find((item) => item.id === opening.id);
+    openStarted.current = true;
+    const screen = Dimensions.get('window');
+    setFlight({
+      key: ++flightKey.current,
+      source: opening.source,
+      placeholder: opening.placeholder,
+      from: relativeTo(opening.tile, origin.current),
+      to: fitRect(aspectOf(opening.id, current?.width, current?.height), screen.width, screen.height),
+      duration: OPEN_MS,
+      easing: OPEN_EASING,
+      onStart: () => {
+        setHiddenTile(opening.id);
+        dismissProgress.value = withTiming(0, { duration: OPEN_MS, easing: OPEN_EASING });
+      },
+      onLanded: () => {
+        opened.current.landed = true;
+        setPagesShown(true);
+        finishOpen();
+      },
+    });
+  }, [opening, assets, dismissProgress, finishOpen]);
+
+  const measureRoot = useCallback(() => {
+    rootRef.current?.measureInWindow((x, y) => {
+      origin.current = { x, y };
+      startOpen();
+    });
+  }, [startOpen]);
+
+  // --- closing: the photo shrinks back into its tile -------------------------
+  // The grid behind scrolls the tile into view if it is not; with no tile to
+  // go to, the photo fades where it is. `dragged` is where a swipe down left
+  // the photo, to carry on from there.
   const closing = useRef(false);
   const close = useCallback(async (dragged?: Rect) => {
     if (closing.current) return;
     closing.current = true;
     const current = assets[index];
-    if (!current) {
+    if (!current || !origin.current) {
       router.back();
       return;
     }
     const screen = Dimensions.get('window');
     const from =
       dragged ?? fitRect(aspectOf(current.id, current.width, current.height), screen.width, screen.height);
-    const to = await locateTile(current.id);
-    if (to) setHiddenTile(current.id);
+    const tile = await locateTile(current.id);
+    const to = tile ? relativeTo(tile, origin.current) : null;
     const source = current.local
       ? { uri: current.local.uri }
       : mediaSource(auth, `/assets/${current.id}/preview`, current.updatedAt);
-    // This screen stays while the photo shrinks, see-through: once the moving
-    // copy is drawn over it, its own photo hides and its backdrop fades in
-    // step, and it goes when the photo has landed, by which time it shows
-    // nothing. Leaving earlier swapped what was on screen mid-move.
     let gone = false;
     const leave = () => {
       if (gone) return;
@@ -328,18 +395,27 @@ export default function PhotoScreen() {
       router.back();
     };
     setChromeVisible(false);
-    zoomClose({
+    setFlight({
+      key: ++flightKey.current,
       source: source ?? { uri: '' },
       from,
       to,
-      onShown: () => {
-        setHandedOff(true);
+      duration: CLOSE_MS,
+      easing: CLOSE_EASING,
+      onStart: () => {
+        setPagesShown(false);
+        if (to) setHiddenTile(current.id);
         dismissProgress.value = withTiming(1, { duration: CLOSE_MS, easing: CLOSE_EASING });
       },
-      onDone: leave,
+      // The tile reappears under the landed photo first; this screen goes two
+      // frames later, so the photo and the tile are never both missing.
+      onLanded: () => {
+        setHiddenTile(null);
+        requestAnimationFrame(() => requestAnimationFrame(leave));
+      },
     });
-    // Should the overlay never answer, do not strand the viewer.
-    setTimeout(leave, CLOSE_MS + 1000);
+    // Should the photo never land, do not strand the viewer.
+    setTimeout(leave, CLOSE_MS + 1500);
   }, [assets, index, auth, router, dismissProgress]);
 
   const dismiss = useMemo(
@@ -505,9 +581,10 @@ export default function PhotoScreen() {
         onZoomedChange={setZoomed}
         dismiss={itemIndex === index ? dismiss : undefined}
         info={itemIndex === index ? info : undefined}
+        onDrawn={itemIndex === index ? onActiveDrawn : undefined}
       />
     ),
-    [index, width, height, auth, onTapPhoto, dismiss, info],
+    [index, width, height, auth, onTapPhoto, dismiss, info, onActiveDrawn],
   );
 
 
@@ -528,8 +605,15 @@ export default function PhotoScreen() {
   }
 
   return (
-    <Reanimated.View style={styles.root} entering={openedByZoom ? undefined : FadeIn.duration(260)}>
+    <Reanimated.View style={styles.root} entering={opening ? undefined : FadeIn.duration(260)}>
       <Stack.Screen options={{ headerShown: false }} />
+      <View
+        ref={rootRef}
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+        collapsable={false}
+        onLayout={measureRoot}
+      />
       <Reanimated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} pointerEvents="none" />
 
       {/* ---- Media, edge to edge -------------------------------------- */}
@@ -538,7 +622,7 @@ export default function PhotoScreen() {
           current page sits just off the right edge. */}
       <Reanimated.View style={liftStyle}>
         <FlatList
-          style={{ width: pageWidth, opacity: handedOff ? 0 : 1 }}
+          style={{ width: pageWidth, opacity: pagesShown ? 1 : 0 }}
           data={assets}
           keyExtractor={(item) => item.id}
           horizontal
@@ -564,6 +648,8 @@ export default function PhotoScreen() {
           renderItem={renderPage}
         />
       </Reanimated.View>
+
+      <FlyingPhoto flight={flight} />
 
       {/* ---- Top chrome ------------------------------------------------ */}
       <Animated.View
@@ -679,14 +765,6 @@ export default function PhotoScreen() {
 /** Room left black between two photos while swiping. */
 const PAGE_GAP = 20;
 
-/**
- * The current photo has loaded: let the moving photo step aside, two frames
- * on. Loaded is not yet drawn, nor the list yet scrolled to it, and stepping
- * aside before both could show a frame of black or of another photo.
- */
-function revealWhenDrawn(): void {
-  requestAnimationFrame(() => requestAnimationFrame(zoomReady));
-}
 
 /**
  * One page of the viewer. Memoised: on a swipe only the two pages whose
@@ -702,6 +780,7 @@ const ViewerPage = memo(function ViewerPage({
   onZoomedChange,
   dismiss,
   info,
+  onDrawn,
 }: {
   item: Asset;
   active: boolean;
@@ -712,6 +791,8 @@ const ViewerPage = memo(function ViewerPage({
   onZoomedChange: (zoomed: boolean) => void;
   dismiss: DismissHandlers | undefined;
   info: InfoHandlers | undefined;
+  /** This page's photo has loaded (only the current page is told). */
+  onDrawn: (() => void) | undefined;
 }) {
   // The phone's own file when it has one: full quality, no download.
   const onPhone = item.local ? { uri: item.local.uri } : undefined;
@@ -726,7 +807,7 @@ const ViewerPage = memo(function ViewerPage({
           isActive={active}
           width={width}
           height={height}
-          onReady={active ? revealWhenDrawn : undefined}
+          onReady={onDrawn}
         />
       ) : (
         <ZoomableImage
@@ -742,7 +823,7 @@ const ViewerPage = memo(function ViewerPage({
           onTap={onTap}
           onZoomedChange={onZoomedChange}
           onError={item.local ? undefined : retryMediaAuth}
-          onLoad={active ? revealWhenDrawn : undefined}
+          onLoad={onDrawn}
           dismiss={dismiss}
           info={info}
         />
