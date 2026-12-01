@@ -81,8 +81,13 @@ import { SelectionBar } from './SelectionBar';
 import { duration, easeOut } from '../lib/motion';
 
 const GAP = 2;
-/** The most a tap waits for a photo's full-size version before opening it anyway. */
-const OPEN_WAIT_MS = 350;
+/**
+ * The most a tap waits for a photo's full-size version before opening it
+ * anyway. Short: the photo grows from its thumbnail, already in memory, and
+ * the full-size version, fetched since the finger came down, takes over
+ * during the movement. A longer wait was felt as the app being slow to react.
+ */
+const OPEN_WAIT_MS = 120;
 /** Day headers have a fixed height too, so every row's position is known. */
 const HEADER_HEIGHT = 44;
 /** The scrollbar appears once the grid is this many screens long. */
@@ -530,9 +535,14 @@ export function PhotoGrid({
       scrollY.value = scroll;
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }
-    // The viewer is a see-through modal, so the grid stays laid out behind
-    // it and can be measured fresh; the last measurement is the fallback.
-    const origin = (await measureOrigin()) ?? gridOrigin.current;
+    // Where the grid is on screen does not change while it is open, so the
+    // last measurement serves when nothing scrolled: no waiting on a fresh one.
+    // The viewer is a see-through modal, so the grid stays laid out behind it
+    // and can still be measured when there is none yet.
+    const cached = gridOrigin.current;
+    const origin = cached ?? (await measureOrigin());
+    // Measured again behind the scenes, for next time.
+    if (cached) void measureOrigin();
     if (!origin) return null;
     // In window coordinates: the viewer converts them into its own.
     return {
@@ -1112,7 +1122,7 @@ export function PhotoGrid({
   const showScrubber = rows.length > 0 && viewportHeight > 0 && contentHeight > viewportHeight * SCRUBBER_MIN_SCREENS;
 
   return (
-    <View style={styles.fill} ref={gridView} collapsable={false}>
+    <View style={styles.fill} ref={gridView} collapsable={false} onLayout={() => void measureOrigin()}>
       <GestureDetector gesture={gestures}>
         <Reanimated.View
           style={[styles.fill, pinchStyle]}

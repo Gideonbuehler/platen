@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -57,10 +57,12 @@ import {
   CLOSE_EASING,
   CLOSE_MS,
   fitRect,
+  lastViewerOrigin,
   locateTile,
   OPEN_EASING,
   OPEN_MS,
   relativeTo,
+  rememberViewerOrigin,
   setHiddenTile,
   takeOpening,
   type Rect,
@@ -200,7 +202,9 @@ export default function PhotoScreen() {
   const [pagesShown, setPagesShown] = useState(!opening);
   // This screen's top-left corner by measureInWindow, to turn tile positions
   // (measured the same way) into its own coordinates.
-  const origin = useRef<{ x: number; y: number } | null>(null);
+  // Starts as the last viewer's (it fills the window the same way), so the
+  // photo starts moving on the first frame; the fresh measurement follows.
+  const origin = useRef<{ x: number; y: number } | null>(lastViewerOrigin());
   const rootRef = useRef<View>(null);
 
   const chrome = useRef(new Animated.Value(1)).current;
@@ -315,8 +319,9 @@ export default function PhotoScreen() {
   const asset = assets[index];
 
   // --- stacks: lookalikes the grid showed as one photo -----------------------
-  // The viewer pages through a stack's photos one after another; a pill says
-  // where in it you are, and takes the whole stack apart on request.
+  // The viewer pages through a stack's photos one after another. A strip of
+  // them along the bottom shows the whole stack and jumps to any of it; the
+  // stack is taken apart only from its own button there.
   const [unstacked, setUnstacked] = useState<Set<string>>(() => new Set());
   const stack = asset && !unstacked.has(asset.id) ? stackOf(asset.id) : null;
   const unstack = useCallback(async () => {
@@ -382,9 +387,17 @@ export default function PhotoScreen() {
   const measureRoot = useCallback(() => {
     rootRef.current?.measureInWindow((x, y) => {
       origin.current = { x, y };
+      rememberViewerOrigin(origin.current);
       startOpen();
     });
   }, [startOpen]);
+  // With a corner remembered from last time, the photo sets off before this
+  // screen is first drawn, without waiting to measure it.
+  useLayoutEffect(() => {
+    if (origin.current) startOpen();
+    // Once, as the screen appears.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // --- closing: the photo shrinks back into its tile -------------------------
   // The grid behind scrolls the tile into view if it is not; with no tile to
@@ -486,6 +499,19 @@ export default function PhotoScreen() {
     if (swiping) return;
     pagerRef.current?.scrollToOffset({ offset: index * pageWidth, animated: true });
   }, [swiping, index, pageWidth]);
+  // Straight to a photo of the stack, from the strip.
+  const positionOf = useMemo(() => new Map(assets.map((item, i) => [item.id, i])), [assets]);
+  const jumpTo = useCallback(
+    (targetId: string) => {
+      const target = positionOf.get(targetId);
+      if (target === undefined) return;
+      haptic('tick');
+      pagerRef.current?.scrollToOffset({ offset: target * pageWidth, animated: false });
+      setIndex(target);
+    },
+    [positionOf, pageWidth],
+  );
+
   const onSettled = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const next = Math.round(event.nativeEvent.contentOffset.x / pageWidth);
@@ -697,18 +723,15 @@ export default function PhotoScreen() {
         </PressableScale>
 
         {stack && asset && (
-          <PressableScale
+          <View
             style={styles.stackPill}
-            onPress={() => void unstack()}
-            accessibilityLabel={`Photo ${stack.indexOf(asset.id) + 1} of ${stack.length} in a stack of lookalikes. Tap to unstack.`}
+            accessibilityLabel={`Photo ${stack.indexOf(asset.id) + 1} of ${stack.length} in a stack of lookalikes`}
           >
             <Ionicons name="layers-outline" size={14} color="#fff" />
             <Text style={styles.stackPillText}>
               {stack.indexOf(asset.id) + 1} of {stack.length}
             </Text>
-            <View style={styles.stackPillDivider} />
-            <Text style={styles.stackPillText}>Unstack</Text>
-          </PressableScale>
+          </View>
         )}
 
         {assets.length > 1 && (
@@ -717,6 +740,53 @@ export default function PhotoScreen() {
           </Text>
         )}
       </Animated.View>
+
+      {/* ---- A stack's photos ------------------------------------------ */}
+      {stack && asset && (
+        <Animated.View
+          style={[
+            styles.stackStrip,
+            { opacity: chrome, maxWidth: width - spacing.md * 2, bottom: Math.max(insets.bottom, spacing.lg) + spacing.md + 56 },
+          ]}
+          pointerEvents={chromeVisible ? 'auto' : 'none'}
+        >
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stackStripRow}>
+            {stack.map((memberId) => {
+              const member = assets[positionOf.get(memberId) ?? -1];
+              if (!member) return null;
+              const current = memberId === asset.id;
+              return (
+                <PressableScale
+                  key={memberId}
+                  onPress={() => jumpTo(memberId)}
+                  style={[styles.stackThumb, current && styles.stackThumbCurrent]}
+                  accessibilityLabel={current ? 'This photo' : 'Show this photo'}
+                >
+                  <Image
+                    source={
+                      member.local
+                        ? { uri: member.local.uri }
+                        : mediaSource(auth, `/assets/${member.id}/thumbnail`, member.updatedAt)
+                    }
+                    style={StyleSheet.absoluteFill}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    recyclingKey={member.id}
+                  />
+                </PressableScale>
+              );
+            })}
+            <PressableScale
+              onPress={() => void unstack()}
+              style={styles.unstackButton}
+              accessibilityLabel="Unstack: show these photos on their own in Photos"
+            >
+              <Ionicons name="albums-outline" size={16} color="#fff" />
+              <Text style={styles.stackPillText}>Unstack</Text>
+            </PressableScale>
+          </ScrollView>
+        </Animated.View>
+      )}
 
       {/* ---- Bottom actions -------------------------------------------- */}
       <Animated.View
@@ -1036,7 +1106,34 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderColor: 'rgba(255,255,255,0.14)',
     },
     stackPillText: { color: '#fff', fontSize: fontSize.xs, fontWeight: '600' },
-    stackPillDivider: { width: StyleSheet.hairlineWidth, height: 14, backgroundColor: 'rgba(255,255,255,0.4)' },
+    stackStrip: {
+      position: 'absolute',
+      alignSelf: 'center',
+      padding: 4,
+      borderRadius: radius.lg,
+      backgroundColor: 'rgba(22,22,26,0.78)',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: 'rgba(255,255,255,0.14)',
+    },
+    stackStripRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    stackThumb: {
+      width: 44,
+      height: 44,
+      borderRadius: radius.sm,
+      overflow: 'hidden',
+      borderWidth: 2,
+      borderColor: 'transparent',
+      opacity: 0.7,
+    },
+    stackThumbCurrent: { borderColor: '#fff', opacity: 1 },
+    unstackButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      height: 44,
+      paddingHorizontal: spacing.sm,
+      marginLeft: 2,
+    },
     counter: {
       color: 'rgba(255,255,255,0.9)',
       fontSize: fontSize.sm,

@@ -18,10 +18,10 @@ import { Easing } from 'react-native-reanimated';
  * the viewer what it needs to open a photo from its tile (setOpening).
  */
 
-export const OPEN_MS = 380;
+export const OPEN_MS = 300;
 export const OPEN_EASING = Easing.bezier(0.3, 0, 0, 1);
 /** How long closing takes, and its curve: decelerating all the way into the tile. */
-export const CLOSE_MS = 300;
+export const CLOSE_MS = 260;
 export const CLOSE_EASING = Easing.bezier(0.2, 0, 0, 1);
 
 export interface Rect {
@@ -55,6 +55,24 @@ export function takeOpening(id: string): Opening | null {
   const found = opening && opening.id === id ? opening : null;
   opening = null;
   return found;
+}
+
+// --- where the viewer's corner is ------------------------------------------------------
+
+/**
+ * The viewer's top-left corner by measureInWindow, as last measured. The
+ * viewer always fills the window, so it is the same each time it opens: the
+ * next one starts its photo moving with this at once, rather than a frame or
+ * two later when its own measurement comes back.
+ */
+let viewerOrigin: { x: number; y: number } | null = null;
+
+export function rememberViewerOrigin(origin: { x: number; y: number }): void {
+  viewerOrigin = origin;
+}
+
+export function lastViewerOrigin(): { x: number; y: number } | null {
+  return viewerOrigin;
 }
 
 /** A rectangle measured with measureInWindow, relative to a view whose own corner was measured the same way. */
