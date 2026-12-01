@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Image } from 'expo-image';
 import Reanimated, {
@@ -8,22 +8,35 @@ import Reanimated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { onViewerReady, onZoomJob, setHiddenTile, type Rect, type ZoomJob } from '../lib/zoomTransition';
+import {
+  onViewerReady,
+  onZoomJob,
+  setHiddenTile,
+  setOverlayOrigin,
+  type Rect,
+  type ZoomJob,
+} from '../lib/zoomTransition';
 
 /**
  * Draws the photo that moves between the grid and the viewer (see
  * src/lib/zoomTransition.ts): a black backdrop that fades in or out, and the
  * photo, cropped to its tile at one end and whole at the other.
  *
- * Unhurried on purpose: long enough to see the photo travel, eased so it
- * starts briskly and settles gently.
+ * Opening is unhurried: long enough to see the photo travel. Closing is
+ * quicker, since the person is done with the photo, and decelerates all the
+ * way in so it settles into its tile rather than stopping at it.
  */
 
 const OPEN_MS = 420;
-const CLOSE_MS = 380;
-/** How long the full-screen photo waits for the viewer before stepping aside anyway. */
-const READY_TIMEOUT_MS = 700;
+const CLOSE_MS = 300;
+/**
+ * How long the full-screen photo waits for the viewer to draw its own sharp
+ * copy before stepping aside anyway. Stepping aside sooner showed the viewer's
+ * blurry placeholder for a moment, which is what read as "low resolution".
+ */
+const READY_TIMEOUT_MS = 1500;
 const MOVE = Easing.bezier(0.3, 0, 0, 1);
+const SETTLE = Easing.bezier(0.2, 0, 0, 1);
 const FADE_MS = 160;
 
 export function ZoomOverlay() {
@@ -43,8 +56,8 @@ export function ZoomOverlay() {
       width.value = rect.width;
       height.value = rect.height;
     };
-    const moveTo = (rect: Rect, duration: number, done?: () => void) => {
-      const timing = { duration, easing: MOVE };
+    const moveTo = (rect: Rect, duration: number, done?: () => void, easing = MOVE) => {
+      const timing = { duration, easing };
       x.value = withTiming(rect.x, timing);
       y.value = withTiming(rect.y, timing);
       width.value = withTiming(rect.width, timing);
@@ -85,11 +98,16 @@ export function ZoomOverlay() {
 
       backdrop.value = next.backdrop ?? 1;
       if (next.to) {
-        backdrop.value = withTiming(0, { duration: CLOSE_MS, easing: MOVE });
-        moveTo(next.to, CLOSE_MS, () => {
-          next.onDone();
-          finish();
-        });
+        backdrop.value = withTiming(0, { duration: CLOSE_MS, easing: SETTLE });
+        moveTo(
+          next.to,
+          CLOSE_MS,
+          () => {
+            next.onDone();
+            finish();
+          },
+          SETTLE,
+        );
       } else {
         // Nowhere to land: the photo fades where it is.
         backdrop.value = withTiming(0, { duration: CLOSE_MS - 100 });
@@ -118,24 +136,39 @@ export function ZoomOverlay() {
     opacity: photo.value,
   }));
 
-  if (!job) return null;
+  // Always there, empty and untouchable when idle, so its position on screen
+  // is known before the first photo moves (see setOverlayOrigin).
+  const root = useRef<View>(null);
+  const measure = useCallback(() => {
+    root.current?.measureInWindow((x, y) => setOverlayOrigin({ x, y }));
+  }, []);
+
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="auto">
-      <Reanimated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} />
-      <Reanimated.View style={[styles.photo, photoStyle]}>
-        {/* The thumbnail is already in memory, so the photo never starts blank;
-            the sharp version replaces it the moment it has loaded, usually
-            before the photo has finished growing. */}
-        <Image
-          source={job.source}
-          placeholder={job.kind === 'open' ? job.placeholder : undefined}
-          placeholderContentFit="cover"
-          style={styles.image}
-          contentFit="cover"
-          cachePolicy="memory-disk"
-          transition={0}
-        />
-      </Reanimated.View>
+    <View
+      ref={root}
+      style={StyleSheet.absoluteFill}
+      pointerEvents={job ? 'auto' : 'none'}
+      onLayout={measure}
+      collapsable={false}
+    >
+      {job && (
+        <>
+          <Reanimated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} />
+          <Reanimated.View style={[styles.photo, photoStyle]}>
+            {/* The thumbnail is already in memory, so the photo never starts blank;
+                the sharp version replaces it the moment it has loaded. */}
+            <Image
+              source={job.source}
+              placeholder={job.kind === 'open' ? job.placeholder : undefined}
+              placeholderContentFit="cover"
+              style={styles.image}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={0}
+            />
+          </Reanimated.View>
+        </>
+      )}
     </View>
   );
 }

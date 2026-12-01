@@ -34,7 +34,7 @@ const ICONS: Record<string, { idle: IconName; active: IconName }> = {
   index: { idle: 'images-outline', active: 'images' },
   search: { idle: 'search-outline', active: 'search' },
   albums: { idle: 'albums-outline', active: 'albums' },
-  library: { idle: 'person-outline', active: 'person' },
+  'for-you': { idle: 'sparkles-outline', active: 'sparkles' },
 };
 
 function bottomOffset(insetBottom: number): number {

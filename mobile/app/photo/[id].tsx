@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -6,6 +6,8 @@ import {
   Dimensions,
   FlatList,
   Pressable,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,7 +27,7 @@ import { confirmAndDelete, type DeleteOutcome } from '../../src/lib/deleteMedia'
 import { announceChange } from '../../src/lib/galleryChanges';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaQueryUrl, mediaSource } from '../../src/lib/mediaSource';
-import { ZoomableImage } from '../../src/components/ZoomableImage';
+import { ZoomableImage, type DismissHandlers } from '../../src/components/ZoomableImage';
 import { getViewerAssets, indexOfAsset } from '../../src/lib/viewer';
 import { Scrim } from '../../src/components/Scrim';
 import { useSession } from '../../src/lib/session';
@@ -82,12 +84,15 @@ function VideoPage({
   isActive,
   width,
   height,
+  onReady,
 }: {
   uri: string;
   poster: ImageSource | undefined;
   isActive: boolean;
   width: number;
   height: number;
+  /** The poster frame has drawn. */
+  onReady?: () => void;
 }) {
   // The address it started with, so a token refresh mid-video does not hand
   // the player a new source and restart playback from the beginning.
@@ -110,6 +115,7 @@ function VideoPage({
         style={StyleSheet.absoluteFill}
         contentFit="contain"
         cachePolicy="memory-disk"
+        onLoad={onReady}
       />
       <VideoView
         player={player}
@@ -143,11 +149,10 @@ export default function PhotoScreen() {
 
   // Opened by tapping a tile, the photo has already grown into place over the
   // grid (src/lib/zoomTransition.ts); opened any other way, the viewer fades in.
+  // The moving photo steps aside once this screen's own sharp copy has drawn
+  // (onLoad below calls zoomReady), not after a fixed delay: stepping aside
+  // early showed the blurry placeholder for a moment.
   const [openedByZoom] = useState(takeOpenedByZoom);
-  useEffect(() => {
-    const timer = setTimeout(zoomReady, 250);
-    return () => clearTimeout(timer);
-  }, []);
 
   /**
    * Chrome and the info sheet are overlays, never layout.
@@ -295,16 +300,27 @@ export default function PhotoScreen() {
     }, [close, infoOpen]),
   );
 
-  const onViewableItemsChanged = useRef(
-    ({ viewableItems }: { viewableItems: { index: number | null }[] }) => {
-      const first = viewableItems[0];
-      if (first?.index != null) setIndex(first.index);
+  // Which photo is current, once a swipe has settled. Updating it part way
+  // through, as the next photo crossed 60% of the screen, re-rendered the
+  // viewer mid-swipe, which is what made paging stutter.
+  const pageWidth = width + PAGE_GAP;
+  const onSettled = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const next = Math.round(event.nativeEvent.contentOffset.x / pageWidth);
+      setIndex((current) => (next === current ? current : Math.max(0, Math.min(next, assets.length - 1))));
     },
-  ).current;
+    [pageWidth, assets.length],
+  );
 
-  // 60%: a page is only "current" once it clearly dominates the screen, so
-  // playback never starts on a video half-swiped past.
-  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60 }).current;
+  // The photos either side are fetched ahead, so a swipe lands on a sharp one.
+  useEffect(() => {
+    for (const offset of [1, -1, 2]) {
+      const near = assets[index + offset];
+      if (!near || near.type !== 'image' || near.local || isLocalOnly(near)) continue;
+      const source = mediaSource(auth, `/assets/${near.id}/preview`, near.updatedAt);
+      if (source?.uri) void Image.prefetch(source.uri, { headers: source.headers, cachePolicy: 'memory-disk' }).catch(() => {});
+    }
+  }, [index, assets, auth]);
 
   const [favouriting, setFavouriting] = useState(false);
   const toggleFavourite = useCallback(async () => {
@@ -394,8 +410,24 @@ export default function PhotoScreen() {
   }, [asset, auth, sharing]);
 
   const getItemLayout = useCallback(
-    (_: unknown, i: number) => ({ length: width, offset: width * i, index: i }),
-    [width],
+    (_: unknown, i: number) => ({ length: pageWidth, offset: pageWidth * i, index: i }),
+    [pageWidth],
+  );
+
+  const renderPage = useCallback(
+    ({ item, index: itemIndex }: { item: Asset; index: number }) => (
+      <ViewerPage
+        item={item}
+        active={itemIndex === index}
+        width={width}
+        height={height}
+        auth={auth}
+        onTap={toggleChrome}
+        onZoomedChange={setZoomed}
+        dismiss={itemIndex === index ? dismiss : undefined}
+      />
+    ),
+    [index, width, height, auth, toggleChrome, dismiss],
   );
 
   const wallClock = useMemo(
@@ -425,57 +457,30 @@ export default function PhotoScreen() {
       <Reanimated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} pointerEvents="none" />
 
       {/* ---- Media, edge to edge -------------------------------------- */}
+      {/* A little wider than the screen: each page carries a strip of black
+          after it, so two photos never touch mid-swipe, and the strip of the
+          current page sits just off the right edge. */}
       <FlatList
+        style={{ width: pageWidth }}
         data={assets}
         keyExtractor={(item) => item.id}
         horizontal
         pagingEnabled
+        decelerationRate="fast"
         scrollEnabled={!zoomed && !swiping}
         showsHorizontalScrollIndicator={false}
         initialScrollIndex={index}
         getItemLayout={getItemLayout}
-        onViewableItemsChanged={onViewableItemsChanged}
-        viewabilityConfig={viewabilityConfig}
+        onMomentumScrollEnd={onSettled}
+        // Let go exactly on a page, nothing moves on and no momentum ends.
+        onScrollEndDrag={(event) => {
+          if (Math.abs(event.nativeEvent.velocity?.x ?? 1) < 0.01) onSettled(event);
+        }}
+        extraData={index}
         windowSize={3}
         maxToRenderPerBatch={3}
-        renderItem={({ item, index: itemIndex }) => {
-          // The phone's own file when it has one: full quality, no download.
-          const onPhone = item.local ? { uri: item.local.uri } : undefined;
-          const serverPreview = isLocalOnly(item)
-            ? undefined
-            : mediaSource(auth, `/assets/${item.id}/preview`, item.updatedAt);
-
-          if (item.type === 'video') {
-            return (
-              <VideoPage
-                uri={item.local?.uri ?? mediaQueryUrl(auth, `/assets/${item.id}/original`) ?? ''}
-                poster={serverPreview ?? onPhone}
-                isActive={itemIndex === index}
-                width={width}
-                height={height}
-              />
-            );
-          }
-
-          return (
-            <ZoomableImage
-              source={onPhone ?? serverPreview}
-              // The grid's thumbnail, already in memory: a photo paged to is
-              // never a blank frame while its full-size version loads.
-              placeholder={onPhone ? undefined : mediaSource(auth, `/assets/${item.id}/thumbnail`, item.updatedAt)}
-              aspect={aspectOf(item.id, item.width, item.height)}
-              width={width}
-              height={height}
-              active={itemIndex === index}
-              recyclingKey={item.id}
-              onTap={toggleChrome}
-              onZoomedChange={setZoomed}
-              onError={item.local ? undefined : retryMediaAuth}
-              onLoad={itemIndex === index ? zoomReady : undefined}
-              dismiss={itemIndex === index ? dismiss : undefined}
-            />
-          );
-        }}
+        initialNumToRender={1}
+        renderItem={renderPage}
       />
 
       {/* ---- Top chrome ------------------------------------------------ */}
@@ -499,11 +504,9 @@ export default function PhotoScreen() {
 
       {/* ---- Bottom actions -------------------------------------------- */}
       <Animated.View
-        style={[styles.bottomBar, { opacity: chrome, paddingBottom: insets.bottom + spacing.md }]}
+        style={[styles.bottomBar, { opacity: chrome, bottom: Math.max(insets.bottom, spacing.lg) + spacing.md }]}
         pointerEvents={chromeVisible ? 'auto' : 'none'}
       >
-        <Scrim from="bottom" opacity={0.7} />
-
         {isLocalOnly(asset) ? (
           <>
             <Action
@@ -658,6 +661,69 @@ export default function PhotoScreen() {
   );
 }
 
+/** Room left black between two photos while swiping. */
+const PAGE_GAP = 20;
+
+/**
+ * One page of the viewer. Memoised: on a swipe only the two pages whose
+ * `active` changes re-render, not every page mounted.
+ */
+const ViewerPage = memo(function ViewerPage({
+  item,
+  active,
+  width,
+  height,
+  auth,
+  onTap,
+  onZoomedChange,
+  dismiss,
+}: {
+  item: Asset;
+  active: boolean;
+  width: number;
+  height: number;
+  auth: ReturnType<typeof useMediaAuth>;
+  onTap: () => void;
+  onZoomedChange: (zoomed: boolean) => void;
+  dismiss: DismissHandlers | undefined;
+}) {
+  // The phone's own file when it has one: full quality, no download.
+  const onPhone = item.local ? { uri: item.local.uri } : undefined;
+  const serverPreview = isLocalOnly(item) ? undefined : mediaSource(auth, `/assets/${item.id}/preview`, item.updatedAt);
+
+  return (
+    <View style={{ width: width + PAGE_GAP, height }}>
+      {item.type === 'video' ? (
+        <VideoPage
+          uri={item.local?.uri ?? mediaQueryUrl(auth, `/assets/${item.id}/original`) ?? ''}
+          poster={serverPreview ?? onPhone}
+          isActive={active}
+          width={width}
+          height={height}
+          onReady={active ? zoomReady : undefined}
+        />
+      ) : (
+        <ZoomableImage
+          source={onPhone ?? serverPreview}
+          // The grid's thumbnail, already in memory: a photo paged to is
+          // never a blank frame while its full-size version loads.
+          placeholder={onPhone ? undefined : mediaSource(auth, `/assets/${item.id}/thumbnail`, item.updatedAt)}
+          aspect={aspectOf(item.id, item.width, item.height)}
+          width={width}
+          height={height}
+          active={active}
+          recyclingKey={item.id}
+          onTap={onTap}
+          onZoomedChange={onZoomedChange}
+          onError={item.local ? undefined : retryMediaAuth}
+          onLoad={active ? zoomReady : undefined}
+          dismiss={dismiss}
+        />
+      )}
+    </View>
+  );
+});
+
 function Action({
   icon,
   label,
@@ -673,9 +739,8 @@ function Action({
 }) {
   const styles = makeStyles(palette);
   return (
-    <PressableScale style={styles.action} onPress={onPress} hitSlop={8}>
-      <Ionicons name={icon} size={24} color={tint} />
-      <Text style={[styles.actionLabel, { color: tint }]}>{label}</Text>
+    <PressableScale style={styles.action} onPress={onPress} hitSlop={6} accessibilityLabel={label}>
+      <Ionicons name={icon} size={22} color={tint} />
     </PressableScale>
   );
 }
@@ -730,18 +795,22 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       paddingRight: spacing.md,
     },
 
+    // A small floating pill, not a slab across the photo: icons only, on a
+    // dark translucent backing with a hairline edge to lift it off bright photos.
     bottomBar: {
       position: 'absolute',
-      bottom: 0,
-      left: 0,
-      right: 0,
+      alignSelf: 'center',
       flexDirection: 'row',
-      justifyContent: 'space-around',
-      alignItems: 'flex-end',
-      paddingTop: spacing.xxl,
+      alignItems: 'center',
+      gap: 2,
+      paddingHorizontal: spacing.xs,
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: 'rgba(22,22,26,0.78)',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: 'rgba(255,255,255,0.14)',
     },
-    action: { alignItems: 'center', gap: 3, paddingHorizontal: spacing.lg },
-    actionLabel: { fontSize: 11 },
+    action: { width: 44, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
 
     scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
     sheet: {
