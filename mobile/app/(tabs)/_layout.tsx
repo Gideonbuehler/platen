@@ -1,14 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
+import { AccountButton } from '../../src/components/AccountButton';
 import { GlassTabBar } from '../../src/components/GlassTabBar';
 import { useSession } from '../../src/lib/session';
 
 /**
  * Bottom tabs.
  *
- * Four destinations, matching the web sidebar's top level. Backup and Settings
- * deliberately sit behind the Library tab rather than taking a slot of their
- * own: they are things you configure once, not places you go.
+ * Photos, Search, Albums and For You. Backup and Settings sit behind the
+ * picture at the top of Photos rather than taking a slot of their own: they
+ * are things you configure once, not places you go, and the picture's badge
+ * shows whether the phone is backed up from the screen you are on anyway.
  *
  * The bar itself is GlassTabBar: floating above the gesture handle, over the
  * content, so each tab pads its own bottom with useTabBarSpace().
@@ -31,6 +33,7 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'Photos',
+          headerRight: () => <AccountButton />,
           tabBarIcon: ({ color, size }) => <Ionicons name="images-outline" size={size} color={color} />,
         }}
       />
@@ -49,10 +52,10 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="library"
+        name="for-you"
         options={{
-          title: 'Library',
-          tabBarIcon: ({ color, size }) => <Ionicons name="person-outline" size={size} color={color} />,
+          title: 'For You',
+          tabBarIcon: ({ color, size }) => <Ionicons name="sparkles-outline" size={size} color={color} />,
         }}
       />
     </Tabs>

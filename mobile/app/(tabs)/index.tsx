@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as MediaLibrary from 'expo-media-library';
-import { MemoriesRow } from '../../src/components/MemoriesRow';
 import { PhotoGrid } from '../../src/components/PhotoGrid';
 import { api } from '../../src/lib/api';
 import { getGalleryLinks, syncLedgerFromServer } from '../../src/lib/backup';
 import { mergeGallery, type LocalItem } from '../../src/lib/gallery';
+import { applyPhotoFilter, PHOTO_FILTERS, type PhotoFilter } from '../../src/lib/photoFilters';
 import { canReadLibrary, loadSavedTimeline, readLocalLibrary, saveTimeline } from '../../src/lib/localLibrary';
 import { useSession } from '../../src/lib/session';
-import { fontSize, spacing } from '../../src/lib/theme';
+import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Asset } from '../../src/types';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
+import { PressableScale } from '../../src/components/PressableScale';
 
 /**
  * Photos: the server's timeline and the phone's own photos, as one gallery.
@@ -24,7 +25,7 @@ const BACKGROUND_FLUSH = 3000;
 export default function TimelineScreen() {
   const tabBarSpace = useTabBarSpace();
   const { palette, user, serverUrl } = useSession();
-  const styles = makeStyles(palette);
+  const styles = useMemo(() => makeStyles(palette), [palette]);
   // A saved timeline belongs to one account on one server.
   const scope = `${serverUrl ?? ''}|${user?.id ?? ''}`;
 
@@ -211,6 +212,37 @@ export default function TimelineScreen() {
     [server, cursor, online, local, links],
   );
 
+  // The chips above the grid narrow what is loaded, so switching is instant.
+  const [filter, setFilter] = useState<PhotoFilter>('all');
+  const shown = useMemo(() => applyPhotoFilter(assets, filter), [assets, filter]);
+  const filterInfo = PHOTO_FILTERS.find((item) => item.key === filter)!;
+  const chips = useMemo(
+    () => (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chips}
+        accessibilityRole="tablist"
+      >
+        {PHOTO_FILTERS.map((item) => {
+          const active = item.key === filter;
+          return (
+            <PressableScale
+              key={item.key}
+              style={[styles.chip, active && styles.chipActive]}
+              onPress={() => setFilter(item.key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+            >
+              <Text style={[styles.chipText, active && styles.chipTextActive]}>{item.label}</Text>
+            </PressableScale>
+          );
+        })}
+      </ScrollView>
+    ),
+    [filter, styles],
+  );
+
   return (
     <View style={styles.root}>
       {!online && (
@@ -223,20 +255,27 @@ export default function TimelineScreen() {
       <PhotoGrid
         bottomSpace={tabBarSpace}
         preferPhoneFiles={!online}
-        assets={assets}
+        assets={shown}
         loading={loading}
         refreshing={refreshing}
         onRefresh={onRefresh}
         onEndReached={onEndReached}
         loadingMore={loadingMore}
-        header={online ? <MemoriesRow /> : undefined}
+        header={chips}
         empty={
-          <View style={styles.empty}>
-            <Text style={styles.emptyTitle}>No photos yet</Text>
-            <Text style={styles.emptyBody}>
-              Photos on this phone show here, and Backup under Library copies them to your server.
-            </Text>
-          </View>
+          filter === 'all' ? (
+            <View style={styles.empty}>
+              <Text style={styles.emptyTitle}>No photos yet</Text>
+              <Text style={styles.emptyBody}>
+                Photos on this phone show here. Tap your picture at the top to turn on Backup and copy them to your
+                server.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.empty}>
+              <Text style={styles.emptyBody}>{filterInfo.empty}</Text>
+            </View>
+          )
         }
       />
     </View>
@@ -247,6 +286,18 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
     root: { flex: 1, backgroundColor: p.surfaceBase },
     empty: { alignItems: 'center', padding: spacing.xxl, gap: spacing.sm },
+    chips: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: spacing.sm },
+    chip: {
+      paddingHorizontal: spacing.md,
+      paddingVertical: 6,
+      borderRadius: radius.full,
+      backgroundColor: p.surfaceRaised,
+      borderWidth: 1,
+      borderColor: p.borderSubtle,
+    },
+    chipActive: { backgroundColor: p.accent, borderColor: p.accent },
+    chipText: { fontSize: fontSize.sm, color: p.textSecondary, fontWeight: '500' },
+    chipTextActive: { color: '#fff' },
     emptyTitle: { fontSize: fontSize.lg, fontWeight: '600', color: p.textPrimary },
     emptyBody: {
       fontSize: fontSize.sm,
