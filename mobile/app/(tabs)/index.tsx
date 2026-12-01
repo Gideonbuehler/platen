@@ -9,6 +9,7 @@ import { applyPhotoFilter, PHOTO_FILTERS, type PhotoFilter } from '../../src/lib
 import type { DayCount } from '../../src/lib/gridRows';
 import { canReadLibrary, loadSavedTimeline, readLocalLibrary, saveTimeline } from '../../src/lib/localLibrary';
 import { useSession } from '../../src/lib/session';
+import { warmThumbnails } from '../../src/lib/thumbnailCache';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Asset } from '../../src/types';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
@@ -121,6 +122,14 @@ export default function TimelineScreen() {
     },
     [],
   );
+
+  // Once the whole timeline is here, its thumbnails are fetched onto the
+  // phone in the background (on Wi-Fi), so scrolling anywhere draws from disk.
+  useEffect(() => {
+    if (!online || cursor !== null || server.length === 0) return;
+    const timer = setTimeout(() => warmThumbnails(server), 3000);
+    return () => clearTimeout(timer);
+  }, [online, cursor, server]);
 
   // Keep a copy of what was loaded, for next time the server cannot be reached.
   // Not on every page while the timeline fills: once it has settled.
