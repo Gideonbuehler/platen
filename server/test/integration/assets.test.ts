@@ -268,3 +268,60 @@ describe('lookalikes', () => {
     );
   });
 });
+
+describe('photos the phone dates 1970', () => {
+  const sendDated = async (filename: string, takenAt: string, data: Buffer = uniqueBytes()) => {
+    const body = multipartBody({ filename, contentType: 'image/jpeg', data }, { takenAt });
+    const response = await h.app.inject({
+      method: 'POST',
+      url: '/api/assets/upload',
+      headers: { ...bearer(token), ...body.headers },
+      payload: body.payload,
+    });
+    assert.equal(response.statusCode, 201, response.body);
+    return (response.json() as { asset: { id: string } }).asset.id;
+  };
+  const takenAt = async (id: string) =>
+    (await h.sql<{ taken_at: Date }[]>`SELECT taken_at FROM assets WHERE id = ${id}`)[0]!.taken_at;
+
+  /** A real, tiny JPEG with no EXIF, different every time. */
+  const plainJpeg = async () => {
+    const { default: sharp } = await import('sharp');
+    const channel = () => Math.floor(Math.random() * 256);
+    return sharp({ create: { width: 8, height: 8, channels: 3, background: { r: channel(), g: channel(), b: channel() } } })
+      .jpeg()
+      .toBuffer();
+  };
+
+  it('take the date in the filename instead', async () => {
+    const id = await sendDated('IMG_20230514_183211.jpg', '1970-01-01T00:00:00.000Z');
+    assert.equal((await takenAt(id)).toISOString(), '2023-05-14T18:32:11.000Z');
+  });
+
+  it('take the time they arrived when the filename has no date either', async () => {
+    const before = Date.now();
+    const id = await sendDated('IMG_1234.jpg', '1970-01-01T00:00:00.000Z');
+    const at = (await takenAt(id)).getTime();
+    assert.ok(at >= before - 1000 && at <= Date.now() + 1000, `dated ${new Date(at).toISOString()}`);
+  });
+
+  it('already stored are found at startup and given their real date', async () => {
+    const named = await sendDated('PXL_20220102_030405123.jpg', '2024-01-01T00:00:00.000Z', await plainJpeg());
+    const unnamed = await sendDated('photo-zero.jpg', '2024-01-01T00:00:00.000Z', await plainJpeg());
+    await h.sql`UPDATE assets SET taken_at = '1970-01-01T00:00:00Z' WHERE id IN ${h.sql([named, unnamed])}`;
+    await h.sql`DELETE FROM jobs WHERE type = 'metadata'`;
+
+    const { queueImplausibleDates } = await import('../../src/jobs/backfill.js');
+    assert.equal(await queueImplausibleDates(), 2);
+    assert.equal(await queueImplausibleDates(), 0, 'queued twice');
+
+    const { runJob } = await import('../../src/jobs/handlers.js');
+    await runJob('metadata', { assetId: named });
+    await runJob('metadata', { assetId: unnamed });
+    assert.equal((await takenAt(named)).toISOString(), '2022-01-02T03:04:05.000Z');
+    const [row] = await h.sql<{ taken_at: Date; created_at: Date }[]>`
+      SELECT taken_at, created_at FROM assets WHERE id = ${unnamed}
+    `;
+    assert.equal(row!.taken_at.toISOString(), row!.created_at.toISOString());
+  });
+});

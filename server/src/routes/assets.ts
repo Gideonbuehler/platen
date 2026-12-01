@@ -14,6 +14,7 @@ import type {
   UploadResult,
 } from '@platen/shared';
 import { sql } from '../db/index.js';
+import { dateFromFilename, plausibleOrNull } from '../lib/capture-time.js';
 import { badRequest, forbidden, notFound, quotaExceeded } from '../lib/errors.js';
 import { assetColumns, assetColumnsWithExif, toAssetDto, type AssetRow } from '../lib/mappers.js';
 import { classify } from '../lib/media-types.js';
@@ -281,13 +282,16 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
           `
         : [];
 
-      // Provisional capture time from the client (file mtime on the phone);
+      // Provisional capture time from the client (the phone's gallery date);
       // the metadata job replaces it with EXIF DateTimeOriginal shortly after.
+      // A phone with no date for a file sends 1970, which is no date at all:
+      // then the date in the filename, then now.
       const clientTakenAt = readField('takenAt');
-      const parsedTakenAt = clientTakenAt ? new Date(clientTakenAt) : null;
       const takenAt =
         original?.taken_at ??
-        (parsedTakenAt && !Number.isNaN(parsedTakenAt.getTime()) ? parsedTakenAt : new Date());
+        plausibleOrNull(clientTakenAt ? new Date(clientTakenAt) : null) ??
+        dateFromFilename(filename) ??
+        new Date();
 
       const assetId = crypto.randomUUID();
       const storagePath = buildStoragePath(userId, assetId, takenAt, filename);

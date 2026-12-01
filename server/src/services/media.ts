@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import { PREVIEW_SIZE, THUMB_SIZE } from '../config.js';
+import { plausibleOrNull } from '../lib/capture-time.js';
 import { exifDateToUtc } from '../lib/exif-time.js';
 
 // Concurrency is governed by the job worker; sharp's own pool would otherwise
@@ -120,7 +121,10 @@ export async function readImageMetadata(path: string): Promise<MediaMetadata> {
 
       result.takenAtOffset = str(tags.OffsetTimeOriginal ?? tags.OffsetTime);
       const taken = tags.DateTimeOriginal ?? tags.CreateDate ?? tags.ModifyDate;
-      result.takenAt = exifDateToUtc(taken, result.takenAtOffset);
+      // A camera whose clock was never set writes 1970 (or nothing sensible):
+      // no capture time, rather than a wrong one.
+      result.takenAt = plausibleOrNull(exifDateToUtc(taken, result.takenAtOffset));
+      if (!result.takenAt) result.takenAtOffset = null;
 
       // sharp could not open the file (RAW), so fall back to the dimensions the
       // camera recorded. Without these the grid has no aspect ratio to lay the
@@ -329,8 +333,8 @@ export async function readVideoMetadata(path: string): Promise<MediaMetadata> {
     tags['com.apple.quicktime.creationdate'] ??
     tags['date'];
   if (created) {
-    const parsed = new Date(created);
-    if (!Number.isNaN(parsed.getTime())) result.takenAt = parsed;
+    // Muxers that know no time write zero, which reads as 1970 or 1904.
+    result.takenAt = plausibleOrNull(new Date(created));
   }
 
   const location = tags['com.apple.quicktime.location.ISO6709'] ?? tags['location'];
