@@ -459,6 +459,14 @@ export default function PhotoScreen() {
   // through, as the next photo crossed 60% of the screen, re-rendered the
   // viewer mid-swipe, which is what made paging stutter.
   const pageWidth = width + PAGE_GAP;
+  const pagerRef = useRef<FlatList<Asset>>(null);
+  // Swiping up or down turns paging off for the drag; if a sideways swipe was
+  // under way it stopped part way, between two photos. Whenever such a drag
+  // ends, the strip settles back onto the current photo.
+  useEffect(() => {
+    if (swiping) return;
+    pagerRef.current?.scrollToOffset({ offset: index * pageWidth, animated: true });
+  }, [swiping, index, pageWidth]);
   const onSettled = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const next = Math.round(event.nativeEvent.contentOffset.x / pageWidth);
@@ -622,11 +630,17 @@ export default function PhotoScreen() {
           current page sits just off the right edge. */}
       <Reanimated.View style={liftStyle}>
         <FlatList
+          ref={pagerRef}
           style={{ width: pageWidth, opacity: pagesShown ? 1 : 0 }}
           data={assets}
           keyExtractor={(item) => item.id}
           horizontal
-          pagingEnabled
+          // Snap points rather than pagingEnabled: Android's paging snaps on
+          // a fixed, abrupt curve, where these settle with the fling's own
+          // deceleration. One photo per swipe, however hard the flick.
+          snapToInterval={pageWidth}
+          snapToAlignment="start"
+          disableIntervalMomentum
           decelerationRate="fast"
           scrollEnabled={!zoomed && !swiping}
           showsHorizontalScrollIndicator={false}

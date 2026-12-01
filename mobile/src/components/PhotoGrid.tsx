@@ -26,7 +26,16 @@ import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { atPinchLimit, pinchStep, tileSizeFor, wantsPreview } from '../lib/gridColumns';
-import { buildRows, rowAt, rowOffsets, type GridRow } from '../lib/gridRows';
+import {
+  buildRows,
+  dayLabel,
+  expectedDayAt,
+  expectedHeight,
+  rowAt,
+  rowOffsets,
+  type DayCount,
+  type GridRow,
+} from '../lib/gridRows';
 import { setGridColumns, useGridColumns } from '../lib/gridSize';
 import { isLocalOnly } from '../lib/gallery';
 import { onGalleryChange } from '../lib/galleryChanges';
@@ -77,6 +86,12 @@ function formatDuration(ms: number): string {
 
 export interface PhotoGridProps {
   assets: Asset[];
+  /**
+   * The server's count of photos per day for the whole list, while it is
+   * still loading: the grid is as tall as it will be from the start, so the
+   * scrollbar spans everything and does not slide back as more arrives.
+   */
+  expectedDays?: DayCount[] | null;
   loading?: boolean;
   refreshing?: boolean;
   onRefresh?: () => void;
@@ -158,6 +173,8 @@ const Tile = memo(function Tile({
           contentFit="cover"
           transition={160}
           cachePolicy="memory-disk"
+          // Tiles on screen first, ahead of photos fetched in the background.
+          priority="high"
           recyclingKey={asset.id}
           onLoad={(event) => rememberAspect(asset.id, event.source.width, event.source.height)}
         />
@@ -234,6 +251,7 @@ export function PhotoGrid({
   selectable = true,
   album,
   preferPhoneFiles = false,
+  expectedDays = null,
 }: PhotoGridProps) {
   const { palette } = useSession();
   const router = useRouter();
@@ -883,9 +901,23 @@ export function PhotoGrid({
     [rows, layout, listHeaderHeight, rowHeight, viewportHeight, fromPhoneFor, auth, derivative],
   );
 
+  // As tall as the whole timeline will be, while it is still loading.
+  const expectedTotal = useMemo(
+    () => (expectedDays && groupByDate ? expectedHeight(expectedDays, columns, HEADER_HEIGHT, rowHeight) : 0),
+    [expectedDays, groupByDate, columns, rowHeight],
+  );
+
   const labelAt = useCallback(
-    (offset: number) => rows[Math.max(0, rowAt(layout.offsets, offset - listHeaderHeight))]?.label ?? '',
-    [rows, layout, listHeaderHeight],
+    (offset: number) => {
+      const inRows = offset - listHeaderHeight;
+      // Past what has loaded: name the day the server says will be there.
+      if (expectedDays && inRows >= layout.total) {
+        const day = expectedDayAt(expectedDays, columns, HEADER_HEIGHT, rowHeight, inRows);
+        if (day) return dayLabel(`${day}T12:00:00Z`, null);
+      }
+      return rows[Math.max(0, rowAt(layout.offsets, inRows))]?.label ?? '';
+    },
+    [rows, layout, listHeaderHeight, expectedDays, columns, rowHeight],
   );
 
   const listHeader = useMemo(
@@ -958,8 +990,11 @@ export function PhotoGrid({
             // is known to leave images blank when they come back.
             removeClippedSubviews={false}
             contentContainerStyle={
-              bottomSpace || selecting
-                ? { paddingBottom: bottomSpace + (selecting && bottomSpace === 0 ? SELECTION_BAR_SPACE : 0) }
+              bottomSpace || selecting || expectedTotal > layout.total
+                ? {
+                    paddingBottom: bottomSpace + (selecting && bottomSpace === 0 ? SELECTION_BAR_SPACE : 0),
+                    minHeight: expectedTotal > layout.total ? listHeaderHeight + expectedTotal : undefined,
+                  }
                 : undefined
             }
             showsVerticalScrollIndicator={!showScrubber}

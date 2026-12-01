@@ -109,6 +109,48 @@ function buildWhere(userId: string, f: Filters) {
   return parts.reduce((acc, part) => sql`${acc} AND ${part}`);
 }
 
+/** Shared albums grant read access to assets the viewer does not own. */
+async function assertCanSee(assetId: string, ownerId: string, userId: string): Promise<void> {
+  if (ownerId === userId) return;
+  const shared = await sql`
+    SELECT 1 FROM album_assets aa
+    JOIN album_users au ON au.album_id = aa.album_id
+    WHERE aa.asset_id = ${assetId} AND au.user_id = ${userId}
+    LIMIT 1
+  `;
+  if (shared.length === 0) throw forbidden('You do not have access to that photo.');
+}
+
+interface MediaRow {
+  id: string;
+  owner_id: string;
+  storage_path: string;
+  mime_type: string;
+  original_filename: string;
+  library_root: string | null;
+}
+
+/**
+ * Just enough of an asset to serve its files.
+ *
+ * Scrolling the grid sends a request per tile, and each one used to load the
+ * whole asset with its camera details joined in only to read its owner. A
+ * lookup by primary key of these few columns is a fraction of that work, on
+ * the requests there are most of.
+ */
+async function loadMediaAsset(assetId: string, userId: string): Promise<MediaRow> {
+  const rows = await sql<MediaRow[]>`
+    SELECT a.id, a.owner_id, a.storage_path, a.mime_type, a.original_filename, l.path AS library_root
+    FROM assets a
+    LEFT JOIN external_libraries l ON l.id = a.library_id
+    WHERE a.id = ${assetId}
+  `;
+  const row = rows[0];
+  if (!row) throw notFound('That photo no longer exists.');
+  await assertCanSee(assetId, row.owner_id, userId);
+  return row;
+}
+
 async function loadOwnedAsset(assetId: string, userId: string): Promise<AssetRow> {
   const rows = await sql<AssetRow[]>`
     SELECT ${sql.unsafe(assetColumnsWithExif())}, l.path AS library_root
@@ -119,17 +161,7 @@ async function loadOwnedAsset(assetId: string, userId: string): Promise<AssetRow
   `;
   const row = rows[0];
   if (!row) throw notFound('That photo no longer exists.');
-
-  if (row.owner_id !== userId) {
-    // Shared albums grant read access to assets the viewer does not own.
-    const shared = await sql`
-      SELECT 1 FROM album_assets aa
-      JOIN album_users au ON au.album_id = aa.album_id
-      WHERE aa.asset_id = ${assetId} AND au.user_id = ${userId}
-      LIMIT 1
-    `;
-    if (shared.length === 0) throw forbidden('You do not have access to that photo.');
-  }
+  await assertCanSee(assetId, row.owner_id, userId);
   return row;
 }
 
@@ -616,7 +648,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
    */
   const sendDerivative = async (
     reply: FastifyReply,
-    row: AssetRow,
+    row: { id: string; owner_id: string },
     file: 'thumb.webp' | 'preview.webp',
     key: string,
   ): Promise<FastifyReply> => {
@@ -651,14 +683,14 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
   app.get('/:id/thumbnail', MEDIA_ROUTE, async (request, reply) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const row = await loadOwnedAsset(id, userId);
+    const row = await loadMediaAsset(id, userId);
     return sendDerivative(reply, row, 'thumb.webp', thumbKey(row.id));
   });
 
   app.get('/:id/preview', MEDIA_ROUTE, async (request, reply) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const row = await loadOwnedAsset(id, userId);
+    const row = await loadMediaAsset(id, userId);
     return sendDerivative(reply, row, 'preview.webp', previewKey(row.id));
   });
 
@@ -666,7 +698,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const query = z.object({ download: queryBoolean.optional() }).parse(request.query);
-    const row = await loadOwnedAsset(id, userId);
+    const row = await loadMediaAsset(id, userId);
 
     const absolute = row.library_root
       ? originalPathFor(row.storage_path, externalRootPath(row.library_root))
