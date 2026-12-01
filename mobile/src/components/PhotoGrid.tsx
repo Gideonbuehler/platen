@@ -81,13 +81,6 @@ import { SelectionBar } from './SelectionBar';
 import { duration, easeOut } from '../lib/motion';
 
 const GAP = 2;
-/**
- * The most a tap waits for a photo's full-size version before opening it
- * anyway. Short: the photo grows from its thumbnail, already in memory, and
- * the full-size version, fetched since the finger came down, takes over
- * during the movement. A longer wait was felt as the app being slow to react.
- */
-const OPEN_WAIT_MS = 120;
 /** Day headers have a fixed height too, so every row's position is known. */
 const HEADER_HEIGHT = 44;
 /** The scrollbar appears once the grid is this many screens long. */
@@ -573,13 +566,10 @@ export function PhotoGrid({
       const asset = assetsRef.current.find((item) => item.id === id);
       const tileRect = asset ? await locate(id) : null;
       if (asset && tileRect) {
-        // Waits a moment for the full-size version, so the photo opens sharp
-        // rather than as a stretched thumbnail that sharpens a beat later. It
-        // usually arrived while the finger was down; if the server is slow the
-        // photo opens anyway after a short wait.
+        // No waiting for the full-size version: it has been on its way since
+        // the finger came down, and takes over from the thumbnail while the
+        // photo grows. Waiting for it first was felt as a slow tap.
         warmTileRef.current(id);
-        const ready = warming.current.get(id);
-        if (ready) await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, OPEN_WAIT_MS))]);
 
         // The viewer grows the photo out of its tile itself (FlyingPhoto),
         // from the tile's thumbnail, already in memory, into the full-size

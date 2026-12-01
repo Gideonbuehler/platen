@@ -21,7 +21,24 @@ import {
   shouldOpenInfo,
   zoomAbout,
 } from '../lib/zoomMath';
-import { fitRect, type Rect } from '../lib/zoomTransition';
+import { CLOSE_EASING, CLOSE_MS, fitRect, type Rect } from '../lib/zoomTransition';
+import type { FlightValues } from './FlyingPhoto';
+
+/**
+ * A close made ready while the finger is still down: the photo that will
+ * shrink into its tile is loaded and its tile found, so letting go launches
+ * it at once, on the UI thread, with no wait for JavaScript.
+ */
+export interface CloseLaunch {
+  values: FlightValues;
+  /** 1 once the flying photo is drawn and ready to go. */
+  armed: SharedValue<number>;
+  /** Where it lands, in the viewer's coordinates; null fades it where it is. */
+  target: SharedValue<Rect | null>;
+  /** It has set off: the viewer hides what it stands in for. */
+  onLaunched: () => void;
+  onLanded: () => void;
+}
 
 /** Swiping down to close: what the viewer around the photo needs to follow along. */
 export interface DismissHandlers {
@@ -32,6 +49,8 @@ export interface DismissHandlers {
   onCancel: () => void;
   /** Let go far enough down: close from where the photo is now. */
   onDismiss: (from: Rect) => void;
+  /** When ready in time, letting go launches the close here instead of calling onDismiss. */
+  launch?: CloseLaunch;
 }
 
 /** Swiping up for the info panel: the viewer draws the panel, the photo only drives it. */
@@ -105,6 +124,8 @@ export function ZoomableImage({
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
   const dragScale = useSharedValue(1);
+  // Hidden the moment a close is launched: the flying photo stands in for it.
+  const shown = useSharedValue(1);
 
   const report = useCallback(
     (next: boolean) => {
@@ -188,6 +209,7 @@ export function ZoomableImage({
   const onDismissStart = dismiss?.onStart;
   const onDismissCancel = dismiss?.onCancel;
   const onDismiss = dismiss?.onDismiss;
+  const launch = dismiss?.launch;
 
   const infoShown = info?.progress;
   const infoHeight = info?.height;
@@ -258,6 +280,34 @@ export function ZoomableImage({
       if (mode.value !== 1) return;
       if (success && shouldDismiss(dragY.value, event.velocityY, height)) {
         const from = draggedRect(rest, width, height, dragX.value, dragY.value, dragScale.value);
+        if (launch && launch.armed.value === 1) {
+          // Straight from where the finger left it, this frame.
+          const fly = launch.values;
+          const timing = { duration: CLOSE_MS, easing: CLOSE_EASING };
+          const landed = launch.onLanded;
+          fly.x.value = from.x;
+          fly.y.value = from.y;
+          fly.width.value = from.width;
+          fly.height.value = from.height;
+          fly.opacity.value = 1;
+          shown.value = 0;
+          if (progress) progress.value = withTiming(1, timing);
+          const to = launch.target.value;
+          if (to) {
+            fly.x.value = withTiming(to.x, timing);
+            fly.y.value = withTiming(to.y, timing);
+            fly.width.value = withTiming(to.width, timing);
+            fly.height.value = withTiming(to.height, timing, (finished) => {
+              if (finished) runOnJS(landed)();
+            });
+          } else {
+            fly.opacity.value = withTiming(0, timing, (finished) => {
+              if (finished) runOnJS(landed)();
+            });
+          }
+          runOnJS(launch.onLaunched)();
+          return;
+        }
         if (onDismiss) runOnJS(onDismiss)(from);
         return;
       }
@@ -274,6 +324,7 @@ export function ZoomableImage({
     transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }],
   }));
   const dragStyle = useAnimatedStyle(() => ({
+    opacity: shown.value,
     transform: [{ translateX: dragX.value }, { translateY: dragY.value }, { scale: dragScale.value }],
   }));
 

@@ -67,7 +67,7 @@ import {
   takeOpening,
   type Rect,
 } from '../../src/lib/zoomTransition';
-import { FlyingPhoto, type Flight } from '../../src/components/FlyingPhoto';
+import { FlyingPhoto, useFlightValues, type Flight } from '../../src/components/FlyingPhoto';
 
 /** The camera's own wall clock, matching the web client. */
 function captureWallClock(takenAt: string, offset: string | null): Date {
@@ -199,7 +199,12 @@ export default function PhotoScreen() {
    */
   const [flight, setFlight] = useState<Flight | null>(null);
   const flightKey = useRef(0);
+  const flyValues = useFlightValues();
   const [pagesShown, setPagesShown] = useState(!opening);
+  // Opening from a tile, the pages are built only once the photo has landed:
+  // building them while it moved was work in the middle of the animation,
+  // and what made it stutter.
+  const [pagesMounted, setPagesMounted] = useState(!opening);
   // This screen's top-left corner by measureInWindow, to turn tile positions
   // (measured the same way) into its own coordinates.
   // Starts as the last viewer's (it fills the window the same way), so the
@@ -342,13 +347,15 @@ export default function PhotoScreen() {
   const opened = useRef({ landed: false, drawn: false, done: false });
   // The flying photo goes only once it has landed and the page under it has
   // drawn its own copy, two frames on, so there is never a frame of neither.
+  const openKey = useRef(-1);
   const finishOpen = useCallback(() => {
     const state = opened.current;
     if (!state.landed || !state.drawn || state.done) return;
     state.done = true;
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
-        setFlight(null);
+        // Only the opening's own photo: a close may have been readied since.
+        setFlight((current) => (current?.key === openKey.current ? null : current));
         setHiddenTile(null);
         setChromeVisible(true);
       }),
@@ -364,8 +371,9 @@ export default function PhotoScreen() {
     const current = assets.find((item) => item.id === opening.id);
     openStarted.current = true;
     const screen = Dimensions.get('window');
+    openKey.current = ++flightKey.current;
     setFlight({
-      key: ++flightKey.current,
+      key: openKey.current,
       source: opening.source,
       placeholder: opening.placeholder,
       from: relativeTo(opening.tile, origin.current),
@@ -378,8 +386,14 @@ export default function PhotoScreen() {
       },
       onLanded: () => {
         opened.current.landed = true;
+        setPagesMounted(true);
         setPagesShown(true);
         finishOpen();
+        // A page whose photo never loads must not keep the controls away.
+        setTimeout(() => {
+          opened.current.drawn = true;
+          finishOpen();
+        }, 1200);
       },
     });
   }, [opening, assets, dismissProgress, finishOpen]);
@@ -450,26 +464,100 @@ export default function PhotoScreen() {
     setTimeout(leave, CLOSE_MS + 1500);
   }, [assets, index, auth, router, dismissProgress]);
 
+  // Closing by a swipe is made ready while the finger is still down: the
+  // tile is found and the photo that will shrink into it loaded, so letting
+  // go sets it off at once, from the gesture itself (ZoomableImage). Doing it
+  // all after letting go held the photo still for a moment first.
+  const closeArmed = useSharedValue(0);
+  const closeTarget = useSharedValue<Rect | null>(null);
+  const dragging = useRef(false);
+  const armedKey = useRef(-1);
+  const armClose = useCallback(
+    async (current: Asset) => {
+      closeArmed.value = 0;
+      const tile = await locateTile(current.id);
+      if (!dragging.current || !origin.current) return;
+      const target = tile ? relativeTo(tile, origin.current) : null;
+      closeTarget.value = target;
+      const screen = Dimensions.get('window');
+      const source = current.local
+        ? { uri: current.local.uri }
+        : mediaSource(auth, `/assets/${current.id}/preview`, current.updatedAt);
+      armedKey.current = ++flightKey.current;
+      setFlight({
+        key: armedKey.current,
+        source: source ?? { uri: '' },
+        from: fitRect(aspectOf(current.id, current.width, current.height), screen.width, screen.height),
+        to: target,
+        duration: CLOSE_MS,
+        easing: CLOSE_EASING,
+        onStart: () => {},
+        onLanded: () => {},
+        armed: closeArmed,
+      });
+    },
+    [auth, closeArmed, closeTarget],
+  );
+
+  const leaveAfterLanding = useCallback(() => {
+    let gone = false;
+    const leave = () => {
+      if (gone) return;
+      gone = true;
+      router.back();
+    };
+    // Should the photo never land, do not strand the viewer.
+    setTimeout(leave, CLOSE_MS + 1500);
+    return () => {
+      setHiddenTile(null);
+      requestAnimationFrame(() => requestAnimationFrame(leave));
+    };
+  }, [router]);
+  const landedRef = useRef<() => void>(() => {});
+
   const dismiss = useMemo(
     () => ({
       progress: dismissProgress,
       onStart: () => {
         const current = assets[index];
+        dragging.current = true;
         setSwiping(true);
         setChromeVisible((visible) => {
           chromeBeforeSwipe.current = visible;
           return false;
         });
-        if (current) setHiddenTile(current.id);
+        if (current) {
+          setHiddenTile(current.id);
+          void armClose(current);
+        }
       },
       onCancel: () => {
+        dragging.current = false;
+        closeArmed.value = 0;
+        setFlight((current) => (current?.key === armedKey.current ? null : current));
         setSwiping(false);
         setChromeVisible(chromeBeforeSwipe.current);
         setHiddenTile(null);
       },
-      onDismiss: (from: Rect) => void close(from),
+      onDismiss: (from: Rect) => {
+        dragging.current = false;
+        void close(from);
+      },
+      launch: {
+        values: flyValues,
+        armed: closeArmed,
+        target: closeTarget,
+        onLaunched: () => {
+          dragging.current = false;
+          closing.current = true;
+          setChromeVisible(false);
+          setPagesShown(false);
+          landedRef.current = leaveAfterLanding();
+        },
+        onLanded: () => landedRef.current(),
+      },
     }),
-    [dismissProgress, assets, index, close],
+    [dismissProgress, assets, index, close, armClose, closeArmed, closeTarget, flyValues, leaveAfterLanding],
   );
 
   // Only while this screen is on top: Back in the editor above it is the editor's.
@@ -674,6 +762,7 @@ export default function PhotoScreen() {
           after it, so two photos never touch mid-swipe, and the strip of the
           current page sits just off the right edge. */}
       <Reanimated.View style={liftStyle}>
+        {pagesMounted && (
         <FlatList
           ref={pagerRef}
           style={{ width: pageWidth, opacity: pagesShown ? 1 : 0 }}
@@ -706,9 +795,10 @@ export default function PhotoScreen() {
           initialNumToRender={1}
           renderItem={renderPage}
         />
+        )}
       </Reanimated.View>
 
-      <FlyingPhoto flight={flight} />
+      <FlyingPhoto flight={flight} values={flyValues} />
 
       {/* ---- Top chrome ------------------------------------------------ */}
       <Animated.View
