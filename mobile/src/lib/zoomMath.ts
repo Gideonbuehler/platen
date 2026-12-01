@@ -84,3 +84,22 @@ export function draggedRect(
     height: rest.height * scale,
   };
 }
+
+// --- swiping up for the info panel -------------------------------------------------
+
+/**
+ * How far open the info panel is mid-drag: where it was when the finger came
+ * down, moved by the drag (up opens, down closes), over the panel's height.
+ */
+export function infoProgress(start: number, dy: number, panelHeight: number): number {
+  'worklet';
+  return Math.min(1, Math.max(0, start - dy / Math.max(1, panelHeight)));
+}
+
+/** Whether letting go leaves the panel open: flicked up, or dragged most of the way without a flick down. */
+export function shouldOpenInfo(progress: number, velocityY: number): boolean {
+  'worklet';
+  if (velocityY < -500) return true;
+  if (velocityY > 500) return false;
+  return progress > 0.4;
+}
