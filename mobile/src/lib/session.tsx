@@ -13,6 +13,7 @@ import { api, ApiError, getServerUrl, isSignedIn } from './api';
 import { getSettings, runBackup, syncLedgerFromServer } from './backup';
 import { registerBackgroundBackup } from './backgroundTask';
 import { dark, light, type Palette } from './theme';
+import { stopWarmingThumbnails } from './thumbnailCache';
 import { clearWidgets, refreshWidgets } from '../widgets/update';
 import type { User } from '../types';
 
@@ -139,6 +140,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    stopWarmingThumbnails();
     await api.logout();
     await clearWidgets();
     saveUser(null);

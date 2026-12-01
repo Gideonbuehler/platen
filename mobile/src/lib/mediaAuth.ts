@@ -69,6 +69,11 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+/** The latest address and token, outside a component; null until first read. */
+export function currentMediaAuth(): MediaAuth | null {
+  return current;
+}
+
 export function useMediaAuth(): MediaAuth | null {
   const auth = useSyncExternalStore(subscribe, () => current);
   useEffect(() => {

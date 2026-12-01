@@ -1,23 +1,39 @@
 import { Ionicons } from '@expo/vector-icons';
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ForwardedRef,
+} from 'react';
 import {
   ActivityIndicator,
   BackHandler,
-  FlatList,
   PixelRatio,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type ScrollViewProps,
 } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   runOnJS,
   useAnimatedRef,
-  useAnimatedScrollHandler,
   useAnimatedStyle,
+  useScrollViewOffset,
   useSharedValue,
   withSequence,
   withTiming,
@@ -51,6 +67,7 @@ import {
 } from '../lib/zoomTransition';
 import { assetAtPoint, dragSelection, type DragMode } from '../lib/gridSelection';
 import { retryMediaAuth, useMediaAuth } from '../lib/mediaAuth';
+import { noteGridBusy } from '../lib/thumbnailCache';
 import { mediaSource, type MediaAuth } from '../lib/mediaSource';
 import { useSession } from '../lib/session';
 import { setViewerAssets } from '../lib/viewer';
@@ -78,6 +95,11 @@ const EDGE_SPEED = 14;
 const SELECTION_BAR_SPACE = 72;
 /** A selected photo draws back this far from its neighbours, behind a frame. */
 const SELECTED_FRAME = 7;
+/**
+ * How far past the screen rows are drawn ahead of the fingers, in points:
+ * about a screen, so a fling lands on photos that are already there.
+ */
+const DRAW_DISTANCE = 900;
 
 function formatDuration(ms: number): string {
   const total = Math.round(ms / 1000);
@@ -195,7 +217,8 @@ const Tile = memo(function Tile({
         </View>
       )}
 
-      {selecting && <SelectionMarks selected={selected} styles={styles} />}
+      {/* Keyed by photo: a recycled tile must not animate the last photo's tick away. */}
+      {selecting && <SelectionMarks key={asset.id} selected={selected} styles={styles} />}
     </Pressable>
   );
 });
@@ -228,6 +251,50 @@ function SelectionMarks({ selected, styles }: { selected: boolean; styles: Style
   );
 }
 
+/** What the grid hears from the scroll view FlashList draws into. */
+interface ScrollHooks {
+  /** The scroll view itself, or null as it goes. */
+  attach: (node: ScrollView | null) => void;
+  contentHeight: (height: number) => void;
+}
+
+/**
+ * The scroll view under the grid's FlashList, made once per grid.
+ *
+ * The grid's own, rather than the list's default, so that the scrollbar can
+ * hold it directly: it scrolls it from the UI thread and reads its position
+ * there, which FlashList itself does not offer on the new architecture.
+ */
+function makeGridScroller(hooks: { current: ScrollHooks }) {
+  return forwardRef(function GridScroller(props: ScrollViewProps, ref: ForwardedRef<ScrollView>) {
+    const { onScroll, onContentSizeChange } = props;
+    const attach = useCallback(
+      (node: ScrollView | null) => {
+        if (typeof ref === 'function') ref(node);
+        else if (ref) ref.current = node;
+        hooks.current.attach(node);
+      },
+      [ref],
+    );
+    const scrolled = useCallback(
+      (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+        // Photos fetched in the background wait while the grid moves.
+        noteGridBusy();
+        onScroll?.(event);
+      },
+      [onScroll],
+    );
+    const sized = useCallback(
+      (width: number, height: number) => {
+        onContentSizeChange?.(width, height);
+        hooks.current.contentHeight(height);
+      },
+      [onContentSizeChange],
+    );
+    return <ScrollView {...props} ref={attach} onScroll={scrolled} onContentSizeChange={sized} />;
+  });
+}
+
 /**
  * The photo grid: rows of square tiles under day headers.
  *
@@ -236,6 +303,11 @@ function SelectionMarks({ selected, styles }: { selected: boolean; styles: Style
  * rendered whole days in bursts whenever scrolling paused. Rows have fixed
  * heights, so positions are computed rather than measured, which is also what
  * lets the scrollbar jump to any date exactly.
+ *
+ * Drawn by FlashList, which recycles rows: a row scrolled off the top is
+ * handed the photos coming in at the bottom rather than being thrown away and
+ * built again, so a fast fling creates next to nothing and the JavaScript
+ * thread keeps up with the fingers.
  */
 export function PhotoGrid({
   assets,
@@ -261,7 +333,7 @@ export function PhotoGrid({
   const tabBarBottom = useTabBarBottom();
 
   const columns = useGridColumns();
-  const { width } = useWindowDimensions();
+  const { width, height: windowHeight } = useWindowDimensions();
   const tileSize = tileSizeFor(width, columns, GAP);
   const rowHeight = tileSize + GAP;
   // Two big tiles per row would stretch a 320px thumbnail; use the preview.
@@ -319,11 +391,33 @@ export function PhotoGrid({
   const rows = useMemo(() => buildRows(shown, columns, groupByDate), [shown, columns, groupByDate]);
   const layout = useMemo(() => rowOffsets(rows, HEADER_HEIGHT, rowHeight), [rows, rowHeight]);
 
-  // An animated ref: the scrubber scrolls the list from the UI thread.
-  const listRef = useAnimatedRef<FlatList<GridRow<Asset>>>();
+  const listRef = useRef<FlashList<GridRow<Asset>>>(null);
+  // An animated ref on the scroll view under it: the scrubber scrolls it from
+  // the UI thread, and its position is read there too.
+  const scrollRef = useAnimatedRef<ScrollView>();
   const [listHeaderHeight, setListHeaderHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
+  // Bumped when the scroll view mounts, so the position reader below attaches to it.
+  const [, setScrollMounts] = useState(0);
+  const scrollHooks = useRef<ScrollHooks>({ attach: () => {}, contentHeight: () => {} });
+  scrollHooks.current = {
+    attach: (node) => {
+      scrollRef(node ?? undefined);
+      if (node) setScrollMounts((count) => count + 1);
+    },
+    contentHeight: setContentHeight,
+  };
+  const [GridScroller] = useState(() => makeGridScroller(scrollHooks));
+
+  // A new row height leaves every row FlashList has measured the wrong size:
+  // it starts its layout afresh rather than placing rows from stale sizes,
+  // which would put the scrollbar's dates and the viewer's tiles off.
+  const laidOutRowHeight = useRef(rowHeight);
+  if (laidOutRowHeight.current !== rowHeight) {
+    laidOutRowHeight.current = rowHeight;
+    listRef.current?.clearLayoutCacheOnUpdate();
+  }
 
   useEffect(() => {
     if (!header) setListHeaderHeight(0);
@@ -335,9 +429,7 @@ export function PhotoGrid({
   // scrolling, so the scrollbar trailed the photos. Code here reads it back
   // with `scrollY.value`, which is always current.
   const scrollY = useSharedValue(0);
-  const onScroll = useAnimatedScrollHandler((event) => {
-    scrollY.value = event.contentOffset.y;
-  });
+  useScrollViewOffset(scrollRef as unknown as Parameters<typeof useScrollViewOffset>[0], scrollY);
 
   const assetsRef = useRef(shown);
   assetsRef.current = shown;
@@ -802,14 +894,13 @@ export function PhotoGrid({
     };
   });
 
-  const getItemLayout = useCallback(
-    (_data: ArrayLike<GridRow<Asset>> | null | undefined, index: number) => ({
-      index,
-      length: rows[index]?.kind === 'header' ? HEADER_HEIGHT : rowHeight,
-      // Offsets count from the top of the scroll content, header included.
-      offset: listHeaderHeight + (layout.offsets[index] ?? 0),
-    }),
-    [rows, rowHeight, layout, listHeaderHeight],
+  // Every row's size is known, so FlashList places rows exactly where the
+  // layout here says they are, before it has drawn them.
+  const overrideItemLayout = useCallback(
+    (itemLayout: { span?: number; size?: number }, item: GridRow<Asset>) => {
+      itemLayout.size = item.kind === 'header' ? HEADER_HEIGHT : rowHeight;
+    },
+    [rowHeight],
   );
 
   const renderItem = useCallback(
@@ -837,7 +928,9 @@ export function PhotoGrid({
         <View style={[styles.row, { height: rowHeight }]}>
           {item.assets.map((asset, index) => (
             <Tile
-              key={asset.id}
+              // By place in the row, not by photo: a recycled row keeps its
+              // tiles and hands them new photos rather than building new ones.
+              key={index}
               asset={asset}
               size={tileSize}
               last={index === columns - 1}
@@ -934,14 +1027,20 @@ export function PhotoGrid({
       ) : undefined,
     [onRefresh, refreshing, palette.accent],
   );
+  // Below what has loaded, room for what the server says is still coming.
+  const stillToCome = Math.max(0, expectedTotal - layout.total);
   const footer = useMemo(
     () =>
-      loadingMore ? (
-        <View style={styles.footer}>
-          <ActivityIndicator color={palette.textTertiary} />
+      loadingMore || stillToCome > 0 ? (
+        <View style={{ minHeight: stillToCome }}>
+          {loadingMore && (
+            <View style={styles.footer}>
+              <ActivityIndicator color={palette.textTertiary} />
+            </View>
+          )}
         </View>
       ) : null,
-    [loadingMore, styles, palette.textTertiary],
+    [loadingMore, stillToCome, styles, palette.textTertiary],
   );
   const emptyView = useMemo(() => (empty ? <>{empty}</> : null), [empty]);
 
@@ -966,35 +1065,30 @@ export function PhotoGrid({
             viewHeight.value = event.nativeEvent.layout.height;
           }}
         >
-          <Reanimated.FlatList
+          <FlashList
             ref={listRef}
             data={rows}
             keyExtractor={rowKey}
             renderItem={renderItem}
-            getItemLayout={getItemLayout}
+            // Rows re-render when anything they draw from changes, not only their data.
+            extraData={renderItem}
+            getItemType={rowType}
+            estimatedItemSize={rowHeight}
+            overrideItemLayout={overrideItemLayout}
+            estimatedListSize={{ width, height: windowHeight }}
+            drawDistance={DRAW_DISTANCE}
+            renderScrollComponent={GridScroller}
             ListHeaderComponent={listHeader}
             ListEmptyComponent={emptyView}
             ListFooterComponent={footer}
             refreshControl={refreshControl}
             onEndReached={onEndReached}
             onEndReachedThreshold={1.5}
-            onScroll={onScroll}
             scrollEventThrottle={16}
-            onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
-            onContentSizeChange={(_w, height) => setContentHeight(height)}
-            initialNumToRender={Math.ceil(900 / rowHeight) + 4}
-            maxToRenderPerBatch={10}
-            updateCellsBatchingPeriod={30}
-            windowSize={7}
-            // Android's default clips off-screen rows by detaching them, which
-            // is known to leave images blank when they come back.
-            removeClippedSubviews={false}
+            onLayout={(event: LayoutChangeEvent) => setViewportHeight(event.nativeEvent.layout.height)}
             contentContainerStyle={
-              bottomSpace || selecting || expectedTotal > layout.total
-                ? {
-                    paddingBottom: bottomSpace + (selecting && bottomSpace === 0 ? SELECTION_BAR_SPACE : 0),
-                    minHeight: expectedTotal > layout.total ? listHeaderHeight + expectedTotal : undefined,
-                  }
+              bottomSpace || selecting
+                ? { paddingBottom: bottomSpace + (selecting && bottomSpace === 0 ? SELECTION_BAR_SPACE : 0) }
                 : undefined
             }
             showsVerticalScrollIndicator={!showScrubber}
@@ -1008,7 +1102,7 @@ export function PhotoGrid({
           scrollY={scrollY}
           maxOffset={maxOffset}
           labelAt={labelAt}
-          listRef={listRef}
+          listRef={scrollRef}
           onScrub={onScrub}
         />
       )}
@@ -1026,6 +1120,8 @@ export function PhotoGrid({
 }
 
 const rowKey = (row: GridRow<Asset>) => row.key;
+/** Headers and rows of photos are recycled separately, each into its own kind. */
+const rowType = (row: GridRow<Asset>) => row.kind;
 
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
