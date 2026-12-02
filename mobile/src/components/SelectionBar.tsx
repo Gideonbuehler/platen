@@ -16,8 +16,9 @@ import { fontSize, radius, spacing } from '../lib/theme';
 import type { Asset } from '../types';
 import { AlbumPicker } from './AlbumPicker';
 import { PressableScale } from './PressableScale';
+import { markSaved, saveToPhone } from '../lib/sharedSave';
 
-type Busy = 'share' | 'favourite' | 'album' | 'unalbum' | null;
+type Busy = 'share' | 'favourite' | 'album' | 'unalbum' | 'save' | null;
 
 const items = (count: number) => (count === 1 ? '1 item' : `${count} items`);
 
@@ -43,13 +44,33 @@ export function SelectionBar({
   album?: { id: string; name: string; onRemoved: (ids: string[]) => void };
   onClose: () => void;
 }) {
-  const { palette } = useSession();
+  const { palette, user } = useSession();
   const styles = useMemo(() => makeStyles(palette), [palette]);
   const auth = useMediaAuth();
   const [busy, setBusy] = useState<Busy>(null);
   const [albumIds, setAlbumIds] = useState<string[] | null>(null);
 
   const allFavourite = selected.length > 0 && selected.every((asset) => asset.isFavorite);
+  // In a shared album, others' photos can be looked at and saved, not changed.
+  const allMine = selected.every((asset) => isLocalOnly(asset) || asset.ownerId === user?.id);
+  const notOnPhone = selected.filter((asset) => !asset.local && !isLocalOnly(asset));
+
+  const saveToThisPhone = async () => {
+    setBusy('save');
+    try {
+      const { saved, failed } = await saveToPhone(notOnPhone, album?.name ?? 'Platen');
+      if (album) await markSaved(album.id, saved);
+      showToast(failed > 0 ? `Saved ${saved.length}; ${failed} could not be` : `Saved ${saved.length} to this phone`, {
+        icon: 'download-outline',
+        tone: failed > 0 ? undefined : 'success',
+      });
+      onClose();
+    } catch (err) {
+      showError('Could not save them', err);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const share = async () => {
     setBusy('share');
@@ -143,15 +164,27 @@ export function SelectionBar({
         </Text>
 
         <BarButton icon="share-outline" label="Share" busy={busy === 'share'} onPress={share} styles={styles} palette={palette} />
-        <BarButton
-          icon={allFavourite ? 'heart' : 'heart-outline'}
-          label={allFavourite ? 'Remove from favourites' : 'Favourite'}
-          busy={busy === 'favourite'}
-          onPress={favourite}
-          styles={styles}
-          palette={palette}
-          tint={allFavourite ? palette.accent : undefined}
-        />
+        {allMine && (
+          <BarButton
+            icon={allFavourite ? 'heart' : 'heart-outline'}
+            label={allFavourite ? 'Remove from favourites' : 'Favourite'}
+            busy={busy === 'favourite'}
+            onPress={favourite}
+            styles={styles}
+            palette={palette}
+            tint={allFavourite ? palette.accent : undefined}
+          />
+        )}
+        {notOnPhone.length > 0 && (
+          <BarButton
+            icon="download-outline"
+            label="Save to this phone"
+            busy={busy === 'save'}
+            onPress={saveToThisPhone}
+            styles={styles}
+            palette={palette}
+          />
+        )}
         {album ? (
           <BarButton
             icon="remove-circle-outline"
@@ -161,7 +194,7 @@ export function SelectionBar({
             styles={styles}
             palette={palette}
           />
-        ) : (
+        ) : allMine ? (
           <BarButton
             icon="albums-outline"
             label="Add to album"
@@ -170,8 +203,8 @@ export function SelectionBar({
             styles={styles}
             palette={palette}
           />
-        )}
-        <BarButton icon="trash-outline" label="Delete" onPress={remove} styles={styles} palette={palette} />
+        ) : null}
+        {allMine && <BarButton icon="trash-outline" label="Delete" onPress={remove} styles={styles} palette={palette} />}
       </Reanimated.View>
 
       {albumIds && (

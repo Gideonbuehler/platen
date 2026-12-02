@@ -1,3 +1,4 @@
+import * as Battery from 'expo-battery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -25,7 +26,6 @@ import {
 import {
   getBackgroundStatus,
   registerBackgroundBackup,
-  unregisterBackgroundBackup,
 } from '../src/lib/backgroundTask';
 import { findFreeable, freeUp } from '../src/lib/freeUpSpace';
 import { phoneHasTrash } from '../src/lib/nativeMedia';
@@ -67,6 +67,16 @@ export default function BackupScreen() {
     void refresh();
   }, [refresh]);
 
+  // "Waiting for the phone to be plugged in" goes away as the plug goes in.
+  useEffect(() => {
+    const subscription = Battery.addBatteryStateListener(() => {
+      void getBlockedReason()
+        .then(setWaitingFor)
+        .catch(() => {});
+    });
+    return () => subscription.remove();
+  }, []);
+
   const toggleEnabled = async (enabled: boolean) => {
     if (enabled && !(await ensurePermission())) {
       showAlert(
@@ -85,9 +95,9 @@ export default function BackupScreen() {
       // so we do not re-upload a library it already holds.
       await syncLedgerFromServer().catch(() => 0);
       await refresh();
-    } else {
-      await unregisterBackgroundBackup().catch(() => {});
     }
+    // Turning backup off leaves the background task registered: it also
+    // keeps shared albums current, and skips backing up while it is off.
   };
 
   const updateRule = async (patch: Partial<BackupSettings>) => {

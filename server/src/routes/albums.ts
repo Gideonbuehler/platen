@@ -1,10 +1,15 @@
+import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { Album } from '@platen/shared';
+import type { Album, AlbumInvite } from '@platen/shared';
 import { sql } from '../db/index.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { assetColumnsWithExif, toAssetDto, type AssetRow } from '../lib/mappers.js';
 import { auth, requireAuth } from '../middleware/auth.js';
+import { addedText, notifyAlbum } from '../services/notify.js';
+
+/** How long an invitation link works. */
+const INVITE_DAYS = 30;
 
 interface AlbumRow {
   id: string;
@@ -15,10 +20,13 @@ interface AlbumRow {
   asset_count: number;
   created_at: Date;
   updated_at: Date;
-  shared_with: { id: string; name: string; email: string }[] | null;
+  owner_name: string;
+  shared_with: { id: string; name: string; email: string; canEdit: boolean }[] | null;
+  /** The asking user's own share, if the album is shared with them: whether they may add. */
+  can_edit: boolean | null;
 }
 
-const toAlbumDto = (row: AlbumRow): Album => ({
+const toAlbumDto = (row: AlbumRow, userId: string): Album => ({
   id: row.id,
   ownerId: row.owner_id,
   name: row.name,
@@ -26,28 +34,37 @@ const toAlbumDto = (row: AlbumRow): Album => ({
   coverAssetId: row.cover_asset_id,
   assetCount: Number(row.asset_count),
   sharedWith: row.shared_with ?? [],
+  ownerName: row.owner_name,
+  canEdit: row.owner_id === userId || row.can_edit === true,
   createdAt: row.created_at.toISOString(),
   updatedAt: row.updated_at.toISOString(),
 });
+
+/** The columns of an album as seen by `userId`, for the queries below. */
+const albumColumns = (userId: string) => sql`
+  al.id, al.owner_id, al.name, al.description, al.cover_asset_id,
+  al.created_at, al.updated_at,
+  (SELECT name FROM users WHERE id = al.owner_id) AS owner_name,
+  (SELECT COUNT(*)::int FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
+    WHERE aa.album_id = al.id AND a.deleted_at IS NULL) AS asset_count,
+  (SELECT COALESCE(json_agg(json_build_object('id', u.id, 'name', u.name, 'email', u.email, 'canEdit', au.can_edit)
+                            ORDER BY au.joined_at), '[]'::json)
+     FROM album_users au JOIN users u ON u.id = au.user_id
+    WHERE au.album_id = al.id) AS shared_with,
+  (SELECT au.can_edit FROM album_users au WHERE au.album_id = al.id AND au.user_id = ${userId}) AS can_edit
+`;
 
 /**
  * Albums a user can see: their own, plus any shared with them. `canEdit`
  * distinguishes "can add photos" from "can rename or delete".
  */
-async function loadAccessibleAlbum(
+export async function loadAccessibleAlbum(
   albumId: string,
   userId: string,
   need: 'read' | 'edit' | 'own',
 ): Promise<AlbumRow> {
-  const rows = await sql<(AlbumRow & { can_edit: boolean | null })[]>`
-    SELECT
-      al.id, al.owner_id, al.name, al.description, al.cover_asset_id,
-      al.created_at, al.updated_at,
-      (SELECT COUNT(*)::int FROM album_assets WHERE album_id = al.id) AS asset_count,
-      (SELECT COALESCE(json_agg(json_build_object('id', u.id, 'name', u.name, 'email', u.email)), '[]'::json)
-         FROM album_users au JOIN users u ON u.id = au.user_id
-        WHERE au.album_id = al.id) AS shared_with,
-      (SELECT au.can_edit FROM album_users au WHERE au.album_id = al.id AND au.user_id = ${userId}) AS can_edit
+  const rows = await sql<AlbumRow[]>`
+    SELECT ${albumColumns(userId)}
     FROM albums al
     WHERE al.id = ${albumId}
   `;
@@ -75,19 +92,13 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
   app.get('/', async (request) => {
     const { userId } = auth(request);
     const rows = await sql<AlbumRow[]>`
-      SELECT
-        al.id, al.owner_id, al.name, al.description, al.cover_asset_id,
-        al.created_at, al.updated_at,
-        (SELECT COUNT(*)::int FROM album_assets WHERE album_id = al.id) AS asset_count,
-        (SELECT COALESCE(json_agg(json_build_object('id', u.id, 'name', u.name, 'email', u.email)), '[]'::json)
-           FROM album_users au JOIN users u ON u.id = au.user_id
-          WHERE au.album_id = al.id) AS shared_with
+      SELECT ${albumColumns(userId)}
       FROM albums al
       WHERE al.owner_id = ${userId}
          OR EXISTS (SELECT 1 FROM album_users au WHERE au.album_id = al.id AND au.user_id = ${userId})
       ORDER BY al.updated_at DESC
     `;
-    return rows.map(toAlbumDto);
+    return rows.map((row) => toAlbumDto(row, userId));
   });
 
   app.post('/', async (request, reply) => {
@@ -126,13 +137,13 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       return album.id;
     });
 
-    return reply.code(201).send(toAlbumDto(await loadAccessibleAlbum(albumId, userId, 'read')));
+    return reply.code(201).send(toAlbumDto(await loadAccessibleAlbum(albumId, userId, 'read'), userId));
   });
 
   app.get('/:id', async (request) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    return toAlbumDto(await loadAccessibleAlbum(id, userId, 'read'));
+    return toAlbumDto(await loadAccessibleAlbum(id, userId, 'read'), userId);
   });
 
   app.get('/:id/assets', async (request) => {
@@ -171,7 +182,7 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
         cover_asset_id = ${body.coverAssetId === undefined ? sql`cover_asset_id` : body.coverAssetId}
       WHERE id = ${id}
     `;
-    return toAlbumDto(await loadAccessibleAlbum(id, userId, 'read'));
+    return toAlbumDto(await loadAccessibleAlbum(id, userId, 'read'), userId);
   });
 
   app.delete('/:id', async (request, reply) => {
@@ -186,19 +197,38 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
   app.post('/:id/assets', async (request) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const { assetIds } = z
-      .object({ assetIds: z.array(z.string().uuid()).min(1).max(5000) })
+    const { assetIds, caption } = z
+      .object({
+        assetIds: z.array(z.string().uuid()).min(1).max(5000),
+        /** Said with the photos: shown with them in the album's feed and on each photo. */
+        caption: z.string().trim().max(2000).optional(),
+      })
       .parse(request.body);
 
-    await loadAccessibleAlbum(id, userId, 'edit');
+    const album = await loadAccessibleAlbum(id, userId, 'edit');
 
-    const added = await sql`
+    const added = await sql<{ asset_id: string }[]>`
       INSERT INTO album_assets (album_id, asset_id, added_by)
       SELECT ${id}, a.id, ${userId} FROM assets a
       WHERE a.id = ANY(${assetIds}::uuid[]) AND a.owner_id = ${userId} AND a.deleted_at IS NULL
       ON CONFLICT DO NOTHING
       RETURNING asset_id
     `;
+
+    if (added.length > 0) {
+      const addedIds = added.map((row) => row.asset_id);
+      const text = caption || null;
+      await sql`
+        INSERT INTO album_activity (album_id, user_id, kind, body, asset_ids)
+        VALUES (${id}, ${userId}, 'added', ${text}, ${addedIds}::uuid[])
+      `;
+      const [me] = await sql<{ name: string }[]>`SELECT name FROM users WHERE id = ${userId}`;
+      notifyAlbum(id, userId, {
+        title: album.name,
+        body: addedText(me?.name ?? 'Someone', addedIds.length, text),
+        data: { albumId: id, assetId: addedIds[0], kind: 'added' },
+      });
+    }
 
     await sql`
       UPDATE albums SET cover_asset_id = COALESCE(cover_asset_id, (
@@ -216,9 +246,11 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       .object({ assetIds: z.array(z.string().uuid()).min(1).max(5000) })
       .parse(request.body);
 
-    await loadAccessibleAlbum(id, userId, 'edit');
+    const album = await loadAccessibleAlbum(id, userId, 'edit');
+    // Someone it is shared with takes out only what they put in; the owner, anything.
     await sql`
       DELETE FROM album_assets WHERE album_id = ${id} AND asset_id = ANY(${assetIds}::uuid[])
+      ${album.owner_id === userId ? sql`` : sql`AND added_by = ${userId}`}
     `;
     return reply.code(204).send();
   });
@@ -243,7 +275,7 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       VALUES (${id}, ${target.id}, ${body.canEdit})
       ON CONFLICT (album_id, user_id) DO UPDATE SET can_edit = EXCLUDED.can_edit
     `;
-    return toAlbumDto(await loadAccessibleAlbum(id, userId, 'read'));
+    return toAlbumDto(await loadAccessibleAlbum(id, userId, 'read'), userId);
   });
 
   app.delete('/:id/share/:userId', async (request, reply) => {
@@ -252,8 +284,30 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       .object({ id: z.string().uuid(), userId: z.string().uuid() })
       .parse(request.params);
 
-    await loadAccessibleAlbum(params.id, userId, 'own');
+    // The owner takes anyone out; anyone may leave.
+    await loadAccessibleAlbum(params.id, userId, params.userId === userId ? 'read' : 'own');
     await sql`DELETE FROM album_users WHERE album_id = ${params.id} AND user_id = ${params.userId}`;
     return reply.code(204).send();
+  });
+
+  /**
+   * A link to join the album, to text to someone. Anyone who can add to the
+   * album can invite; whoever joins gets the access chosen here.
+   */
+  app.post('/:id/invites', async (request) => {
+    const { userId } = auth(request);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const { canEdit } = z.object({ canEdit: z.boolean().default(true) }).parse(request.body ?? {});
+    // Inviting takes the right to add, so whoever invites can pass it on.
+    await loadAccessibleAlbum(id, userId, 'edit');
+    const grantEdit = canEdit;
+
+    const token = randomBytes(18).toString('base64url');
+    const [row] = await sql<{ expires_at: Date }[]>`
+      INSERT INTO album_invites (album_id, created_by, token, can_edit, expires_at)
+      VALUES (${id}, ${userId}, ${token}, ${grantEdit}, now() + (${`${INVITE_DAYS} days`})::interval)
+      RETURNING expires_at
+    `;
+    return { token, canEdit: grantEdit, expiresAt: row!.expires_at.toISOString() } satisfies AlbumInvite;
   });
 }

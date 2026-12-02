@@ -40,6 +40,16 @@ export const schema = z.object({
 
   JOB_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(3),
 
+  /**
+   * Notifications on phones when someone adds to or comments in a shared
+   * album. They travel through Expo's push service (and Google's or Apple's),
+   * so the album name and what was said leave the server; off keeps them in.
+   */
+  PUSH_NOTIFICATIONS: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+
   ENABLE_ML: z
     .enum(['true', 'false'])
     .default('true')

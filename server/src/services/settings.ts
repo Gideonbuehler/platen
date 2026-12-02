@@ -64,6 +64,13 @@ const DEFINITIONS: Definition[] = [
       'Let anyone who can reach the server create an account. Leave off and add people below instead.',
   },
   {
+    key: 'PUSH_NOTIFICATIONS',
+    group: 'General',
+    label: 'Phone notifications',
+    description:
+      'Tell people on their phones when someone adds photos or comments in a shared album. Sent through Expo’s push service, so the album name and comment leave this server.',
+  },
+  {
     key: 'TRASH_RETENTION_DAYS',
     group: 'General',
     label: 'Keep deleted items for',

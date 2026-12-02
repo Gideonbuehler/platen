@@ -23,6 +23,25 @@ export function getViewerAssets(): Asset[] {
   return assets;
 }
 
+/**
+ * The shared album the photos were opened from, if any: the viewer offers
+ * reactions and comments, and saving others' photos to the phone.
+ */
+export interface ViewerAlbum {
+  id: string;
+  name: string;
+  ownerId: string;
+}
+let album: ViewerAlbum | null = null;
+
+export function setViewerAlbum(next: ViewerAlbum | null): void {
+  album = next;
+}
+
+export function getViewerAlbum(): ViewerAlbum | null {
+  return album;
+}
+
 /** The stacks among them: each photo in a stack, by id, to every photo of its stack. */
 let stacks = new Map<string, string[]>();
 

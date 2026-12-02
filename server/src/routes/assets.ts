@@ -114,13 +114,18 @@ function buildWhere(userId: string, f: Filters) {
   return parts.reduce((acc, part) => sql`${acc} AND ${part}`);
 }
 
-/** Shared albums grant read access to assets the viewer does not own. */
+/**
+ * Shared albums grant read access to assets the viewer does not own: to
+ * everyone it is shared with, and to its owner, who sees what others added.
+ */
 async function assertCanSee(assetId: string, ownerId: string, userId: string): Promise<void> {
   if (ownerId === userId) return;
   const shared = await sql`
     SELECT 1 FROM album_assets aa
-    JOIN album_users au ON au.album_id = aa.album_id
-    WHERE aa.asset_id = ${assetId} AND au.user_id = ${userId}
+    JOIN albums al ON al.id = aa.album_id
+    WHERE aa.asset_id = ${assetId}
+      AND (al.owner_id = ${userId}
+           OR EXISTS (SELECT 1 FROM album_users au WHERE au.album_id = al.id AND au.user_id = ${userId}))
     LIMIT 1
   `;
   if (shared.length === 0) throw forbidden('You do not have access to that photo.');

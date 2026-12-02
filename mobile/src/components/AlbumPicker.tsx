@@ -3,6 +3,7 @@ import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, View } from '
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
+import { isShared } from '../lib/invite';
 import { showError } from '../lib/dialog';
 import { useMediaAuth } from '../lib/mediaAuth';
 import { mediaSource } from '../lib/mediaSource';
@@ -31,22 +32,29 @@ export function AlbumPicker({
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+  // A shared album chosen: something to say with the photos first.
+  const [captionFor, setCaptionFor] = useState<Album | null>(null);
+  const [caption, setCaption] = useState('');
 
   useEffect(() => {
     api
       .albums()
-      // Only albums this account can add to.
-      .then((list) => setAlbums(list.filter((album) => album.ownerId === user?.id)))
+      // Only albums this account can add to: its own, and shared ones that let it.
+      .then((list) => setAlbums(list.filter((album) => album.canEdit)))
       .catch(() => setAlbums([]));
   }, [user?.id]);
 
   return (
     <Sheet onClosed={onClose}>
       {(close) => {
-        const add = async (album: Album) => {
+        const add = async (album: Album, withCaption?: string) => {
+          if (withCaption === undefined && isShared(album, user?.id)) {
+            setCaptionFor(album);
+            return;
+          }
           setBusy(true);
           try {
-            await api.addToAlbum(album.id, assetIds);
+            await api.addToAlbum(album.id, assetIds, withCaption);
             close(() => onAdded(album.name));
           } catch (err) {
             showError('Could not add them', err);
@@ -66,6 +74,39 @@ export function AlbumPicker({
             setBusy(false);
           }
         };
+
+        if (captionFor) {
+          return (
+            <>
+              <Text style={styles.title}>
+                Add {assetIds.length === 1 ? 'a photo' : `${assetIds.length} photos`} to {captionFor.name}
+              </Text>
+              <View style={styles.captionBox}>
+                <TextInput
+                  value={caption}
+                  onChangeText={setCaption}
+                  placeholder="Say something with them… (optional)"
+                  placeholderTextColor={palette.textTertiary}
+                  style={[styles.input, styles.captionInput]}
+                  multiline
+                  maxLength={2000}
+                  autoFocus
+                />
+                <PressableScale
+                  onPress={() => void add(captionFor, caption.trim())}
+                  disabled={busy}
+                  style={[styles.createButton, styles.captionButton, busy && styles.disabled]}
+                >
+                  {busy ? (
+                    <ActivityIndicator color="#fff" />
+                  ) : (
+                    <Text style={styles.createText}>{caption.trim() ? 'Add with caption' : 'Add'}</Text>
+                  )}
+                </PressableScale>
+              </View>
+            </>
+          );
+        }
 
         return (
           <>
@@ -130,6 +171,11 @@ export function AlbumPicker({
                         </Text>
                         <Text style={styles.rowDetail}>
                           {item.assetCount} {item.assetCount === 1 ? 'item' : 'items'}
+                          {isShared(item, user?.id)
+                            ? item.ownerId === user?.id
+                              ? ' · shared'
+                              : ` · ${item.ownerName}’s`
+                            : ''}
                         </Text>
                       </View>
                     </PressableScale>
@@ -199,5 +245,8 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       justifyContent: 'center',
     },
     disabled: { opacity: 0.4 },
+    captionBox: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm, gap: spacing.md },
+    captionInput: { height: undefined, minHeight: 80, maxHeight: 160, paddingTop: spacing.md, textAlignVertical: 'top' },
+    captionButton: { alignItems: 'center', height: 46 },
     createText: { color: '#fff', fontWeight: '600', fontSize: fontSize.md },
   });

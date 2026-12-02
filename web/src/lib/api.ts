@@ -5,6 +5,7 @@ import type {
   ExternalLibrary,
   Face,
   FaceStatus,
+  InviteInfo,
   Memory,
   Person,
   PersonMergeSuggestion,
@@ -309,6 +310,11 @@ export const api = {
   retryJobs: (type?: string) =>
     request<{ requeued: number }>('/server/jobs/retry', { method: 'POST', body: { type } }),
 
+  // --- invitations to shared albums ---
+  inviteInfo: (token: string) => request<InviteInfo>(`/invites/${encodeURIComponent(token)}`, { anonymous: true }),
+  acceptInvite: (token: string) =>
+    request<{ albumId: string }>(`/invites/${encodeURIComponent(token)}/accept`, { method: 'POST', body: {} }),
+
   // --- auth ---
   async login(email: string, password: string, code?: string): Promise<User> {
     const result = await request<AuthResponse>('/auth/login', {
@@ -321,11 +327,12 @@ export const api = {
     return result.user;
   },
 
-  async register(email: string, password: string, name: string): Promise<User> {
+  /** `inviteToken`: an invitation to a shared album, which lets someone sign up while sign-ups are off. */
+  async register(email: string, password: string, name: string, inviteToken?: string): Promise<User> {
     const result = await request<AuthResponse>('/auth/register', {
       method: 'POST',
       anonymous: true,
-      body: { email, password, name, deviceName: navigator.userAgent.slice(0, 100) },
+      body: { email, password, name, inviteToken, deviceName: navigator.userAgent.slice(0, 100) },
     });
     writeAuth(result);
     announce(true);

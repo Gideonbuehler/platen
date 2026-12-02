@@ -9,9 +9,13 @@ import {
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform, useColorScheme } from 'react-native';
+import * as Battery from 'expo-battery';
 import { api, ApiError, getServerUrl, isSignedIn } from './api';
 import { getSettings, runBackup, syncLedgerFromServer } from './backup';
 import { registerBackgroundBackup } from './backgroundTask';
+import { checkSharedActivity, forgetNotifications, setUpNotifications } from './notifications';
+import { runAutoSave } from './sharedSave';
+import { isPluggedIn } from './nativeMedia';
 import { dark, light, type Palette } from './theme';
 import { stopWarmingThumbnails } from './thumbnailCache';
 import { clearWidgets, refreshWidgets } from '../widgets/update';
@@ -98,6 +102,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     let running = false;
     const sync = async () => {
       if (running) return;
+      // Shared albums: what is new, and photos to save by themselves.
+      void checkSharedActivity();
+      void runAutoSave();
       const settings = await getSettings();
       if (!settings.enabled) {
         // The photo widget is worth keeping fresh even without backup.
@@ -118,11 +125,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
 
     void sync();
+    // Pushes registered (without asking again: that was at sign-in), and the
+    // background task there for shared albums, backup on or off.
+    void setUpNotifications(false);
+    void registerBackgroundBackup().catch(() => {});
 
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void sync();
     });
-    return () => subscription.remove();
+    // Plugging in while the app is open starts a backup that was waiting for
+    // the charger, instead of leaving it until the app is next opened.
+    // Battery events also come with every change in charge: only the moment
+    // the plug goes in counts.
+    let wasPlugged = isPluggedIn();
+    const plugged = Battery.addBatteryStateListener(({ batteryState }) => {
+      const now =
+        isPluggedIn() ??
+        (batteryState === Battery.BatteryState.CHARGING || batteryState === Battery.BatteryState.FULL);
+      if (now && wasPlugged === false && AppState.currentState === 'active') void sync();
+      wasPlugged = now;
+    });
+    return () => {
+      subscription.remove();
+      plugged.remove();
+    };
   }, [user]);
 
   const signIn = useCallback(async (nextUser: User) => {
@@ -134,13 +160,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // before uploading anything.
     await syncLedgerFromServer().catch(() => 0);
 
-    const settings = await getSettings();
-    if (settings.enabled) await registerBackgroundBackup().catch(() => {});
+    await registerBackgroundBackup().catch(() => {});
+    void setUpNotifications(true);
     void refreshWidgets({ newPhoto: true });
   }, []);
 
   const signOut = useCallback(async () => {
     stopWarmingThumbnails();
+    await forgetNotifications();
     await api.logout();
     await clearWidgets();
     saveUser(null);

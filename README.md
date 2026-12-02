@@ -293,6 +293,51 @@ App Group `group.com.platen.app` for the app's bundle ID (EAS Build can set
 this up when it creates the provisioning profiles). The widget lives in
 `mobile/targets/widget/`.
 
+### Shared albums
+
+Any album can be shared. In the album, tap ⋯ → **Invite people by text**: your
+messaging app opens with a link to write to whoever you like. The link opens a
+page on your server showing the album, with a button to open it in the app and
+a way to join on the web. Someone without an account can create one through
+the link, even with sign-ups turned off. Links work for 30 days.
+
+A shared album has two tabs. **Photos** is the album; **Activity** is what
+happened in it: photos people added, with the caption they added them with,
+comments, and who joined, with a box to say something. Photos take one
+reaction per person and their own comments (open one and tap ♡ or 💬).
+People you share with can add their own photos, take out only theirs, and
+leave whenever they like.
+
+Others' photos can be saved to your phone's gallery, one at a time from the
+viewer, all at once from the album's ⋯ menu, or by themselves as people add
+them (⋯ → **Save new photos to this phone**, on Wi-Fi). They go in at full
+quality, in a phone album named after the shared one, and backup leaves them
+alone: they are already in Platen.
+
+#### Notifications
+
+The app tells you when someone adds photos, comments, reacts to your photo, or
+joins. Out of the box it checks every time you open it and every 15 minutes or
+so in the background (Android decides exactly when).
+
+For notifications the moment something happens, the Android build needs
+Firebase, which is how Android delivers pushes (free):
+
+1. Create a project at [console.firebase.google.com](https://console.firebase.google.com),
+   add an Android app with the package name `com.platen.app`, and download
+   `google-services.json` into `mobile/`.
+2. Add `"googleServicesFile": "./google-services.json"` under `expo.android`
+   in `mobile/app.json`.
+3. In Firebase, Project settings → Service accounts → **Generate new private
+   key**, then upload it to Expo: `eas credentials` → Android → production →
+   Google Service Account → **Push notifications (FCM V1)**.
+4. Build the app again.
+
+Pushes go from your server through Expo's push service to Google, so the album
+name and what was said leave your server. Turn **Phone notifications** off in
+Server settings (or set `PUSH_NOTIFICATIONS=false`) to keep them in; the app
+then goes back to checking for itself.
+
 ### How reliable is background backup, honestly?
 
 - **Android** — genuinely automatic. Backup runs on a periodic WorkManager job,
@@ -336,7 +381,8 @@ read anything else.
 | `PUBLIC_URL` | `http://localhost:3000` | Address the phone and share links use. Must be reachable from your devices. |
 | `JWT_SECRET` | — | **Required.** Signs login tokens. Changing it signs everyone out. |
 | `DATABASE_URL` | — | **Required.** Postgres connection string; needs the pgvector extension. |
-| `ALLOW_REGISTRATION` | `false` | Let anyone who can reach the server create an account. |
+| `ALLOW_REGISTRATION` | `false` | Let anyone who can reach the server create an account. Invitations to shared albums let people sign up either way. |
+| `PUSH_NOTIFICATIONS` | `true` | Notify phones about shared albums through Expo's push service. Off keeps album names and comments on the server; phones then check for themselves. |
 | `ENABLE_ML` | `true` | Natural-language search. Off skips a ~250 MB model download and its CPU cost. |
 | `ML_MODEL` | `Xenova/clip-vit-base-patch32` | Must be a 512-dim CLIP model to match the database column. |
 | `ENABLE_FACES` | `false` | Face detection and people grouping. Adds ~190 MB of models and real CPU per photo. |

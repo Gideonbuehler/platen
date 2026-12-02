@@ -35,11 +35,15 @@ import {
   type InfoHandlers,
 } from '../../src/components/ZoomableImage';
 import { announceStacksChanged } from '../../src/lib/stacking';
-import { getViewerAssets, indexOfAsset, stackOf } from '../../src/lib/viewer';
+import { getViewerAlbum, getViewerAssets, indexOfAsset, stackOf } from '../../src/lib/viewer';
+import { markSaved, saveToPhone } from '../../src/lib/sharedSave';
+import { REACTIONS } from '../../src/lib/reactions';
+import { PhotoSocialSheet } from '../../src/components/PhotoSocialSheet';
+import { Avatar } from '../../src/components/Avatar';
 import { Scrim } from '../../src/components/Scrim';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
-import type { Asset } from '../../src/types';
+import type { Asset, PhotoSocial } from '../../src/types';
 import { showError, showToast } from '../../src/lib/dialog';
 import { ensureInPlaten } from '../../src/lib/platenCopies';
 import { PressableScale } from '../../src/components/PressableScale';
@@ -178,8 +182,9 @@ function openFlight(
 export default function PhotoScreen() {
   // `from`: the address another app opened this photo by, for when the
   // phone's library cannot be read (no photo access yet).
-  const { id, from } = useLocalSearchParams<{ id: string; from?: string }>();
-  const { palette } = useSession();
+  // `comments`: opened from a comment in a shared album's feed, with the comments showing.
+  const { id, from, comments } = useLocalSearchParams<{ id: string; from?: string; comments?: string }>();
+  const { palette, user } = useSession();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const styles = stylesFor(palette);
@@ -376,6 +381,67 @@ export default function PhotoScreen() {
       showError('Could not unstack them', err);
     }
   }, [stack]);
+
+  // --- shared albums: reactions, comments, captions -------------------------
+  // Opened from a shared album, each photo shows the caption it was added
+  // with, and takes reactions and comments; others' photos can be saved to
+  // the phone (they cannot be edited, favourited or deleted).
+  const [sharedAlbum] = useState(getViewerAlbum);
+  const [socials, setSocials] = useState<Record<string, PhotoSocial>>({});
+  const [socialOpen, setSocialOpen] = useState(!!comments && !!sharedAlbum);
+  const [reacting, setReacting] = useState(false);
+  const [savingToPhone, setSavingToPhone] = useState(false);
+  const inAlbum = !!sharedAlbum && !!asset && !isLocalOnly(asset);
+  const social = asset ? socials[asset.id] : undefined;
+  const ownPhoto = !asset || asset.ownerId === user?.id || isLocalOnly(asset);
+
+  // The current photo's, once a swipe has settled on it.
+  useEffect(() => {
+    if (!sharedAlbum || !asset || isLocalOnly(asset) || socials[asset.id]) return;
+    const assetId = asset.id;
+    const timer = setTimeout(() => {
+      api
+        .photoSocial(sharedAlbum.id, assetId)
+        .then((next) => setSocials((current) => ({ ...current, [assetId]: next })))
+        .catch(() => {});
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [sharedAlbum, asset, socials]);
+  useEffect(() => setReacting(false), [index]);
+
+  const react = useCallback(
+    async (emoji: string) => {
+      if (!sharedAlbum || !asset) return;
+      setReacting(false);
+      haptic('confirm');
+      const mine = socials[asset.id]?.reactions.find((reaction) => reaction.mine)?.emoji;
+      try {
+        const reactions = await api.react(sharedAlbum.id, asset.id, mine === emoji ? null : emoji);
+        setSocials((current) => {
+          const previous = current[asset.id];
+          return previous ? { ...current, [asset.id]: { ...previous, reactions } } : current;
+        });
+      } catch (err) {
+        showError('Could not react', err);
+      }
+    },
+    [sharedAlbum, asset, socials],
+  );
+
+  const savePhoto = useCallback(async () => {
+    if (!asset || savingToPhone) return;
+    setSavingToPhone(true);
+    try {
+      const { saved } = await saveToPhone([asset], sharedAlbum?.name ?? 'Platen');
+      if (saved.length === 0) throw new Error('It could not be downloaded.');
+      if (sharedAlbum) await markSaved(sharedAlbum.id, saved);
+      showToast('Saved to this phone', { tone: 'success', icon: 'download-outline' });
+    } catch (err) {
+      showError('Could not save it', err);
+    } finally {
+      setSavingToPhone(false);
+    }
+  }, [asset, sharedAlbum, savingToPhone]);
 
   // --- opening: the photo grows out of its tile ---------------------------
   const openStarted = useRef(flight !== null);
@@ -881,6 +947,44 @@ export default function PhotoScreen() {
         )}
       </Animated.View>
 
+      {/* ---- A shared album's caption, and reacting ------------------------ */}
+      {inAlbum && social?.addedBy && (social.caption || social.addedBy.id !== user?.id) && (
+        <Animated.View
+          style={[styles.caption, { opacity: chrome, top: insets.top + 56 }]}
+          pointerEvents={chromeVisible ? 'auto' : 'none'}
+        >
+          <PressableScale
+            scaleTo={0.98}
+            style={styles.stackStripRow}
+            onPress={() => setSocialOpen(true)}
+            accessibilityLabel="Comments and reactions"
+          >
+            <Avatar name={social.addedBy.name} id={social.addedBy.id} size={24} />
+            <Text style={styles.captionText} numberOfLines={3}>
+              <Text style={styles.captionName}>
+                {social.addedBy.id === user?.id ? 'You' : social.addedBy.name}
+              </Text>
+              {social.caption ? `  ${social.caption}` : ' added this'}
+            </Text>
+          </PressableScale>
+        </Animated.View>
+      )}
+      {inAlbum && reacting && (
+        <View style={[styles.tray, { bottom: Math.max(insets.bottom, spacing.lg) + spacing.md + 56 }]}>
+          {REACTIONS.map((emoji) => (
+            <PressableScale
+              key={emoji}
+              scaleTo={0.85}
+              style={[styles.trayItem, social?.reactions.some((r) => r.mine && r.emoji === emoji) && styles.trayItemMine]}
+              onPress={() => void react(emoji)}
+              accessibilityLabel={`React ${emoji}`}
+            >
+              <Text style={styles.trayEmoji}>{emoji}</Text>
+            </PressableScale>
+          ))}
+        </View>
+      )}
+
       {/* ---- A stack's photos ------------------------------------------ */}
       {stack && asset && (
         <Animated.View
@@ -963,6 +1067,41 @@ export default function PhotoScreen() {
             )}
             <Action icon="trash-outline" label="Delete" onPress={confirmDelete} palette={palette} />
           </>
+        ) : inAlbum ? (
+          <>
+            {/* A shared album's photo: what people say about it comes first. */}
+            <Action
+              icon="heart-outline"
+              emoji={social?.reactions.find((reaction) => reaction.mine)?.emoji}
+              badge={social?.reactions.reduce((sum, reaction) => sum + reaction.count, 0)}
+              label="React"
+              onPress={() => setReacting((open) => !open)}
+              palette={palette}
+            />
+            <Action
+              icon="chatbubble-outline"
+              badge={social?.comments.length}
+              label="Comments"
+              onPress={() => setSocialOpen(true)}
+              palette={palette}
+            />
+            <Action
+              icon={sharing ? 'hourglass-outline' : 'share-outline'}
+              label="Share"
+              onPress={share}
+              palette={palette}
+            />
+            {!asset.local && (
+              <Action
+                icon={savingToPhone ? 'hourglass-outline' : 'download-outline'}
+                label="Save to this phone"
+                onPress={() => void savePhoto()}
+                palette={palette}
+              />
+            )}
+            <Action icon="information-circle-outline" label="Info" onPress={openInfo} palette={palette} />
+            {ownPhoto && <Action icon="trash-outline" label="Delete" onPress={confirmDelete} palette={palette} />}
+          </>
         ) : (
           <>
             <Action
@@ -1016,6 +1155,16 @@ export default function PhotoScreen() {
         </GestureDetector>
         <InfoContent asset={asset} palette={palette} />
       </Reanimated.View>
+
+      {socialOpen && sharedAlbum && asset && !isLocalOnly(asset) && (
+        <PhotoSocialSheet
+          albumId={sharedAlbum.id}
+          albumOwnerId={sharedAlbum.ownerId}
+          assetId={asset.id}
+          onClose={() => setSocialOpen(false)}
+          onChanged={(next) => setSocials((current) => ({ ...current, [asset.id]: next }))}
+        />
+      )}
 
       {/* Closing: every touch goes through to the grid underneath. */}
       {closingNow && <Pressable style={StyleSheet.absoluteFill} onPress={tapWhileClosing} />}
@@ -1164,17 +1313,28 @@ function Action({
   tint = '#fff',
   onPress,
   palette,
+  emoji,
+  badge,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   tint?: string;
   onPress: () => void;
   palette: ReturnType<typeof useSession>['palette'];
+  /** Shown instead of the icon: your reaction to the photo. */
+  emoji?: string;
+  /** A small count in the corner, from 1. */
+  badge?: number;
 }) {
   const styles = stylesFor(palette);
   return (
     <PressableScale style={styles.action} onPress={onPress} hitSlop={6} accessibilityLabel={label}>
-      <Ionicons name={icon} size={22} color={tint} />
+      {emoji ? <Text style={styles.actionEmoji}>{emoji}</Text> : <Ionicons name={icon} size={22} color={tint} />}
+      {!!badge && (
+        <View style={styles.actionBadge}>
+          <Text style={styles.actionBadgeText}>{badge > 99 ? '99+' : badge}</Text>
+        </View>
+      )}
     </PressableScale>
   );
 }
@@ -1300,6 +1460,51 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderColor: 'rgba(255,255,255,0.14)',
     },
     action: { width: 44, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
+    actionEmoji: { fontSize: 20 },
+    actionBadge: {
+      position: 'absolute',
+      top: 2,
+      right: 2,
+      minWidth: 16,
+      height: 16,
+      paddingHorizontal: 3,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: p.accent,
+    },
+    actionBadgeText: { color: '#fff', fontSize: 9, fontWeight: '700' },
+    caption: {
+      position: 'absolute',
+      left: spacing.md,
+      right: spacing.md,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      alignSelf: 'center',
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radius.lg,
+      backgroundColor: 'rgba(22,22,26,0.72)',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: 'rgba(255,255,255,0.14)',
+    },
+    captionText: { flex: 1, color: '#fff', fontSize: fontSize.sm, lineHeight: 19 },
+    captionName: { fontWeight: '700' },
+    tray: {
+      position: 'absolute',
+      alignSelf: 'center',
+      flexDirection: 'row',
+      gap: 2,
+      padding: 4,
+      borderRadius: radius.full,
+      backgroundColor: 'rgba(22,22,26,0.92)',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: 'rgba(255,255,255,0.18)',
+    },
+    trayItem: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
+    trayItemMine: { backgroundColor: 'rgba(255,255,255,0.18)' },
+    trayEmoji: { fontSize: 26 },
 
     scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
     sheet: {

@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaCodec
@@ -14,6 +15,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
@@ -139,6 +141,17 @@ class PlatenMediaModule : Module() {
       }
 
       AppWidgetManager.getInstance(context).updateAppWidget(widgetId, views)
+    }
+
+    // Whether a charger is connected, whatever the battery is doing. Android's
+    // charging status reads "not charging" while plugged in when the phone
+    // holds the battery below full on purpose (Samsung's "Protect battery"
+    // stops at 85%), and expo-battery reports that as unplugged. The plug
+    // itself is what "only while charging" means. Null when unknown.
+    Function("isPluggedIn") {
+      val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+      val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1) ?: -1
+      if (plugged < 0) null else plugged != 0
     }
 
     Function("canTrash") {

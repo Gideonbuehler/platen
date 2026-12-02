@@ -71,6 +71,13 @@
       "expo-router",
       "expo-secure-store",
       [
+        "expo-notifications",
+        {
+          "icon": "./assets/monochrome-icon.png",
+          "color": "#5b4bd6"
+        }
+      ],
+      [
         "expo-media-library",
         {
           "photosPermission": "Platen needs access to your photos so it can back them up to your own server.",

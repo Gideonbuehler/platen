@@ -21,6 +21,8 @@ import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Album } from '../../src/types';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
 import { PressableScale } from '../../src/components/PressableScale';
+import { AvatarStack } from '../../src/components/Avatar';
+import { isShared } from '../../src/lib/invite';
 
 const COLUMNS = 2;
 
@@ -30,7 +32,7 @@ const COLUMNS = 2;
  */
 export default function AlbumsScreen() {
   const tabBarSpace = useTabBarSpace();
-  const { palette } = useSession();
+  const { palette, user } = useSession();
   const router = useRouter();
   const styles = makeStyles(palette);
 
@@ -172,13 +174,19 @@ export default function AlbumsScreen() {
                   <Ionicons name="albums-outline" size={24} color={palette.textTertiary} />
                 </View>
               )}
+              {isShared(item, user?.id) && (
+                <View style={styles.sharedBadge}>
+                  <AvatarStack people={[{ id: item.ownerId, name: item.ownerName }, ...item.sharedWith]} size={20} max={3} />
+                </View>
+              )}
             </View>
 
             <Text style={styles.name} numberOfLines={1}>
               {item.name}
             </Text>
-            <Text style={styles.count}>
+            <Text style={styles.count} numberOfLines={1}>
               {item.assetCount} {item.assetCount === 1 ? 'item' : 'items'}
+              {isShared(item, user?.id) ? (item.ownerId === user?.id ? ' · Shared' : ` · ${item.ownerName}’s`) : ''}
             </Text>
           </PressableScale>
         )}
@@ -189,6 +197,7 @@ export default function AlbumsScreen() {
 
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
+    sharedBadge: { position: 'absolute', left: 6, bottom: 6 },
     root: { flex: 1, backgroundColor: p.surfaceBase },
     center: {
       flex: 1,

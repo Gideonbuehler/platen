@@ -1,9 +1,17 @@
 import * as BackgroundFetch from 'expo-background-fetch';
 import * as TaskManager from 'expo-task-manager';
 import { getSettings, runBackup } from './backup';
+import { checkSharedActivity } from './notifications';
+import { runAutoSave } from './sharedSave';
 import { refreshWidgets } from '../widgets/update';
 
 export const BACKUP_TASK = 'platen-backup';
+
+/*
+ * Despite the name, the task also keeps shared albums current (notifications
+ * for phones without pushes, photos saved by themselves), so it stays
+ * registered while signed in, with backup on or off.
+ */
 
 /**
  * Background camera-roll backup.
@@ -26,8 +34,17 @@ const BACKGROUND_BATCH_SIZE = 12;
 
 TaskManager.defineTask(BACKUP_TASK, async () => {
   try {
+    // Shared albums first, backup or not: news to show, and photos to save
+    // from the albums that save by themselves.
+    await checkSharedActivity();
+    const savedShared = await runAutoSave();
+
     const settings = await getSettings();
-    if (!settings.enabled) return BackgroundFetch.BackgroundFetchResult.NoData;
+    if (!settings.enabled) {
+      return savedShared > 0
+        ? BackgroundFetch.BackgroundFetchResult.NewData
+        : BackgroundFetch.BackgroundFetchResult.NoData;
+    }
 
     const result = await runBackup({ maxItems: BACKGROUND_BATCH_SIZE });
     // On Android this is also what rotates the widget photo through the day.
