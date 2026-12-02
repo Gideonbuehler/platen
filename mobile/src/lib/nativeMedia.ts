@@ -13,6 +13,7 @@ interface PlatenMediaModule {
   canTrash(): boolean;
   trashAsync(ids: string[]): Promise<boolean>;
   canSkipTrashPrompt?(): boolean;
+  isPluggedIn?(): boolean | null;
   canFlipWidgetPhotos?(): boolean;
   showPhotoFlipper?(
     widgetId: number,
@@ -31,6 +32,18 @@ interface PlatenMediaModule {
 }
 
 const native = requireOptionalNativeModule<PlatenMediaModule>('PlatenMedia');
+
+/**
+ * Whether a charger is connected, from Android itself; null when this build
+ * of the app cannot tell (it predates the check) or Android does not say.
+ */
+export function isPluggedIn(): boolean | null {
+  try {
+    return native?.isPluggedIn?.() ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * A tap felt through the phone's own touch feedback.

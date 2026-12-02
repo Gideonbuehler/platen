@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react';
+import * as Notifications from 'expo-notifications';
 import { ActivityIndicator, View } from 'react-native';
 import { DarkTheme, DefaultTheme, ThemeProvider, type Theme } from '@react-navigation/native';
 import { Stack, usePathname, useRouter, useSegments } from 'expo-router';
@@ -10,7 +11,12 @@ import { SessionProvider, useSession } from '../src/lib/session';
 import { DialogHost } from '../src/components/DialogHost';
 import { onCameraReview, takeCameraReview } from '../src/lib/nativeMedia';
 import { routeForOpenedFile } from '../src/lib/openedFile';
+import { notificationTarget } from '../src/lib/notifications';
+import { takePendingInvite } from '../src/lib/pendingInvite';
 import '../src/lib/backgroundTask'; // registers the TaskManager task definition
+
+/** Notification taps already acted on: the last one is reported again on every start. */
+const handledNotifications = new Set<string>();
 
 /**
  * Auth gate.
@@ -62,9 +68,34 @@ function RootNavigator() {
       pathname.startsWith('/photo/local-') ||
       pathname.startsWith('/edit/local-') ||
       pathname.startsWith('/trim/local-');
-    if (!user && !onLoginScreen && !openingFile) router.replace('/login');
-    else if (user && onLoginScreen) router.replace('/');
+    // An invitation to a shared album shows what it is before signing in.
+    const invitation = pathname.startsWith('/invite/');
+    if (!user && !onLoginScreen && !openingFile && !invitation) router.replace('/login');
+    else if (user && onLoginScreen) {
+      // Signed in from an invitation: back to it, to join.
+      const invite = takePendingInvite();
+      router.replace(invite ? `/invite/${encodeURIComponent(invite)}?auto=1` : '/');
+    }
   }, [user, loading, segments, pathname, router]);
+
+  // A notification about a shared album opens it, whether the tap started
+  // the app or found it running.
+  useEffect(() => {
+    if (loading || !user) return;
+    const open = (response: Notifications.NotificationResponse | null) => {
+      if (!response) return;
+      const id = response.notification.request.identifier;
+      if (handledNotifications.has(id)) return;
+      handledNotifications.add(id);
+      const target = notificationTarget(response.notification.request.content.data);
+      if (target) router.push(target as never);
+    };
+    void Notifications.getLastNotificationResponseAsync()
+      .then(open)
+      .catch(() => {});
+    const subscription = Notifications.addNotificationResponseReceivedListener(open);
+    return () => subscription.remove();
+  }, [loading, user, router]);
 
   // The camera's thumbnail: open that photo in the viewer, whether the tap
   // started the app or found it already running.
@@ -122,6 +153,8 @@ function RootNavigator() {
         <Stack.Screen name="memory" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="group/[id]" />
         <Stack.Screen name="group-edit" />
+        <Stack.Screen name="invite/[token]" options={{ title: 'Invitation' }} />
+        <Stack.Screen name="album-add/[id]" options={{ title: 'Add photos' }} />
         <Stack.Screen
           name="photo/[id]"
           // No animation of its own: the photo grows into place over the grid,

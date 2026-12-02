@@ -74,7 +74,7 @@ import { noteGridBusy } from '../lib/thumbnailCache';
 import { mediaSource, type MediaAuth } from '../lib/mediaSource';
 import { useSession } from '../lib/session';
 import { applyStacks, expandStacks, type Stack } from '../lib/stackPlan';
-import { setViewerAssets, setViewerStacks } from '../lib/viewer';
+import { setViewerAlbum, setViewerAssets, setViewerStacks, type ViewerAlbum } from '../lib/viewer';
 import { fontSize, radius, spacing } from '../lib/theme';
 import type { Asset } from '../types';
 import { GridScrubber } from './GridScrubber';
@@ -145,6 +145,14 @@ export interface PhotoGridProps {
    * Opening a stack's photo pages through all of it.
    */
   stacks?: Stack[] | null;
+  /** The shared album these photos are, for the viewer's reactions and comments. */
+  viewerAlbum?: ViewerAlbum | null;
+  /**
+   * Picking photos (to add to an album): a tap selects rather than opens, and
+   * a button takes the selection. `pickLabel` names what it does.
+   */
+  onPick?: (assets: Asset[]) => void;
+  pickLabel?: (count: number) => string;
 }
 
 type Styles = ReturnType<typeof makeStyles>;
@@ -342,6 +350,9 @@ export function PhotoGrid({
   preferPhoneFiles = false,
   expectedDays = null,
   stacks = null,
+  viewerAlbum = null,
+  onPick,
+  pickLabel,
 }: PhotoGridProps) {
   const { palette } = useSession();
   const router = useRouter();
@@ -478,6 +489,8 @@ export function PhotoGrid({
   assetsRef.current = shown;
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  const viewerAlbumRef = useRef(viewerAlbum);
+  viewerAlbumRef.current = viewerAlbum;
   const fromPhoneFor = useCallback(
     (asset: Asset) => !!asset.local && (preferPhoneFiles || isLocalOnly(asset) || !auth),
     [preferPhoneFiles, auth],
@@ -588,6 +601,7 @@ export function PhotoGrid({
         for (const member of members) stackMembers.set(member, members);
       }
       setViewerStacks(stackMembers);
+      setViewerAlbum(viewerAlbumRef.current);
       setTileLocator(locate);
       setTileOpener(openAt);
       const asset = assetsRef.current.find((item) => item.id === id);
@@ -618,9 +632,12 @@ export function PhotoGrid({
   // Long-press a photo to start, then drag across others; tap to add or
   // remove one. See src/lib/gridSelection.ts.
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
-  const selecting = selected.size > 0;
+  const picking = !!onPick;
+  const selecting = selected.size > 0 || picking;
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  const pickingRef = useRef(picking);
+  pickingRef.current = picking;
 
   // A tap opens the full-size version; start fetching it as the finger lands,
   // a tenth of a second or so before the tap is even recognised.
@@ -647,7 +664,7 @@ export function PhotoGrid({
   const pressTile = useCallback(
     (id: string) => {
       if (Date.now() < ignoreTapUntil.current) return;
-      if (selectedRef.current.size === 0) {
+      if (selectedRef.current.size === 0 && !pickingRef.current) {
         openAsset(id);
         return;
       }
@@ -672,15 +689,15 @@ export function PhotoGrid({
     });
   }, [shown]);
 
-  // Back leaves selecting before it leaves the screen.
+  // Back leaves selecting before it leaves the screen (picking, it leaves).
   useEffect(() => {
-    if (!selecting) return;
+    if (!selecting || picking) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       clearSelection();
       return true;
     });
     return () => subscription.remove();
-  }, [selecting, clearSelection]);
+  }, [selecting, picking, clearSelection]);
 
   // The tab bar slides away while selecting; the selection bar takes its place.
   const gridId = useId();
@@ -1191,7 +1208,22 @@ export function PhotoGrid({
         />
       )}
 
-      {selecting && (
+      {picking && (
+        <View style={[styles.pickBar, { bottom: insets.bottom + spacing.md }]} pointerEvents="box-none">
+          <Pressable
+            style={[styles.pickButton, selected.size === 0 && styles.pickButtonOff]}
+            disabled={selected.size === 0}
+            onPress={() => onPick?.(shown.filter((asset) => selected.has(asset.id)))}
+            accessibilityRole="button"
+          >
+            <Text style={styles.pickText}>
+              {selected.size === 0 ? 'Tap photos to choose them' : (pickLabel?.(selected.size) ?? `Choose ${selected.size}`)}
+            </Text>
+          </Pressable>
+        </View>
+      )}
+
+      {selecting && !picking && (
         <SelectionBar
           album={album}
           selected={selectedAssets}
@@ -1298,4 +1330,15 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       justifyContent: 'center',
     },
     footer: { padding: spacing.xl, alignItems: 'center' },
+    pickBar: { position: 'absolute', left: spacing.md, right: spacing.md, alignItems: 'center' },
+    pickButton: {
+      alignSelf: 'stretch',
+      height: 50,
+      borderRadius: radius.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: p.accent,
+    },
+    pickButtonOff: { backgroundColor: p.surfaceHover },
+    pickText: { color: '#fff', fontWeight: '600', fontSize: fontSize.md },
   });

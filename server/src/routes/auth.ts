@@ -16,6 +16,7 @@ import {
   type UserRow,
 } from '../services/auth.js';
 import * as twoFactor from '../services/twoFactor.js';
+import { acceptInvite, findInvite } from '../services/invites.js';
 
 const USER_COLUMNS = sql`id, email, name, is_admin, quota_bytes, created_at, totp_enabled`;
 
@@ -32,6 +33,8 @@ const login = credentials.extend({
 
 const registration = credentials.extend({
   name: z.string().min(1, 'Name is required').max(120),
+  /** An invitation to a shared album: lets someone sign up while sign-ups are off, and joins them to it. */
+  inviteToken: z.string().min(10).max(100).optional(),
 });
 
 /**
@@ -52,7 +55,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const counts = await sql<{ count: number }[]>`SELECT COUNT(*)::int AS count FROM users`;
     const isFirstUser = (counts[0]?.count ?? 0) === 0;
 
-    if (!isFirstUser && !config.ALLOW_REGISTRATION) {
+    // An invitation to a shared album is an invitation to the server too:
+    // being sent one is how most people end up needing an account.
+    const invite = body.inviteToken ? await findInvite(body.inviteToken) : null;
+    if (!isFirstUser && !config.ALLOW_REGISTRATION && !invite) {
       throw forbidden('Registration is disabled on this server. Ask an administrator for an invite.');
     }
 
@@ -67,6 +73,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       RETURNING ${USER_COLUMNS}
     `;
     if (!row) throw badRequest('Could not create the account.');
+    if (body.inviteToken) await acceptInvite(body.inviteToken, row.id);
 
     const tokens = await issueTokens(row.id, row.is_admin, body.deviceName);
     const response: AuthResponse = { ...tokens, user: await toUserDto(row) };

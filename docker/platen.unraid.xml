@@ -99,6 +99,10 @@
           Mode="" Description="Allow anyone who can reach the server to create an account. Leave false and invite people from Settings instead. Also changeable in Platen under Settings, Server."
           Type="Variable" Display="always" Required="false" Mask="false">false</Config>
 
+  <Config Name="PUSH_NOTIFICATIONS" Target="PUSH_NOTIFICATIONS" Default="true"
+          Mode="" Description="Tell phones the moment someone adds to or comments in a shared album, through Expo's push service (album names and comments pass through it). False keeps them on the server; phones then check for themselves every so often. Also changeable in Platen under Settings, Server."
+          Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+
   <Config Name="ENABLE_ML" Target="ENABLE_ML" Default="true"
           Mode="" Description="Natural-language photo search. Set false on low-power hardware. Also changeable in Platen under Settings, Server."
           Type="Variable" Display="always" Required="false" Mask="false">true</Config>

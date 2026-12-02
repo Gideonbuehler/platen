@@ -12,6 +12,7 @@ import { GroupDetailPage } from './pages/GroupDetail';
 import { PersonDetailPage } from './pages/PersonDetail';
 import { SearchPage } from './pages/Search';
 import { SettingsPage } from './pages/Settings';
+import { InvitePage } from './pages/Invite';
 import { SharePage } from './pages/Share';
 import { TimelinePage } from './pages/Timeline';
 
@@ -31,6 +32,9 @@ export function App() {
       {/* Public share viewer: reachable without an account, and deliberately
           outside the app shell so recipients see only the shared photos. */}
       <Route path="/s/:key" element={<SharePage />} />
+      {/* An invitation to a shared album: shown signed in or not, to join in
+          the app or here, creating an account if need be. */}
+      <Route path="/i/:token" element={<InvitePage />} />
 
       {user ? (
         <Route

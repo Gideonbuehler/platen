@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { useLocalSearchParams } from 'expo-router';
 import { api, ApiError, normaliseServerUrl, setServerUrl } from '../src/lib/api';
 import { deviceLabel, useSession } from '../src/lib/session';
 import { fontSize, radius, spacing } from '../src/lib/theme';
@@ -26,9 +27,15 @@ import type { ServerInfo } from '../src/types';
  */
 export default function LoginScreen() {
   const { palette, signIn } = useSession();
+  // From an invitation to a shared album: its server, already filled in, and
+  // the invitation, which lets a new person create an account.
+  const params = useLocalSearchParams<{ server?: string; invite?: string }>();
+  const invite = params.invite || undefined;
 
   const [step, setStep] = useState<'server' | 'credentials'>('server');
-  const [url, setUrl] = useState('');
+  const [url, setUrl] = useState(params.server ?? '');
+  // Invited, most people are new: creating an account comes first.
+  const [creating, setCreating] = useState(!!invite);
   const [info, setInfo] = useState<ServerInfo | null>(null);
 
   const [email, setEmail] = useState('');
@@ -43,11 +50,11 @@ export default function LoginScreen() {
 
   const styles = makeStyles(palette);
 
-  const connect = async () => {
+  const connect = async (address = url) => {
     setBusy(true);
     setError(null);
     try {
-      const normalised = normaliseServerUrl(url);
+      const normalised = normaliseServerUrl(address);
       const serverInfo = await api.serverInfo(normalised);
       await setServerUrl(normalised);
       setInfo(serverInfo);
@@ -59,12 +66,21 @@ export default function LoginScreen() {
     }
   };
 
+  // Straight to signing in on the invitation's server.
+  useEffect(() => {
+    if (params.server) void connect(params.server);
+    // Once, on arriving from an invitation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const registering = !!info?.needsOnboarding || (creating && (!!invite || !!info?.allowRegistration));
+
   const authenticate = async () => {
     setBusy(true);
     setError(null);
     try {
-      const user = info?.needsOnboarding
-        ? await api.register(email, password, name, deviceLabel)
+      const user = registering
+        ? await api.register(email, password, name, deviceLabel, invite)
         : await api.login(email, password, deviceLabel, needsCode ? code : undefined);
       await signIn(user);
     } catch (err) {
@@ -99,7 +115,9 @@ export default function LoginScreen() {
               ? 'Connect to your photo server.'
               : info?.needsOnboarding
                 ? 'Create the first account on this server.'
-                : `Signing in to ${normaliseServerUrl(url).replace(/^https?:\/\//, '')}`}
+                : registering
+                  ? `Create your account on ${normaliseServerUrl(url).replace(/^https?:\/\//, '')}`
+                  : `Signing in to ${normaliseServerUrl(url).replace(/^https?:\/\//, '')}`}
           </Text>
         </View>
 
@@ -116,7 +134,7 @@ export default function LoginScreen() {
               autoCorrect={false}
               keyboardType="url"
               returnKeyType="go"
-              onSubmitEditing={connect}
+              onSubmitEditing={() => void connect()}
               editable={!busy}
             />
             <Text style={styles.hint}>
@@ -127,7 +145,7 @@ export default function LoginScreen() {
 
             <Pressable
               style={[styles.button, (!url.trim() || busy) && styles.buttonDisabled]}
-              onPress={connect}
+              onPress={() => void connect()}
               disabled={!url.trim() || busy}
             >
               {busy ? (
@@ -139,7 +157,7 @@ export default function LoginScreen() {
           </View>
         ) : (
           <View style={styles.form}>
-            {info?.needsOnboarding && (
+            {registering && (
               <>
                 <Text style={styles.label}>Name</Text>
                 <TextInput
@@ -213,11 +231,22 @@ export default function LoginScreen() {
               {busy ? (
                 <ActivityIndicator color={palette.accentContrast} />
               ) : (
-                <Text style={styles.buttonText}>
-                  {info?.needsOnboarding ? 'Create account' : 'Sign in'}
-                </Text>
+                <Text style={styles.buttonText}>{registering ? 'Create account' : 'Sign in'}</Text>
               )}
             </Pressable>
+
+            {!info?.needsOnboarding && (invite || info?.allowRegistration) && (
+              <Pressable
+                onPress={() => {
+                  setCreating((value) => !value);
+                  setError(null);
+                }}
+              >
+                <Text style={styles.switch}>
+                  {registering ? 'Already have an account? Sign in' : 'New here? Create an account'}
+                </Text>
+              </Pressable>
+            )}
 
             <Pressable
               onPress={() => {

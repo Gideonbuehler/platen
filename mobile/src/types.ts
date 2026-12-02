@@ -162,10 +162,105 @@ export interface Album {
   description: string | null;
   coverAssetId: string | null;
   assetCount: number;
-  sharedWith: { id: string; name: string; email: string }[];
+  sharedWith: AlbumMember[];
+  ownerName: string;
+  /** Whether you can add photos to it (always, for its owner). */
+  canEdit: boolean;
   createdAt: string;
   updatedAt: string;
 }
+
+/** Someone an album is shared with, and whether they can add to it. */
+export interface AlbumMember {
+  id: string;
+  name: string;
+  email: string;
+  canEdit: boolean;
+}
+
+/** A link that lets whoever has it join a shared album. */
+export interface AlbumInvite {
+  token: string;
+  canEdit: boolean;
+  expiresAt: string;
+}
+
+/** What an invitation link shows before it is accepted (GET /api/invites/:token). */
+export interface InviteInfo {
+  albumId: string;
+  albumName: string;
+  invitedBy: string;
+  assetCount: number;
+  canEdit: boolean;
+  /** A cover is served at /api/invites/:token/cover. */
+  hasCover: boolean;
+  /** Whether someone without an account can create one through this link. Always true while it is valid. */
+  canRegister: boolean;
+}
+
+export interface ActivityUser {
+  id: string;
+  name: string;
+}
+
+/** One entry in a shared album's feed. */
+export interface AlbumActivity {
+  id: string;
+  kind: 'added' | 'comment' | 'joined';
+  user: ActivityUser | null;
+  /** The caption photos came with, or what a comment says. */
+  body: string | null;
+  /** A comment on one photo. */
+  assetId: string | null;
+  /** The photos an 'added' post brought that are still in the album (the first few). */
+  assets: Asset[];
+  /** How many photos it brought that are still in the album. */
+  assetCount: number;
+  createdAt: string;
+}
+
+export interface ActivityPage {
+  items: AlbumActivity[];
+  /** Pass as ?before= for older entries; null at the beginning. */
+  nextBefore: string | null;
+}
+
+export interface ReactionSummary {
+  emoji: string;
+  count: number;
+  mine: boolean;
+  names: string[];
+}
+
+export interface PhotoComment {
+  id: string;
+  user: ActivityUser | null;
+  body: string;
+  createdAt: string;
+}
+
+/** A photo's place in a shared album: who added it, with what caption, and what people made of it. */
+export interface PhotoSocial {
+  addedBy: ActivityUser | null;
+  addedAt: string | null;
+  caption: string | null;
+  reactions: ReactionSummary[];
+  comments: PhotoComment[];
+}
+
+/** Something new in a shared album, for a phone that polls rather than receives pushes. */
+export interface ActivityNotice {
+  id: string;
+  albumId: string;
+  albumName: string;
+  kind: AlbumActivity['kind'];
+  userName: string;
+  body: string | null;
+  count: number;
+  assetId: string | null;
+  createdAt: string;
+}
+
 
 export interface Person {
   id: string;

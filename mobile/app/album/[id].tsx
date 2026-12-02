@@ -1,33 +1,47 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { MenuSheet } from '../../src/components/MenuSheet';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AlbumActivity } from '../../src/components/AlbumActivity';
+import { AlbumPeopleSheet } from '../../src/components/AlbumPeopleSheet';
+import { AvatarStack } from '../../src/components/Avatar';
+import { MenuSheet, type MenuItem } from '../../src/components/MenuSheet';
 import { PhotoGrid } from '../../src/components/PhotoGrid';
 import { PressableScale } from '../../src/components/PressableScale';
 import { PromptSheet } from '../../src/components/PromptSheet';
 import { api } from '../../src/lib/api';
 import { showAlert, showError, showToast } from '../../src/lib/dialog';
+import { isShared, textInvite } from '../../src/lib/invite';
 import { useSession } from '../../src/lib/session';
 import { shareAlbumLink } from '../../src/lib/shareLink';
-import { fontSize, spacing } from '../../src/lib/theme';
+import { isAutoSaving, markSaved, runAutoSave, saveToPhone, setAutoSaving } from '../../src/lib/sharedSave';
+import { fontSize, radius, spacing } from '../../src/lib/theme';
+import { setViewerAlbum, setViewerAssets, type ViewerAlbum } from '../../src/lib/viewer';
 import type { Album, Asset } from '../../src/types';
 
 /**
- * One album. Its owner gets a ⋯ menu (rename, share a link, delete), and
- * selecting photos here offers taking them out of it.
+ * One album. A shared one has two sides: its photos, and its activity (what
+ * people added and said, and a box to say something). Anyone who can add to
+ * it can invite people by text; its owner also renames, deletes and makes
+ * public links; anyone else can leave. Photos others added can be saved to
+ * the phone, by hand or as they arrive.
  */
 export default function AlbumScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, tab } = useLocalSearchParams<{ id: string; tab?: string }>();
   const { palette, user } = useSession();
   const router = useRouter();
-  const styles = makeStyles(palette);
+  const insets = useSafeAreaInsets();
+  const styles = useMemo(() => makeStyles(palette), [palette]);
 
   const [album, setAlbum] = useState<Album | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<'menu' | 'rename' | null>(null);
+  const [sheet, setSheet] = useState<'menu' | 'rename' | 'people' | null>(null);
+  const [view, setView] = useState<'photos' | 'activity'>(tab === 'activity' ? 'activity' : 'photos');
+  const [autoSave, setAutoSave] = useState(false);
+  const [saving, setSaving] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -42,27 +56,106 @@ export default function AlbumScreen() {
 
   useEffect(() => {
     void load().finally(() => setLoading(false));
-  }, [load]);
+    void isAutoSaving(id).then(setAutoSave);
+  }, [load, id]);
 
-  const owned = album !== null && album.ownerId === user?.id;
-
-  const onRemoved = useCallback((ids: string[]) => {
-    const gone = new Set(ids);
-    setAssets((list) => list.filter((asset) => !gone.has(asset.id)));
-    setAlbum((current) => (current ? { ...current, assetCount: Math.max(0, current.assetCount - ids.length) } : current));
-  }, []);
-  const gridAlbum = useMemo(
-    () => (album && owned ? { id: album.id, name: album.name, onRemoved } : undefined),
-    [album, owned, onRemoved],
+  // Back from adding photos: show them. (Not on coming back from the photo
+  // viewer: reloading under a photo shrinking back into its tile shook it.)
+  const reloadOnFocus = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!reloadOnFocus.current) return;
+      reloadOnFocus.current = false;
+      void load();
+    }, [load]),
   );
 
-  const share = async () => {
-    if (!album) return;
+  const owned = album !== null && album.ownerId === user?.id;
+  const shared = album !== null && isShared(album, user?.id);
+  const viewerAlbum = useMemo<ViewerAlbum | null>(
+    () => (album && shared ? { id: album.id, name: album.name, ownerId: album.ownerId } : null),
+    [album, shared],
+  );
+
+  const onRemoved = useCallback(
+    (ids: string[]) => {
+      // Someone it is shared with only takes out their own: the server knows which.
+      if (!owned) {
+        void load();
+        return;
+      }
+      const gone = new Set(ids);
+      setAssets((list) => list.filter((asset) => !gone.has(asset.id)));
+      setAlbum((current) => (current ? { ...current, assetCount: Math.max(0, current.assetCount - ids.length) } : current));
+    },
+    [owned, load],
+  );
+  const gridAlbum = useMemo(
+    () => (album && album.canEdit ? { id: album.id, name: album.name, onRemoved } : undefined),
+    [album, onRemoved],
+  );
+
+  // From the activity feed: the album's photos, opened at that one.
+  const openPhoto = useCallback(
+    (assetId: string, options?: { comments?: boolean }) => {
+      setViewerAssets(assets);
+      setViewerAlbum(viewerAlbum);
+      router.push(`/photo/${assetId}${options?.comments ? '?comments=1' : ''}`);
+    },
+    [assets, viewerAlbum, router],
+  );
+  const addPhotos = useCallback(() => {
+    reloadOnFocus.current = true;
+    router.push(`/album-add/${id}`);
+  }, [router, id]);
+
+  const others = useMemo(() => assets.filter((asset) => asset.ownerId !== user?.id), [assets, user?.id]);
+
+  const saveAll = async () => {
+    if (!album || others.length === 0) return;
+    setSaving(`Saving 0 of ${others.length}…`);
     try {
-      await shareAlbumLink(album.id, album.name);
+      const { saved, failed } = await saveToPhone(others, album.name, (done, total) =>
+        setSaving(`Saving ${done} of ${total}…`),
+      );
+      await markSaved(album.id, saved);
+      showToast(
+        failed > 0 ? `Saved ${saved.length}; ${failed} could not be` : `Saved ${saved.length} to this phone`,
+        { tone: failed > 0 ? undefined : 'success', icon: 'download-outline' },
+      );
     } catch (err) {
-      showError('Could not share the album', err);
+      showError('Could not save them', err);
+    } finally {
+      setSaving(null);
     }
+  };
+
+  const toggleAutoSave = () => {
+    if (!album || !user) return;
+    if (autoSave) {
+      void setAutoSaving(album.id, album.name, user.id, false).then(() => setAutoSave(false));
+      showToast('New photos stay in the album only');
+      return;
+    }
+    const turnOn = async (includeExisting: boolean) => {
+      await setAutoSaving(album.id, album.name, user.id, true, includeExisting ? [] : others.map((asset) => asset.id));
+      setAutoSave(true);
+      showToast('New photos will save to this phone', { tone: 'success', icon: 'download-outline' });
+      void runAutoSave();
+    };
+    if (others.length === 0) {
+      void turnOn(false);
+      return;
+    }
+    showAlert(
+      'Save new photos to this phone?',
+      `Photos people add to ${album.name} will save to your gallery by themselves, on Wi-Fi. The ${others.length} already here can come too.`,
+      [
+        { text: 'Only new ones', onPress: () => void turnOn(false) },
+        { text: `Include the ${others.length}`, onPress: () => void turnOn(true) },
+      ],
+      { icon: 'download-outline' },
+    );
   };
 
   const confirmDelete = () => {
@@ -90,58 +183,157 @@ export default function AlbumScreen() {
     );
   };
 
+  const menu: MenuItem[] = album
+    ? [
+        ...(album.canEdit
+          ? [
+              {
+                icon: 'chatbubble-ellipses-outline' as const,
+                label: 'Invite people by text',
+                onPress: () => void textInvite(album).catch((err) => showError('Could not make an invitation', err)),
+              },
+            ]
+          : []),
+        ...(shared ? [{ icon: 'people-outline' as const, label: 'People', onPress: () => setSheet('people') }] : []),
+        ...(shared
+          ? [
+              {
+                icon: (autoSave ? 'cloud-done-outline' : 'download-outline') as 'download-outline',
+                label: autoSave ? 'Stop saving new photos to this phone' : 'Save new photos to this phone',
+                onPress: toggleAutoSave,
+              },
+            ]
+          : []),
+        ...(others.length > 0
+          ? [{ icon: 'images-outline' as const, label: `Save all ${others.length} to this phone`, onPress: () => void saveAll() }]
+          : []),
+        ...(owned
+          ? [
+              { icon: 'create-outline' as const, label: 'Rename', onPress: () => setSheet('rename') },
+              {
+                icon: 'link-outline' as const,
+                label: 'Share a public link',
+                onPress: () => void shareAlbumLink(album.id, album.name).catch((err) => showError('Could not share the album', err)),
+              },
+              { icon: 'trash-outline' as const, label: 'Delete album', onPress: confirmDelete, destructive: true },
+            ]
+          : []),
+      ]
+    : [];
+
+  const people = album ? [{ id: album.ownerId, name: album.ownerName }, ...album.sharedWith] : [];
+
   return (
     <View style={styles.root}>
       <Stack.Screen
         options={{
           title: album?.name ?? 'Album',
-          headerRight: owned
+          headerRight: album
             ? () => (
-                <PressableScale
-                  onPress={() => setSheet('menu')}
-                  hitSlop={12}
-                  style={styles.headerButton}
-                  accessibilityLabel="Album options"
-                >
-                  <Ionicons name="ellipsis-horizontal" size={22} color={palette.textPrimary} />
-                </PressableScale>
+                <View style={styles.headerActions}>
+                  {shared && (
+                    <PressableScale onPress={() => setSheet('people')} hitSlop={8} accessibilityLabel="People in this album">
+                      <AvatarStack people={people} size={24} max={3} />
+                    </PressableScale>
+                  )}
+                  <PressableScale
+                    onPress={() => setSheet('menu')}
+                    hitSlop={12}
+                    style={styles.headerButton}
+                    accessibilityLabel="Album options"
+                  >
+                    <Ionicons name="ellipsis-horizontal" size={22} color={palette.textPrimary} />
+                  </PressableScale>
+                </View>
               )
             : undefined,
         }}
       />
       {error && <Text style={styles.error}>{error}</Text>}
+      {saving && <Text style={styles.saving}>{saving}</Text>}
 
-      <PhotoGrid
-        assets={assets}
-        loading={loading}
-        onRefresh={load}
-        album={gridAlbum}
-        header={
-          album ? (
-            <Text style={styles.subtitle}>
-              {album.assetCount} {album.assetCount === 1 ? 'item' : 'items'}
-            </Text>
-          ) : null
-        }
-        empty={
-          <View style={styles.empty}>
-            <Text style={styles.emptyTitle}>This album is empty</Text>
-            <Text style={styles.emptyBody}>
-              Select photos anywhere in the app, then choose Add to album.
-            </Text>
-          </View>
-        }
-      />
+      {shared && (
+        <View style={styles.segments} accessibilityRole="tablist">
+          {(['photos', 'activity'] as const).map((key) => (
+            <PressableScale
+              key={key}
+              style={[styles.segment, view === key && styles.segmentActive]}
+              onPress={() => setView(key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: view === key }}
+            >
+              <Ionicons
+                name={key === 'photos' ? 'images-outline' : 'chatbubbles-outline'}
+                size={16}
+                color={view === key ? palette.textPrimary : palette.textSecondary}
+              />
+              <Text style={[styles.segmentText, view === key && styles.segmentTextActive]}>
+                {key === 'photos' ? 'Photos' : 'Activity'}
+              </Text>
+            </PressableScale>
+          ))}
+        </View>
+      )}
+
+      {shared && view === 'activity' && album ? (
+        <AlbumActivity
+          album={album}
+          assets={assets}
+          onOpenPhoto={openPhoto}
+          onAddPhotos={album.canEdit ? addPhotos : undefined}
+          bottomInset={insets.bottom}
+        />
+      ) : (
+        <PhotoGrid
+          assets={assets}
+          loading={loading}
+          onRefresh={load}
+          album={gridAlbum}
+          viewerAlbum={viewerAlbum}
+          header={
+            album ? (
+              <View style={styles.subheader}>
+                <Text style={styles.subtitle}>
+                  {album.assetCount} {album.assetCount === 1 ? 'item' : 'items'}
+                  {shared && !owned ? ` · ${album.ownerName}’s album` : ''}
+                  {autoSave ? ' · saving to this phone' : ''}
+                </Text>
+                {album.canEdit && (
+                  <PressableScale style={styles.addButton} onPress={addPhotos}>
+                    <Ionicons name="add" size={16} color={palette.accent} />
+                    <Text style={styles.addText}>Add photos</Text>
+                  </PressableScale>
+                )}
+              </View>
+            ) : null
+          }
+          empty={
+            <View style={styles.empty}>
+              <Text style={styles.emptyTitle}>This album is empty</Text>
+              <Text style={styles.emptyBody}>
+                {album?.canEdit
+                  ? 'Tap Add photos, or select photos anywhere in the app and choose Add to album.'
+                  : 'Photos people add will show here.'}
+              </Text>
+            </View>
+          }
+        />
+      )}
 
       {sheet === 'menu' && album && (
         <MenuSheet
           title={album.name}
           onClose={() => setSheet((current) => (current === 'menu' ? null : current))}
-          items={[
-            { icon: 'create-outline', label: 'Rename', onPress: () => setSheet('rename') },
-            { icon: 'link-outline', label: 'Share a link', onPress: () => void share() },
-            { icon: 'trash-outline', label: 'Delete album', onPress: confirmDelete, destructive: true },
-          ]}
+          items={menu}
+        />
+      )}
+
+      {sheet === 'people' && album && (
+        <AlbumPeopleSheet
+          album={album}
+          onClose={() => setSheet((current) => (current === 'people' ? null : current))}
+          onChanged={() => void load()}
+          onLeft={() => router.back()}
         />
       )}
 
@@ -167,16 +359,51 @@ export default function AlbumScreen() {
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
     root: { flex: 1, backgroundColor: p.surfaceBase },
+    headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     headerButton: { padding: spacing.xs },
-    subtitle: {
+    segments: {
+      flexDirection: 'row',
+      gap: spacing.xs,
+      marginHorizontal: spacing.md,
+      marginBottom: spacing.sm,
+      padding: 3,
+      borderRadius: radius.full,
+      backgroundColor: p.surfaceRaised,
+    },
+    segment: {
+      flex: 1,
+      flexDirection: 'row',
+      gap: 6,
+      height: 34,
+      borderRadius: radius.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    segmentActive: { backgroundColor: p.surfaceHover },
+    segmentText: { fontSize: fontSize.sm, color: p.textSecondary, fontWeight: '500' },
+    segmentTextActive: { color: p.textPrimary, fontWeight: '600' },
+    subheader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
-      fontSize: fontSize.sm,
-      color: p.textTertiary,
     },
+    subtitle: { flex: 1, fontSize: fontSize.sm, color: p.textTertiary },
+    addButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      height: 32,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.full,
+      backgroundColor: p.accentMuted,
+    },
+    addText: { color: p.accent, fontWeight: '600', fontSize: fontSize.sm },
     empty: { alignItems: 'center', padding: spacing.xxl, gap: spacing.sm },
     emptyTitle: { fontSize: fontSize.lg, fontWeight: '600', color: p.textPrimary },
     emptyBody: { fontSize: fontSize.sm, color: p.textSecondary, textAlign: 'center' },
+    saving: { marginHorizontal: spacing.md, marginBottom: spacing.sm, fontSize: fontSize.sm, color: p.accent },
     error: {
       margin: spacing.md,
       padding: spacing.md,

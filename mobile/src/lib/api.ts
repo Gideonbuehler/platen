@@ -18,6 +18,13 @@ import type {
   ServerSettingsResponse,
   DuplicatesResponse,
   CopiesResponse,
+  ActivityNotice,
+  ActivityPage,
+  AlbumInvite,
+  InviteInfo,
+  PhotoComment,
+  PhotoSocial,
+  ReactionSummary,
   StacksResponse,
   PeopleGroup,
   PlacePoint,
@@ -261,11 +268,12 @@ export const api = {
     return result.user;
   },
 
-  async register(email: string, password: string, name: string, deviceName: string): Promise<User> {
+  /** `inviteToken`: an invitation to a shared album, which also lets someone sign up while sign-ups are off. */
+  async register(email: string, password: string, name: string, deviceName: string, inviteToken?: string): Promise<User> {
     const result = await request<AuthResponse>('/auth/register', {
       method: 'POST',
       anonymous: true,
-      body: { email, password, name, deviceName },
+      body: { email, password, name, deviceName, inviteToken },
     });
     await writeTokens(result);
     return result.user;
@@ -378,8 +386,42 @@ export const api = {
   album: (id: string) => request<Album>(`/albums/${id}`),
   createAlbum: (name: string, assetIds?: string[]) =>
     request<Album>('/albums', { method: 'POST', body: { name, assetIds } }),
-  addToAlbum: (id: string, assetIds: string[]) =>
-    request<{ added: number }>(`/albums/${id}/assets`, { method: 'POST', body: { assetIds } }),
+  /** `caption`: said with the photos, shown with them in a shared album's feed. */
+  addToAlbum: (id: string, assetIds: string[], caption?: string) =>
+    request<{ added: number }>(`/albums/${id}/assets`, {
+      method: 'POST',
+      body: { assetIds, caption: caption?.trim() || undefined },
+    }),
+
+  // --- shared albums ---
+  createInvite: (albumId: string, canEdit = true) =>
+    request<AlbumInvite>(`/albums/${albumId}/invites`, { method: 'POST', body: { canEdit } }),
+  /** An invitation, before accepting it; on another server than the one signed in to, give its address. */
+  inviteInfo: (token: string, baseUrl?: string) =>
+    request<InviteInfo>(`/invites/${encodeURIComponent(token)}`, { anonymous: true, baseUrl }),
+  acceptInvite: (token: string) =>
+    request<{ albumId: string }>(`/invites/${encodeURIComponent(token)}/accept`, { method: 'POST', body: {} }),
+  /** Takes someone out of an album; your own id leaves it. */
+  removeMember: (albumId: string, userId: string) =>
+    request<void>(`/albums/${albumId}/share/${userId}`, { method: 'DELETE', raw: true }),
+  albumActivity: (albumId: string, before?: string) =>
+    request<ActivityPage>(`/albums/${albumId}/activity${before ? `?before=${encodeURIComponent(before)}` : ''}`),
+  comment: (albumId: string, body: string, assetId?: string) =>
+    request<PhotoComment>(`/albums/${albumId}/comments`, { method: 'POST', body: { body, assetId } }),
+  deleteComment: (albumId: string, commentId: string) =>
+    request<void>(`/albums/${albumId}/comments/${commentId}`, { method: 'DELETE', raw: true }),
+  photoSocial: (albumId: string, assetId: string) =>
+    request<PhotoSocial>(`/albums/${albumId}/assets/${assetId}/social`),
+  react: (albumId: string, assetId: string, emoji: string | null) =>
+    request<ReactionSummary[]>(`/albums/${albumId}/assets/${assetId}/reaction`, { method: 'PUT', body: { emoji } }),
+
+  // --- notifications ---
+  registerPushToken: (token: string, platform: 'android' | 'ios') =>
+    request<void>('/notifications/token', { method: 'POST', body: { token, platform }, raw: true }),
+  unregisterPushToken: (token: string) =>
+    request<void>('/notifications/token', { method: 'DELETE', body: { token }, raw: true }),
+  sharedActivity: (since: string) =>
+    request<ActivityNotice[]>(`/notifications/activity?since=${encodeURIComponent(since)}`),
   removeFromAlbum: (id: string, assetIds: string[]) =>
     request<void>(`/albums/${id}/assets`, { method: 'DELETE', body: { assetIds }, raw: true }),
   renameAlbum: (id: string, name: string) => request<Album>(`/albums/${id}`, { method: 'PATCH', body: { name } }),

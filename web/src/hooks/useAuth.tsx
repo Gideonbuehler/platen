@@ -17,7 +17,7 @@ interface AuthContextValue {
   /** True until the initial session restore finishes. */
   loading: boolean;
   login: (email: string, password: string, code?: string) => Promise<void>;
-  register: (email: string, password: string, name: string) => Promise<void>;
+  register: (email: string, password: string, name: string, inviteToken?: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -77,8 +77,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(await api.login(email, password, code));
   }, []);
 
-  const register = useCallback(async (email: string, password: string, name: string) => {
-    const created = await api.register(email, password, name);
+  const register = useCallback(async (email: string, password: string, name: string, inviteToken?: string) => {
+    const created = await api.register(email, password, name, inviteToken);
     setUser(created);
     // The first registration flips needsOnboarding; keep the cached info honest.
     setServerInfo((prev) => (prev ? { ...prev, needsOnboarding: false } : prev));

@@ -7,6 +7,7 @@ import { Platform } from 'react-native';
 import { getAccessToken, getServerUrl } from './api';
 import { uploadBlockedReason, type DeviceState } from './conditions';
 import { guessMimeType } from './mime';
+import { isPluggedIn } from './nativeMedia';
 import type { DeviceAssetsResponse } from '../types';
 import { phoneCaptureTime } from './captureTime';
 
@@ -106,10 +107,16 @@ async function readDeviceState(): Promise<DeviceState> {
   return {
     networkType: network.isConnected === false ? 'none' : network.type,
     metered: typeof details?.isConnectionExpensive === 'boolean' ? details.isConnectionExpensive : null,
-    // FULL still means plugged in. UNKNOWN (simulators, some tablets) counts
-    // as unplugged: the person asked not to run on battery.
+    // Whether a charger is connected, asked of Android directly: the battery
+    // state below reads "unplugged" on a phone that is plugged in but holding
+    // its battery at 85% (Samsung's "Protect battery"), which kept backups
+    // waiting for a plug that was already in. The battery state is the
+    // fallback for builds without the check; FULL still means plugged in, and
+    // UNKNOWN (simulators, some tablets) counts as unplugged: the person
+    // asked not to run on battery.
     charging:
-      battery === Battery.BatteryState.CHARGING || battery === Battery.BatteryState.FULL,
+      isPluggedIn() ??
+      (battery === Battery.BatteryState.CHARGING || battery === Battery.BatteryState.FULL),
   };
 }
 
@@ -163,6 +170,15 @@ async function writeLinks(links: Record<string, string>): Promise<void> {
 /** Records a photo the app uploaded itself (an edited copy), so backup does not send it again. */
 export async function rememberUpload(phoneId: string, assetId: string): Promise<void> {
   await rememberUploads({ [phoneId]: assetId });
+}
+
+/**
+ * Photos saved to the phone from a shared album: already in Platen (as
+ * someone's photo), so backup leaves them be, and the gallery knows which
+ * server photo each one is.
+ */
+export async function rememberSavedCopies(saved: Record<string, string>): Promise<void> {
+  if (Object.keys(saved).length > 0) await rememberUploads(saved);
 }
 
 /** The same for several at once: one read and one write of the ledger. */
