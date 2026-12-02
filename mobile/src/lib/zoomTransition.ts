@@ -98,6 +98,29 @@ export function locateTile(id: string): Promise<Rect | null> {
   return locator ? locator(id).catch(() => null) : Promise.resolve(null);
 }
 
+// --- opening whatever is tapped in the grid ---------------------------------------
+
+type Opener = (x: number, y: number) => boolean;
+let opener: Opener | null = null;
+
+/**
+ * The grid behind the viewer opens the photo at a point on screen (window
+ * coordinates, by measureInWindow). For taps the viewer takes while it is
+ * closing: it is still on top then, and touches never reach the grid.
+ */
+export function setTileOpener(next: Opener | null): void {
+  opener = next;
+}
+
+export function clearTileOpener(owner: Opener): void {
+  if (opener === owner) opener = null;
+}
+
+/** True when there was a photo there to open. */
+export function openTileAt(x: number, y: number): boolean {
+  return opener ? opener(x, y) : false;
+}
+
 // --- the tile the photo is in flight from, hidden meanwhile --------------------------
 
 let hidden: string | null = null;

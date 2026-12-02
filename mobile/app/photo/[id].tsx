@@ -6,6 +6,7 @@ import {
   Dimensions,
   FlatList,
   Pressable,
+  type GestureResponderEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   ScrollView,
@@ -60,6 +61,7 @@ import {
   lastViewerOrigin,
   locateTile,
   OPEN_EASING,
+  openTileAt,
   OPEN_MS,
   relativeTo,
   rememberViewerOrigin,
@@ -441,15 +443,29 @@ export default function PhotoScreen() {
   // go to, the photo fades where it is. `dragged` is where a swipe down left
   // the photo, to carry on from there.
   const closing = useRef(false);
+  // Leaves once, however many ways ask: the photo landing, the safety timer,
+  // a tap on the grid mid-close. A second back would close the next photo
+  // the grid has already opened.
+  const left = useRef(false);
+  const leave = useCallback(() => {
+    if (left.current) return;
+    left.current = true;
+    router.back();
+  }, [router]);
+  // While closing, this screen is still on top of the grid and takes every
+  // touch: a tap meant for the next photo landed here and was lost until
+  // the animation had finished. Now it is passed on (see tapWhileClosing).
+  const [closingNow, setClosingNow] = useState(false);
   const close = useCallback(async (dragged?: Rect) => {
     if (closing.current) return;
     closing.current = true;
+    setClosingNow(true);
     // Gone at once: fading, the controls were still over the grid after the
     // photo had landed in its tile.
     chrome.setValue(0);
     const current = assets[index];
     if (!current || !origin.current) {
-      router.back();
+      leave();
       return;
     }
     const screen = Dimensions.get('window');
@@ -460,12 +476,8 @@ export default function PhotoScreen() {
     const source = current.local
       ? { uri: current.local.uri }
       : mediaSource(auth, `/assets/${current.id}/preview`, current.updatedAt);
-    let gone = false;
-    const leave = () => {
-      if (gone) return;
-      gone = true;
-      router.back();
-    };
+    // Tapped through to the grid while the tile was being found: gone already.
+    if (left.current) return;
     setChromeVisible(false);
     setFlight({
       key: ++flightKey.current,
@@ -482,13 +494,28 @@ export default function PhotoScreen() {
       // The tile reappears under the landed photo first; this screen goes two
       // frames later, so the photo and the tile are never both missing.
       onLanded: () => {
+        if (left.current) return;
         setHiddenTile(null);
         requestAnimationFrame(() => requestAnimationFrame(leave));
       },
     });
     // Should the photo never land, do not strand the viewer.
     setTimeout(leave, CLOSE_MS + 1500);
-  }, [assets, index, auth, router, dismissProgress, chrome]);
+  }, [assets, index, auth, leave, dismissProgress, chrome]);
+
+  /**
+   * A tap while closing is for the grid: this screen steps aside at once,
+   * cutting its animation short, and the grid opens whatever was tapped.
+   */
+  const tapWhileClosing = useCallback(
+    (event: GestureResponderEvent) => {
+      const at = origin.current;
+      setHiddenTile(null);
+      leave();
+      if (at) openTileAt(at.x + event.nativeEvent.locationX, at.y + event.nativeEvent.locationY);
+    },
+    [leave],
+  );
 
   // Closing by a swipe is made ready while the finger is still down: the
   // tile is found and the photo that will shrink into it loaded, so letting
@@ -526,19 +553,14 @@ export default function PhotoScreen() {
   );
 
   const leaveAfterLanding = useCallback(() => {
-    let gone = false;
-    const leave = () => {
-      if (gone) return;
-      gone = true;
-      router.back();
-    };
     // Should the photo never land, do not strand the viewer.
     setTimeout(leave, CLOSE_MS + 1500);
     return () => {
+      if (left.current) return;
       setHiddenTile(null);
       requestAnimationFrame(() => requestAnimationFrame(leave));
     };
-  }, [router]);
+  }, [leave]);
   const landedRef = useRef<() => void>(() => {});
 
   const dismiss = useMemo(
@@ -576,6 +598,7 @@ export default function PhotoScreen() {
         onLaunched: () => {
           dragging.current = false;
           closing.current = true;
+          setClosingNow(true);
           chrome.setValue(0);
           setChromeVisible(false);
           setPagesShown(false);
@@ -993,6 +1016,9 @@ export default function PhotoScreen() {
         </GestureDetector>
         <InfoContent asset={asset} palette={palette} />
       </Reanimated.View>
+
+      {/* Closing: every touch goes through to the grid underneath. */}
+      {closingNow && <Pressable style={StyleSheet.absoluteFill} onPress={tapWhileClosing} />}
     </Reanimated.View>
   );
 }
