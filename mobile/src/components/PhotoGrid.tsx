@@ -60,9 +60,11 @@ import { haptic } from '../lib/nativeMedia';
 import { setGridSelecting } from '../lib/selectionMode';
 import {
   clearTileLocator,
+  clearTileOpener,
   rememberAspect,
   setOpening,
   setTileLocator,
+  setTileOpener,
   useIsHiddenTile,
   type Rect,
 } from '../lib/zoomTransition';
@@ -547,6 +549,30 @@ export function PhotoGrid({
   }, [listRef, measureOrigin, scrollY]);
   useEffect(() => () => clearTileLocator(locate), [locate]);
 
+  // The photo at a point on screen, opened: for a tap the viewer took while
+  // closing over this grid (see setTileOpener).
+  const openAssetRef = useRef<(id: string) => void>(() => {});
+  const openAt = useCallback(
+    (windowX: number, windowY: number): boolean => {
+      const origin = gridOrigin.current;
+      if (!origin || selectedRef.current.size > 0) return false;
+      const now = placement.current;
+      const x = windowX - origin.x;
+      const y = windowY - origin.y;
+      if (x < 0 || y < 0 || y > now.viewport) return false;
+      const contentY = y + scrollY.value - now.listHeaderHeight;
+      if (contentY < 0) return false;
+      const row = now.rows[rowAt(now.offsets, contentY)];
+      if (!row || row.kind !== 'photos') return false;
+      const asset = row.assets[Math.floor(x / (now.tileSize + GAP))];
+      if (!asset) return false;
+      openAssetRef.current(asset.id);
+      return true;
+    },
+    [scrollY],
+  );
+  useEffect(() => () => clearTileOpener(openAt), [openAt]);
+
   // Full-size versions being fetched ahead of a tap, by asset id (see warmTile).
   const warming = useRef(new Map<string, Promise<unknown>>());
   const warmTileRef = useRef<(id: string) => void>(() => {});
@@ -563,6 +589,7 @@ export function PhotoGrid({
       }
       setViewerStacks(stackMembers);
       setTileLocator(locate);
+      setTileOpener(openAt);
       const asset = assetsRef.current.find((item) => item.id === id);
       const tileRect = asset ? await locate(id) : null;
       if (asset && tileRect) {
@@ -583,8 +610,9 @@ export function PhotoGrid({
       }
       router.push(`/photo/${id}`);
     },
-    [router, locate, fromPhoneFor, auth, derivative],
+    [router, locate, openAt, fromPhoneFor, auth, derivative],
   );
+  openAssetRef.current = (id) => void openAsset(id);
 
   // --- selecting --------------------------------------------------------------
   // Long-press a photo to start, then drag across others; tap to add or
