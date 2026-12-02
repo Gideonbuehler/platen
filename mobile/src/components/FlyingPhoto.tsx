@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { StyleSheet } from 'react-native';
 import { Image, type ImageSource } from 'expo-image';
 import Reanimated, {
@@ -23,7 +23,7 @@ export interface Flight {
   to: Rect | null;
   duration: number;
   easing: WithTimingConfig['easing'];
-  /** Its image is drawn and it is about to move: hide what it stands in for. */
+  /** It is moving: hide what it stands in for. */
   onStart: () => void;
   onLanded: () => void;
   /**
@@ -53,68 +53,67 @@ export function useFlightValues(): FlightValues {
   return useMemo(() => ({ x, y, width, height, opacity }), [x, y, width, height, opacity]);
 }
 
-/** The most a photo waits to be drawn before moving anyway. */
-const DRAW_WAIT_MS = 150;
-
 /**
  * The photo that moves between a tile and the full screen, drawn by the
  * viewer itself, above its pages and below its controls.
  *
- * It waits until its image is drawn before it moves: an image view loads
- * asynchronously even from memory, and starting at once would leave a frame
- * with the tile or page already hidden and nothing yet in its place.
+ * A flight sets off as it is committed, on the UI thread, without waiting to
+ * hear back that its image has drawn. Waiting went through the JavaScript
+ * thread, which is at its busiest just then (the viewer has only just
+ * appeared), and held every photo still for a third of a second or more
+ * before it moved. Its images are the ones already on screen (the tile's
+ * thumbnail opening, the page's photo closing), in memory, and draw in the
+ * first frame or two; what it stands in for is hidden a frame or two later
+ * anyway, by the same thread.
+ *
+ * Always mounted, so its position is never a stale one for a frame.
  */
 export function FlyingPhoto({ flight, values }: { flight: Flight | null; values: FlightValues }) {
   const { x, y, width, height, opacity } = values;
-  const started = useRef<number | null>(null);
   const flightRef = useRef(flight);
   flightRef.current = flight;
 
-  const start = useCallback(() => {
-    const now = flightRef.current;
-    if (!now || started.current === now.key) return;
-    // Drawn and waiting to be launched by the gesture.
-    if (now.armed) {
-      now.armed.value = 1;
+  // A new flight: placed where it starts, and off at once.
+  useLayoutEffect(() => {
+    if (!flight) {
+      opacity.value = 0;
       return;
     }
-    started.current = now.key;
+    x.value = flight.from.x;
+    y.value = flight.from.y;
+    width.value = flight.from.width;
+    height.value = flight.from.height;
+    if (flight.armed) {
+      opacity.value = 0;
+      flight.armed.value = 0;
+      return;
+    }
     opacity.value = 1;
-    now.onStart();
+    flight.onStart();
 
-    const landed = now.onLanded;
-    const timing = { duration: now.duration, easing: now.easing };
-    if (!now.to) {
+    const landed = flight.onLanded;
+    const timing = { duration: flight.duration, easing: flight.easing };
+    if (!flight.to) {
       opacity.value = withTiming(0, timing, (finished) => {
         if (finished) runOnJS(landed)();
       });
       return;
     }
-    x.value = withTiming(now.to.x, timing);
-    y.value = withTiming(now.to.y, timing);
-    width.value = withTiming(now.to.width, timing);
-    height.value = withTiming(now.to.height, timing, (finished) => {
+    x.value = withTiming(flight.to.x, timing);
+    y.value = withTiming(flight.to.y, timing);
+    width.value = withTiming(flight.to.width, timing);
+    height.value = withTiming(flight.to.height, timing, (finished) => {
       if (finished) runOnJS(landed)();
     });
-  }, [x, y, width, height, opacity]);
-
-  // A new flight: placed where it starts, invisible until its image is drawn.
-  useEffect(() => {
-    if (!flight) return;
-    x.value = flight.from.x;
-    y.value = flight.from.y;
-    width.value = flight.from.width;
-    height.value = flight.from.height;
-    opacity.value = 0;
-    if (flight.armed) {
-      flight.armed.value = 0;
-      return;
-    }
-    const timer = setTimeout(start, DRAW_WAIT_MS);
-    return () => clearTimeout(timer);
     // Only a new flight restarts it; its callbacks may change identity meanwhile.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flight?.key]);
+
+  // An armed flight is ready to launch once its photo has drawn.
+  const loaded = () => {
+    const now = flightRef.current;
+    if (now?.armed) now.armed.value = 1;
+  };
 
   const style = useAnimatedStyle(() => ({
     left: x.value,
@@ -124,25 +123,28 @@ export function FlyingPhoto({ flight, values }: { flight: Flight | null; values:
     opacity: opacity.value,
   }));
 
-  if (!flight) return null;
   return (
     <Reanimated.View style={[styles.photo, style]} pointerEvents="none">
-      <Image
-        source={flight.placeholder ?? flight.source}
-        onLoad={start}
-        style={StyleSheet.absoluteFill}
-        contentFit="cover"
-        cachePolicy="memory-disk"
-        transition={0}
-      />
-      {flight.placeholder && (
-        <Image
-          source={flight.source}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          cachePolicy="memory-disk"
-          transition={0}
-        />
+      {flight && (
+        <>
+          <Image
+            source={flight.placeholder ?? flight.source}
+            onLoad={loaded}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            transition={0}
+          />
+          {flight.placeholder && (
+            <Image
+              source={flight.source}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={0}
+            />
+          )}
+        </>
       )}
     </Reanimated.View>
   );

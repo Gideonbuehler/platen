@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -65,6 +65,7 @@ import {
   rememberViewerOrigin,
   setHiddenTile,
   takeOpening,
+  type Opening,
   type Rect,
 } from '../../src/lib/zoomTransition';
 import { FlyingPhoto, useFlightValues, type Flight } from '../../src/components/FlyingPhoto';
@@ -149,6 +150,29 @@ function VideoPage({
   );
 }
 
+/** The photo growing out of its tile to fill the screen. */
+function openFlight(
+  key: number,
+  opening: Opening,
+  origin: { x: number; y: number },
+  list: Asset[],
+  handlers: MutableRefObject<{ start: () => void; landed: () => void }>,
+): Flight {
+  const current = list.find((item) => item.id === opening.id);
+  const screen = Dimensions.get('window');
+  return {
+    key,
+    source: opening.source,
+    placeholder: opening.placeholder,
+    from: relativeTo(opening.tile, origin),
+    to: fitRect(aspectOf(opening.id, current?.width, current?.height), screen.width, screen.height),
+    duration: OPEN_MS,
+    easing: OPEN_EASING,
+    onStart: () => handlers.current.start(),
+    onLanded: () => handlers.current.landed(),
+  };
+}
+
 export default function PhotoScreen() {
   // `from`: the address another app opened this photo by, for when the
   // phone's library cannot be read (no photo access yet).
@@ -197,8 +221,15 @@ export default function PhotoScreen() {
    * The photo moving between its tile and the full screen, drawn above the
    * pages. While it flies the pages are hidden, and it stands in for them.
    */
-  const [flight, setFlight] = useState<Flight | null>(null);
-  const flightKey = useRef(0);
+  // What the opening photo does as it starts and lands; filled in below.
+  const openHandlers = useRef({ start: () => {}, landed: () => {} });
+  // With the viewer's corner known from last time, the opening flight is
+  // part of the very first render, and sets off as that is committed.
+  const [flight, setFlight] = useState<Flight | null>(() => {
+    const at = lastViewerOrigin();
+    return opening && at ? openFlight(1, opening, at, assets, openHandlers) : null;
+  });
+  const flightKey = useRef(flight ? flight.key : 0);
   const flyValues = useFlightValues();
   const [pagesShown, setPagesShown] = useState(!opening);
   // Opening from a tile, the pages are built only once the photo has landed:
@@ -212,7 +243,9 @@ export default function PhotoScreen() {
   const origin = useRef<{ x: number; y: number } | null>(lastViewerOrigin());
   const rootRef = useRef<View>(null);
 
-  const chrome = useRef(new Animated.Value(1)).current;
+  // Hidden from the first frame when opening from a tile: starting shown and
+  // fading out flashed the controls over the grid as the photo was tapped.
+  const chrome = useRef(new Animated.Value(opening ? 0 : 1)).current;
 
   /**
    * The info panel, swiped up from the photo (or opened from Info) and down
@@ -343,11 +376,11 @@ export default function PhotoScreen() {
   }, [stack]);
 
   // --- opening: the photo grows out of its tile ---------------------------
-  const openStarted = useRef(false);
+  const openStarted = useRef(flight !== null);
   const opened = useRef({ landed: false, drawn: false, done: false });
   // The flying photo goes only once it has landed and the page under it has
   // drawn its own copy, two frames on, so there is never a frame of neither.
-  const openKey = useRef(-1);
+  const openKey = useRef(flight?.key ?? -1);
   const finishOpen = useCallback(() => {
     const state = opened.current;
     if (!state.landed || !state.drawn || state.done) return;
@@ -366,37 +399,34 @@ export default function PhotoScreen() {
     finishOpen();
   }, [finishOpen]);
 
+  openHandlers.current = {
+    start: () => {
+      if (opening) setHiddenTile(opening.id);
+      dismissProgress.value = withTiming(0, { duration: OPEN_MS, easing: OPEN_EASING });
+    },
+    landed: () => {
+      opened.current.landed = true;
+      setPagesMounted(true);
+      setPagesShown(true);
+      // The controls come as the photo lands, not once its page has drawn.
+      setChromeVisible(true);
+      finishOpen();
+      // A page whose photo never loads must not keep the moving photo up.
+      setTimeout(() => {
+        opened.current.drawn = true;
+        finishOpen();
+      }, 1200);
+    },
+  };
+
+  // Opened before this viewer's corner was ever measured (the first photo
+  // since the app started): it sets off once the measurement is back.
   const startOpen = useCallback(() => {
     if (!opening || openStarted.current || !origin.current) return;
-    const current = assets.find((item) => item.id === opening.id);
     openStarted.current = true;
-    const screen = Dimensions.get('window');
     openKey.current = ++flightKey.current;
-    setFlight({
-      key: openKey.current,
-      source: opening.source,
-      placeholder: opening.placeholder,
-      from: relativeTo(opening.tile, origin.current),
-      to: fitRect(aspectOf(opening.id, current?.width, current?.height), screen.width, screen.height),
-      duration: OPEN_MS,
-      easing: OPEN_EASING,
-      onStart: () => {
-        setHiddenTile(opening.id);
-        dismissProgress.value = withTiming(0, { duration: OPEN_MS, easing: OPEN_EASING });
-      },
-      onLanded: () => {
-        opened.current.landed = true;
-        setPagesMounted(true);
-        setPagesShown(true);
-        finishOpen();
-        // A page whose photo never loads must not keep the controls away.
-        setTimeout(() => {
-          opened.current.drawn = true;
-          finishOpen();
-        }, 1200);
-      },
-    });
-  }, [opening, assets, dismissProgress, finishOpen]);
+    setFlight(openFlight(openKey.current, opening, origin.current, assets, openHandlers));
+  }, [opening, assets]);
 
   const measureRoot = useCallback(() => {
     rootRef.current?.measureInWindow((x, y) => {
@@ -405,13 +435,6 @@ export default function PhotoScreen() {
       startOpen();
     });
   }, [startOpen]);
-  // With a corner remembered from last time, the photo sets off before this
-  // screen is first drawn, without waiting to measure it.
-  useLayoutEffect(() => {
-    if (origin.current) startOpen();
-    // Once, as the screen appears.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // --- closing: the photo shrinks back into its tile -------------------------
   // The grid behind scrolls the tile into view if it is not; with no tile to
@@ -421,6 +444,9 @@ export default function PhotoScreen() {
   const close = useCallback(async (dragged?: Rect) => {
     if (closing.current) return;
     closing.current = true;
+    // Gone at once: fading, the controls were still over the grid after the
+    // photo had landed in its tile.
+    chrome.setValue(0);
     const current = assets[index];
     if (!current || !origin.current) {
       router.back();
@@ -462,7 +488,7 @@ export default function PhotoScreen() {
     });
     // Should the photo never land, do not strand the viewer.
     setTimeout(leave, CLOSE_MS + 1500);
-  }, [assets, index, auth, router, dismissProgress]);
+  }, [assets, index, auth, router, dismissProgress, chrome]);
 
   // Closing by a swipe is made ready while the finger is still down: the
   // tile is found and the photo that will shrink into it loaded, so letting
@@ -550,6 +576,7 @@ export default function PhotoScreen() {
         onLaunched: () => {
           dragging.current = false;
           closing.current = true;
+          chrome.setValue(0);
           setChromeVisible(false);
           setPagesShown(false);
           landedRef.current = leaveAfterLanding();
@@ -557,7 +584,7 @@ export default function PhotoScreen() {
         onLanded: () => landedRef.current(),
       },
     }),
-    [dismissProgress, assets, index, close, armClose, closeArmed, closeTarget, flyValues, leaveAfterLanding],
+    [dismissProgress, assets, index, close, armClose, closeArmed, closeTarget, flyValues, leaveAfterLanding, chrome],
   );
 
   // Only while this screen is on top: Back in the editor above it is the editor's.
