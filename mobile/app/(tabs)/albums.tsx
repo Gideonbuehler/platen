@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Dimensions,
   FlatList,
+  Linking,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -13,7 +15,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
-import { readPhoneFolders, type PhoneFolder } from '../../src/lib/localLibrary';
+import { foldersNeedFullAccess, readPhoneFolders, type PhoneFolder } from '../../src/lib/localLibrary';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaSource } from '../../src/lib/mediaSource';
 import { useSession } from '../../src/lib/session';
@@ -42,17 +44,27 @@ export default function AlbumsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [folders, setFolders] = useState<PhoneFolder[]>([]);
+  // iPhone, "Selected photos" access: it cannot list the albums at all.
+  const [needsAccess, setNeedsAccess] = useState(false);
   const auth = useMediaAuth();
 
   // From the phone, not the server: read on every visit, so new photos and
   // folders show, and never waited on.
   const loadFolders = useCallback(() => {
+    void foldersNeedFullAccess().then(setNeedsAccess);
     // A folder that has become a Platen album shows there, not here.
     void Promise.all([readPhoneFolders(), linkedFolderIds()])
       .then(([all, linked]) => setFolders(all.filter((folder) => !linked.has(folder.id))))
       .catch(() => {});
   }, []);
   useFocusEffect(loadFolders);
+  // Back from Settings, after changing what Platen may see.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') loadFolders();
+    });
+    return () => subscription.remove();
+  }, [loadFolders]);
 
   const load = useCallback(async () => {
     try {
@@ -113,6 +125,18 @@ export default function AlbumsScreen() {
         }
         ListHeaderComponent={
           <>
+            {needsAccess && (
+              <View style={styles.accessCard}>
+                <Text style={styles.accessTitle}>Allow all photos to share your albums</Text>
+                <Text style={styles.accessBody}>
+                  Your iPhone is only letting Platen see the photos you picked, so it cannot list your albums. Allow
+                  access to all photos and they show here, ready to share.
+                </Text>
+                <PressableScale style={styles.accessButton} onPress={() => void Linking.openSettings()}>
+                  <Text style={styles.accessButtonText}>Open Settings</Text>
+                </PressableScale>
+              </View>
+            )}
             {folders.length > 0 && (
               <View style={styles.section}>
                 <Text style={styles.sectionTitle}>On this phone</Text>
@@ -200,6 +224,24 @@ export default function AlbumsScreen() {
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
     sharedBadge: { position: 'absolute', left: 6, bottom: 6 },
+    accessCard: {
+      gap: spacing.sm,
+      padding: spacing.lg,
+      marginBottom: spacing.md,
+      borderRadius: radius.lg,
+      backgroundColor: p.surfaceRaised,
+    },
+    accessTitle: { fontSize: fontSize.md, fontWeight: '600', color: p.textPrimary },
+    accessBody: { fontSize: fontSize.sm, color: p.textSecondary, lineHeight: 20 },
+    accessButton: {
+      alignSelf: 'flex-start',
+      height: 38,
+      paddingHorizontal: spacing.lg,
+      borderRadius: radius.full,
+      justifyContent: 'center',
+      backgroundColor: p.accent,
+    },
+    accessButtonText: { color: '#fff', fontWeight: '600', fontSize: fontSize.sm },
     root: { flex: 1, backgroundColor: p.surfaceBase },
     center: {
       flex: 1,

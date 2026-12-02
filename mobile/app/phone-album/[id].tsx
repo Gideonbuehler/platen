@@ -54,6 +54,8 @@ export default function PhoneAlbumScreen() {
         id,
       );
       if (!signal.cancelled) setItems(all);
+    } catch {
+      // An iPhone refuses to read an album once access is cut back to "Selected photos".
     } finally {
       setLoading(false);
     }

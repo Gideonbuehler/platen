@@ -312,6 +312,11 @@ leaves it in the album, and a photo taken out of the album does not come back.
 ⋯ → **Stop adding new photos** on the album puts the folder back under **On
 this phone**.
 
+On an iPhone, the Albums tab lists your own albums first, then the built-in
+ones (Screenshots, Favorites, Selfies, Videos, Recents…). iOS only lets an app
+list or read albums when it may see **all** photos, so with "Selected photos"
+access the tab shows a card with a button to Settings instead.
+
 A shared album has two tabs. **Photos** is the album; **Activity** is what
 happened in it: photos people added, with the caption they added them with,
 comments, and who joined, with a box to say something. Photos take one
