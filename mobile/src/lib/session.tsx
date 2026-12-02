@@ -14,6 +14,7 @@ import { api, ApiError, getServerUrl, isSignedIn } from './api';
 import { getSettings, runBackup, syncLedgerFromServer } from './backup';
 import { registerBackgroundBackup } from './backgroundTask';
 import { checkSharedActivity, forgetNotifications, setUpNotifications } from './notifications';
+import { syncFolderAlbums } from './folderAlbums';
 import { runAutoSave } from './sharedSave';
 import { isPluggedIn } from './nativeMedia';
 import { dark, light, type Palette } from './theme';
@@ -105,6 +106,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // Shared albums: what is new, and photos to save by themselves.
       void checkSharedActivity();
       void runAutoSave();
+      // Phone folders shared as albums: new photos in them join the albums.
+      void syncFolderAlbums();
       const settings = await getSettings();
       if (!settings.enabled) {
         // The photo widget is worth keeping fresh even without backup.

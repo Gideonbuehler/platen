@@ -12,6 +12,7 @@ import { PressableScale } from '../../src/components/PressableScale';
 import { PromptSheet } from '../../src/components/PromptSheet';
 import { api } from '../../src/lib/api';
 import { showAlert, showError, showToast } from '../../src/lib/dialog';
+import { folderLinkForAlbum, unlinkFolder, useFolderSyncStatus } from '../../src/lib/folderAlbums';
 import { isShared, textInvite } from '../../src/lib/invite';
 import { useSession } from '../../src/lib/session';
 import { shareAlbumLink } from '../../src/lib/shareLink';
@@ -28,7 +29,8 @@ import type { Album, Asset } from '../../src/types';
  * the phone, by hand or as they arrive.
  */
 export default function AlbumScreen() {
-  const { id, tab } = useLocalSearchParams<{ id: string; tab?: string }>();
+  // `invite`: just made from a phone folder to be shared, so the People sheet opens.
+  const { id, tab, invite } = useLocalSearchParams<{ id: string; tab?: string; invite?: string }>();
   const { palette, user } = useSession();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -42,6 +44,10 @@ export default function AlbumScreen() {
   const [view, setView] = useState<'photos' | 'activity'>(tab === 'activity' ? 'activity' : 'photos');
   const [autoSave, setAutoSave] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
+  // The phone folder that feeds this album, if it is one.
+  const [folder, setFolder] = useState<{ folderId: string; name: string } | null>(null);
+  const feeding = useFolderSyncStatus();
+  const filling = feeding.albumId === id;
 
   const load = useCallback(async () => {
     try {
@@ -57,7 +63,27 @@ export default function AlbumScreen() {
   useEffect(() => {
     void load().finally(() => setLoading(false));
     void isAutoSaving(id).then(setAutoSave);
+    void folderLinkForAlbum(id).then(setFolder);
   }, [load, id]);
+
+  // Photos arrive from the phone's folder a few at a time: show them as they do.
+  useEffect(() => {
+    if (filling) void load();
+    // Each batch that lands moves `done`; the end moves `filling`.
+  }, [filling, feeding.done, load]);
+  const wasFilling = useRef(false);
+  useEffect(() => {
+    if (wasFilling.current && !filling) void load();
+    wasFilling.current = filling;
+  }, [filling, load]);
+
+  const invited = useRef(false);
+  useEffect(() => {
+    if (invite && album?.canEdit && !invited.current) {
+      invited.current = true;
+      setSheet('people');
+    }
+  }, [invite, album]);
 
   // Back from adding photos: show them. (Not on coming back from the photo
   // viewer: reloading under a photo shrinking back into its tile shook it.)
@@ -207,6 +233,20 @@ export default function AlbumScreen() {
         ...(others.length > 0
           ? [{ icon: 'images-outline' as const, label: `Save all ${others.length} to this phone`, onPress: () => void saveAll() }]
           : []),
+        ...(owned && folder
+          ? [
+              {
+                icon: 'unlink-outline' as const,
+                label: `Stop adding new photos from ${folder.name}`,
+                onPress: () => {
+                  void unlinkFolder(folder.folderId).then(() => {
+                    setFolder(null);
+                    showToast(`${folder.name} is back under On this phone`);
+                  });
+                },
+              },
+            ]
+          : []),
         ...(owned
           ? [
               { icon: 'create-outline' as const, label: 'Rename', onPress: () => setSheet('rename') },
@@ -251,6 +291,13 @@ export default function AlbumScreen() {
       />
       {error && <Text style={styles.error}>{error}</Text>}
       {saving && <Text style={styles.saving}>{saving}</Text>}
+      {filling && (
+        <Text style={styles.saving}>
+          {feeding.total > 0
+            ? `Adding photos from ${folder?.name ?? 'your phone'}… ${feeding.done} of ${feeding.total} sent`
+            : `Adding photos from ${folder?.name ?? 'your phone'}…`}
+        </Text>
+      )}
 
       {shared && (
         <View style={styles.segments} accessibilityRole="tablist">
@@ -296,6 +343,7 @@ export default function AlbumScreen() {
                 <Text style={styles.subtitle}>
                   {album.assetCount} {album.assetCount === 1 ? 'item' : 'items'}
                   {shared && !owned ? ` · ${album.ownerName}’s album` : ''}
+                  {folder ? ` · from ${folder.name} on this phone` : ''}
                   {autoSave ? ' · saving to this phone' : ''}
                 </Text>
                 {album.canEdit && (

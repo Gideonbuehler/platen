@@ -23,6 +23,7 @@ import { useTabBarSpace } from '../../src/components/GlassTabBar';
 import { PressableScale } from '../../src/components/PressableScale';
 import { AvatarStack } from '../../src/components/Avatar';
 import { isShared } from '../../src/lib/invite';
+import { linkedFolderIds } from '../../src/lib/folderAlbums';
 
 const COLUMNS = 2;
 
@@ -46,8 +47,9 @@ export default function AlbumsScreen() {
   // From the phone, not the server: read on every visit, so new photos and
   // folders show, and never waited on.
   const loadFolders = useCallback(() => {
-    void readPhoneFolders()
-      .then(setFolders)
+    // A folder that has become a Platen album shows there, not here.
+    void Promise.all([readPhoneFolders(), linkedFolderIds()])
+      .then(([all, linked]) => setFolders(all.filter((folder) => !linked.has(folder.id))))
       .catch(() => {});
   }, []);
   useFocusEffect(loadFolders);
