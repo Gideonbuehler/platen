@@ -301,6 +301,22 @@ page on your server showing the album, with a button to open it in the app and
 a way to join on the web. Someone without an account can create one through
 the link, even with sign-ups turned off. Links work for 30 days.
 
+To share a folder that is only on your phone (Camera, Screenshots, WhatsApp
+Images…), open it under **On this phone** in the Albums tab and tap ⋯ →
+**Share as a Platen album**. It becomes an album in Platen, with its photos
+copied to your server, and moves from **On this phone** to **In Platen**. The
+invite sheet opens straight away. Photos you add to the folder later join the
+album by themselves (with the backup's Wi-Fi and charging settings applying to
+what has to be uploaded). It only goes one way: deleting a photo from the phone
+leaves it in the album, and a photo taken out of the album does not come back.
+⋯ → **Stop adding new photos** on the album puts the folder back under **On
+this phone**.
+
+On an iPhone, the Albums tab lists your own albums first, then the built-in
+ones (Screenshots, Favorites, Selfies, Videos, Recents…). iOS only lets an app
+list or read albums when it may see **all** photos, so with "Selected photos"
+access the tab shows a card with a button to Settings instead.
+
 A shared album has two tabs. **Photos** is the album; **Activity** is what
 happened in it: photos people added, with the caption they added them with,
 comments, and who joined, with a box to say something. Photos take one

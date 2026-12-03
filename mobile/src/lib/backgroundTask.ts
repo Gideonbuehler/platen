@@ -2,6 +2,7 @@ import * as BackgroundFetch from 'expo-background-fetch';
 import * as TaskManager from 'expo-task-manager';
 import { getSettings, runBackup } from './backup';
 import { checkSharedActivity } from './notifications';
+import { syncFolderAlbums } from './folderAlbums';
 import { runAutoSave } from './sharedSave';
 import { refreshWidgets } from '../widgets/update';
 
@@ -38,6 +39,8 @@ TaskManager.defineTask(BACKUP_TASK, async () => {
     // from the albums that save by themselves.
     await checkSharedActivity();
     const savedShared = await runAutoSave();
+    // Phone folders shared as albums: new photos in them join the albums.
+    await syncFolderAlbums({ maxUploads: BACKGROUND_BATCH_SIZE });
 
     const settings = await getSettings();
     if (!settings.enabled) {
