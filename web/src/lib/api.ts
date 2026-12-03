@@ -5,6 +5,7 @@ import type {
   ExternalLibrary,
   Face,
   FaceStatus,
+  AlbumInvite,
   InviteInfo,
   Memory,
   Person,
@@ -484,6 +485,12 @@ export const api = {
     request<void>(`/albums/${id}/assets`, { method: 'DELETE', body: { assetIds }, raw: true }),
   shareAlbumWith: (id: string, email: string, canEdit = false) =>
     request<Album>(`/albums/${id}/share`, { method: 'POST', body: { email, canEdit } }),
+  /** A link to join the album, to text to someone. */
+  createAlbumInvite: (id: string, canEdit = true) =>
+    request<AlbumInvite>(`/albums/${id}/invites`, { method: 'POST', body: { canEdit } }),
+  /** Takes someone out of an album; your own id leaves it. */
+  removeAlbumMember: (id: string, userId: string) =>
+    request<void>(`/albums/${id}/share/${userId}`, { method: 'DELETE', raw: true }),
 
   // --- share links ---
   shareLinks: () => request<ShareLink[]>('/shares'),

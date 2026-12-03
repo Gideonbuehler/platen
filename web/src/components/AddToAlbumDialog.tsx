@@ -14,7 +14,9 @@ export function AddToAlbumDialog({ assetIds, onClose, onDone }: AddToAlbumDialog
   const queryClient = useQueryClient();
   const [newAlbumName, setNewAlbumName] = useState('');
 
-  const { data: albums, isLoading } = useQuery({ queryKey: ['albums'], queryFn: api.albums });
+  const { data: everyAlbum, isLoading } = useQuery({ queryKey: ['albums'], queryFn: api.albums });
+  // Your own, and shared ones that let you add.
+  const albums = everyAlbum?.filter((album) => album.canEdit);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['albums'] });

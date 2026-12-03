@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import type { InviteInfo } from '@platen/shared';
 import { IconLogo, IconSpinner } from '../components/Icons';
 import { useAuth } from '../hooks/useAuth';
 import { api, ApiRequestError } from '../lib/api';
+import { isAndroid } from '../lib/invite';
 import './Login.css';
 import './Invite.css';
 
@@ -19,6 +21,10 @@ export function InvitePage() {
   const { token = '' } = useParams<{ token: string }>();
   const { user, login, register } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  // The app can pick an invitation up on Android. There is none on an iPhone,
+  // where the web page is the way in.
+  const android = isAndroid();
 
   const [info, setInfo] = useState<InviteInfo | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -45,6 +51,8 @@ export function InvitePage() {
     setError(null);
     try {
       const { albumId } = await api.acceptInvite(token);
+      // The album is in the list now: a list fetched before joining must not hide it.
+      await queryClient.invalidateQueries({ queryKey: ['albums'] });
       navigate(`/albums/${albumId}`, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not join the album.');
@@ -61,6 +69,7 @@ export function InvitePage() {
       else await login(email, password, needsCode ? code : undefined);
       // Signed in: the invitation is accepted (again, harmlessly, after a sign-up).
       const { albumId } = await api.acceptInvite(token);
+      await queryClient.invalidateQueries({ queryKey: ['albums'] });
       navigate(`/albums/${albumId}`, { replace: true });
     } catch (err) {
       if (err instanceof ApiRequestError && err.code === 'two_factor_required') {
@@ -92,7 +101,16 @@ export function InvitePage() {
           <>
             <div className="invite-album">
               <div className="invite-cover">
-                {info.hasCover ? <img src={`/api/invites/${encodeURIComponent(token)}/cover`} alt="" /> : null}
+                {info.hasCover ? (
+                  <img
+                    src={`/api/invites/${encodeURIComponent(token)}/cover`}
+                    alt=""
+                    // Its thumbnail may not be made yet: leave the grey square, not a broken-picture icon.
+                    onError={(event) => {
+                      event.currentTarget.style.visibility = 'hidden';
+                    }}
+                  />
+                ) : null}
               </div>
               <p className="invite-by">{info.invitedBy} invited you to</p>
               <h2 className="invite-name">{info.albumName}</h2>
@@ -102,18 +120,27 @@ export function InvitePage() {
               </p>
             </div>
 
-            <a className="btn btn-primary invite-app" href={appLink}>
-              Open in the Platen app
-            </a>
+            {android && (
+              <a className="btn btn-primary invite-app" href={appLink}>
+                Open in the Platen app
+              </a>
+            )}
 
             {user ? (
-              <button type="button" className="btn invite-web" onClick={() => void join()} disabled={busy}>
+              <button
+                type="button"
+                className={android ? 'btn invite-web' : 'btn btn-primary invite-web'}
+                onClick={() => void join()}
+                disabled={busy}
+              >
                 {busy ? <IconSpinner size={16} /> : null}
-                Join here on the web as {user.name}
+                Join as {user.name}
               </button>
             ) : (
               <>
-                <p className="invite-or">or join here on the web</p>
+                <p className="invite-or">
+                  {android ? 'or join here on the web' : 'Create an account or sign in to join'}
+                </p>
                 <form className="login-form" onSubmit={onSubmit}>
                   {mode === 'register' && (
                     <div>

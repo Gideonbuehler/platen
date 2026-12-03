@@ -317,6 +317,14 @@ ones (Screenshots, Favorites, Selfies, Videos, Recents…). iOS only lets an app
 list or read albums when it may see **all** photos, so with "Selected photos"
 access the tab shows a card with a button to Settings instead.
 
+On the website (the way in on an iPhone, which has no app yet), an invitation
+link opens a page that shows the album and lets someone create an account or
+sign in and join. On Android it also offers to open the link in the app. The
+album then shows under **Shared with you** in Albums, with who it is from. On
+the web, people in an album can invite others by text (the album's **People**
+button), the owner can take people out, and anyone else can leave. Comments,
+reactions, captions and the Activity feed are in the app only.
+
 A shared album has two tabs. **Photos** is the album; **Activity** is what
 happened in it: photos people added, with the caption they added them with,
 comments, and who joined, with a box to say something. Photos take one

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconAlbums, IconPlus, IconSpinner, IconUsers } from '../components/Icons';
+import type { Album } from '@platen/shared';
+import { useAuth } from '../hooks/useAuth';
 import { api, assetThumbnailUrl } from '../lib/api';
 import './Albums.css';
 
@@ -10,7 +12,11 @@ export function AlbumsPage() {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
 
+  const { user } = useAuth();
   const { data: albums, isLoading } = useQuery({ queryKey: ['albums'], queryFn: api.albums });
+  // Albums other people made and shared with you come first: they are the new ones.
+  const sharedWithMe = (albums ?? []).filter((album) => album.ownerId !== user?.id);
+  const mine = (albums ?? []).filter((album) => album.ownerId === user?.id);
 
   const createAlbum = useMutation({
     mutationFn: (albumName: string) => api.createAlbum({ name: albumName }),
@@ -86,35 +92,71 @@ export function AlbumsPage() {
           <p>Group photos into albums to find them faster, or to share a set with someone.</p>
         </div>
       ) : (
-        <div className="albums-grid">
-          {albums?.map((album) => (
-            <Link key={album.id} to={`/albums/${album.id}`} className="album-card">
-              <div className="album-cover">
-                {album.coverAssetId ? (
-                  <img src={assetThumbnailUrl(album.coverAssetId, album.updatedAt)} alt="" loading="lazy" />
-                ) : (
-                  <div className="album-cover-empty">
-                    <IconAlbums size={26} />
-                  </div>
-                )}
+        <>
+          {sharedWithMe.length > 0 && (
+            <>
+              <h2 className="albums-section-title">Shared with you</h2>
+              <div className="albums-grid">
+                {sharedWithMe.map((album) => (
+                  <AlbumCard key={album.id} album={album} mine={false} />
+                ))}
               </div>
-
-              <div className="album-meta">
-                <h3>{album.name}</h3>
-                <p>
-                  {album.assetCount} {album.assetCount === 1 ? 'item' : 'items'}
-                  {album.sharedWith.length > 0 && (
-                    <span className="album-shared">
-                      <IconUsers size={13} />
-                      {album.sharedWith.length}
-                    </span>
-                  )}
-                </p>
+            </>
+          )}
+          {mine.length > 0 && (
+            <>
+              {sharedWithMe.length > 0 && <h2 className="albums-section-title">Your albums</h2>}
+              <div className="albums-grid">
+                {mine.map((album) => (
+                  <AlbumCard key={album.id} album={album} mine />
+                ))}
               </div>
-            </Link>
-          ))}
-        </div>
+            </>
+          )}
+        </>
       )}
     </>
+  );
+}
+
+function AlbumCard({ album, mine }: { album: Album; mine: boolean }) {
+  return (
+    <Link to={`/albums/${album.id}`} className="album-card">
+      <div className="album-cover">
+        {album.coverAssetId ? (
+          <img
+            src={assetThumbnailUrl(album.coverAssetId, album.updatedAt)}
+            alt=""
+            loading="lazy"
+            onError={(event) => {
+              event.currentTarget.style.visibility = 'hidden';
+            }}
+          />
+        ) : (
+          <div className="album-cover-empty">
+            <IconAlbums size={26} />
+          </div>
+        )}
+      </div>
+
+      <div className="album-meta">
+        <h3>{album.name}</h3>
+        <p>
+          {album.assetCount} {album.assetCount === 1 ? 'item' : 'items'}
+          {mine && album.sharedWith.length > 0 && (
+            <span className="album-shared">
+              <IconUsers size={13} />
+              {album.sharedWith.length}
+            </span>
+          )}
+        </p>
+        {!mine && (
+          <p className="album-from">
+            <IconUsers size={13} />
+            From {album.ownerName}
+          </p>
+        )}
+      </div>
+    </Link>
   );
 }
