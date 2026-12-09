@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
 import { readPhoneFolders, type PhoneFolder } from '../../src/lib/localLibrary';
+import { syncPhoneAlbums } from '../../src/lib/albumMirror';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaSource } from '../../src/lib/mediaSource';
 import { useSession } from '../../src/lib/session';
@@ -21,6 +22,7 @@ import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Album } from '../../src/types';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
 import { PressableScale } from '../../src/components/PressableScale';
+import { PrintStackTile } from '../../src/components/PrintStackTile';
 import { AvatarStack } from '../../src/components/Avatar';
 import { isShared } from '../../src/lib/invite';
 
@@ -61,6 +63,16 @@ export default function AlbumsScreen() {
     }
   }, []);
 
+  // The phone's albums, as Platen albums: a new one made on the phone shows
+  // here without waiting for the next backup.
+  useFocusEffect(
+    useCallback(() => {
+      void syncPhoneAlbums({ minIntervalMs: 60 * 1000 })
+        .then((changed) => (changed > 0 ? load() : undefined))
+        .catch(() => {});
+    }, [load]),
+  );
+
   useEffect(() => {
     void load().finally(() => setLoading(false));
   }, [load]);
@@ -78,6 +90,20 @@ export default function AlbumsScreen() {
   );
 
   const size = (Dimensions.get('window').width - spacing.md * 3) / COLUMNS;
+
+  // Tiles rise in one after another the first time the list shows them, and
+  // never again: not when scrolled back into view, nor after a reload.
+  const shown = useRef(new Set<string>());
+  const firstShown = useRef<number | null>(null);
+  const enterDelay = (id: string, index: number): number | null => {
+    if (shown.current.has(id)) return null;
+    shown.current.add(id);
+    const now = Date.now();
+    firstShown.current ??= now;
+    // Only in the first moment: an album that turns up later just appears.
+    if (now - firstShown.current > 600 || index > 11) return null;
+    return index * 45;
+  };
 
   if (loading) {
     return (
@@ -157,38 +183,52 @@ export default function AlbumsScreen() {
             </Text>
           </View>
         }
-        renderItem={({ item }) => (
-          <PressableScale style={{ width: size }} onPress={() => router.push(`/album/${item.id}`)}>
-            <View style={[styles.cover, { width: size, height: size }]}>
-              {item.coverAssetId && auth ? (
-                <Image
-                  source={mediaSource(auth, `/assets/${item.coverAssetId}/thumbnail`, item.updatedAt)}
-                  onError={retryMediaAuth}
-                  style={styles.coverImage}
-                  contentFit="cover"
-                  transition={160}
-                  cachePolicy="memory-disk"
-                />
-              ) : (
-                <View style={styles.coverEmpty}>
-                  <Ionicons name="albums-outline" size={24} color={palette.textTertiary} />
-                </View>
-              )}
-              {isShared(item, user?.id) && (
-                <View style={styles.sharedBadge}>
-                  <AvatarStack people={[{ id: item.ownerId, name: item.ownerName }, ...item.sharedWith]} size={20} max={3} />
-                </View>
-              )}
-            </View>
-
+        renderItem={({ item, index }) => (
+          <PrintStackTile
+            width={size}
+            palette={palette}
+            prints={Math.min(2, Math.max(0, item.assetCount - 1))}
+            enterDelay={enterDelay(item.id, index)}
+            onPress={() => router.push(`/album/${item.id}`)}
+            accessibilityLabel={`${item.name}, ${item.assetCount} ${item.assetCount === 1 ? 'item' : 'items'}`}
+            coverStyle={styles.cover}
+            cover={
+              <>
+                {item.coverAssetId && auth ? (
+                  <Image
+                    source={mediaSource(auth, `/assets/${item.coverAssetId}/thumbnail`, item.updatedAt)}
+                    onError={retryMediaAuth}
+                    style={styles.coverImage}
+                    contentFit="cover"
+                    transition={160}
+                    cachePolicy="memory-disk"
+                  />
+                ) : (
+                  <View style={styles.coverEmpty}>
+                    <Ionicons name="albums-outline" size={24} color={palette.textTertiary} />
+                  </View>
+                )}
+                {isShared(item, user?.id) && (
+                  <View style={styles.sharedBadge}>
+                    <AvatarStack people={[{ id: item.ownerId, name: item.ownerName }, ...item.sharedWith]} size={20} max={3} />
+                  </View>
+                )}
+              </>
+            }
+          >
             <Text style={styles.name} numberOfLines={1}>
               {item.name}
             </Text>
             <Text style={styles.count} numberOfLines={1}>
+              {item.mirror && (
+                <>
+                  <Ionicons name="phone-portrait-outline" size={11} color={palette.textTertiary} />{' '}
+                </>
+              )}
               {item.assetCount} {item.assetCount === 1 ? 'item' : 'items'}
               {isShared(item, user?.id) ? (item.ownerId === user?.id ? ' · Shared' : ` · ${item.ownerName}’s`) : ''}
             </Text>
-          </PressableScale>
+          </PrintStackTile>
         )}
       />
     </View>

@@ -11,6 +11,8 @@ import { PhotoGrid } from '../../src/components/PhotoGrid';
 import { PressableScale } from '../../src/components/PressableScale';
 import { PromptSheet } from '../../src/components/PromptSheet';
 import { api } from '../../src/lib/api';
+import { mirrorDetails, stopMirroring, syncPhoneAlbums } from '../../src/lib/albumMirror';
+import { backupNow } from '../../src/lib/backup';
 import { showAlert, showError, showToast } from '../../src/lib/dialog';
 import { isShared, textInvite } from '../../src/lib/invite';
 import { useSession } from '../../src/lib/session';
@@ -42,6 +44,8 @@ export default function AlbumScreen() {
   const [view, setView] = useState<'photos' | 'activity'>(tab === 'activity' ? 'activity' : 'photos');
   const [autoSave, setAutoSave] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
+  /** Set when the album mirrors an album on this phone. */
+  const [mirror, setMirror] = useState<Awaited<ReturnType<typeof mirrorDetails>>>(null);
 
   const load = useCallback(async () => {
     try {
@@ -49,6 +53,9 @@ export default function AlbumScreen() {
       const [detail, page] = await Promise.all([api.album(id), api.albumAssets(id)]);
       setAlbum(detail);
       setAssets(page.items);
+      void mirrorDetails(detail)
+        .then(setMirror)
+        .catch(() => setMirror(null));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load this album.');
     }
@@ -158,11 +165,57 @@ export default function AlbumScreen() {
     );
   };
 
+  // The phone photos of a mirrored album that backup has not sent yet: send
+  // them now, so the album is complete before it is shared.
+  const backUpPending = async () => {
+    if (!mirror || mirror.pending.length === 0) return;
+    const total = mirror.pending.length;
+    try {
+      setSaving(`Backing up 0 of ${total}…`);
+      await backupNow(mirror.pending, (done) => setSaving(`Backing up ${done} of ${total}…`));
+      await syncPhoneAlbums();
+      showToast('All of the phone album is in Platen', { tone: 'success' });
+    } catch (err) {
+      showError('Could not back them all up', err);
+      await syncPhoneAlbums().catch(() => 0);
+    } finally {
+      setSaving(null);
+      await load();
+    }
+  };
+
+  const confirmStopMirroring = () => {
+    if (!album?.mirror) return;
+    const sourceId = album.mirror.sourceId;
+    showAlert(
+      'Stop mirroring the phone album?',
+      `${album.name} stays as it is, as an ordinary album. Photos added to or taken out of the phone album no longer change it.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Stop mirroring',
+          onPress: async () => {
+            try {
+              await stopMirroring(sourceId);
+              showToast('No longer mirrors the phone album');
+              await load();
+            } catch (err) {
+              showError('Could not stop mirroring', err);
+            }
+          },
+        },
+      ],
+      { icon: 'phone-portrait-outline' },
+    );
+  };
+
   const confirmDelete = () => {
     if (!album) return;
     showAlert(
       `Delete “${album.name}”?`,
-      'The photos in it stay in your library. Anyone you shared it with loses access.',
+      album.mirror
+        ? 'The photos in it stay in your library, and on the phone. It will not be made again from the phone album. Anyone you shared it with loses access.'
+        : 'The photos in it stay in your library. Anyone you shared it with loses access.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -210,6 +263,15 @@ export default function AlbumScreen() {
         ...(owned
           ? [
               { icon: 'create-outline' as const, label: 'Rename', onPress: () => setSheet('rename') },
+              ...(album.mirror && mirror?.thisPhone
+                ? [
+                    {
+                      icon: 'phone-portrait-outline' as const,
+                      label: 'Stop mirroring the phone album',
+                      onPress: confirmStopMirroring,
+                    },
+                  ]
+                : []),
               {
                 icon: 'link-outline' as const,
                 label: 'Share a public link',
@@ -292,6 +354,7 @@ export default function AlbumScreen() {
           viewerAlbum={viewerAlbum}
           header={
             album ? (
+              <View>
               <View style={styles.subheader}>
                 <Text style={styles.subtitle}>
                   {album.assetCount} {album.assetCount === 1 ? 'item' : 'items'}
@@ -304,6 +367,27 @@ export default function AlbumScreen() {
                     <Text style={styles.addText}>Add photos</Text>
                   </PressableScale>
                 )}
+              </View>
+              {owned && album.mirror && (
+                <View style={styles.mirrorNote}>
+                  <Ionicons name="phone-portrait-outline" size={14} color={palette.textTertiary} />
+                  <Text style={styles.mirrorText}>
+                    {mirror?.thisPhone
+                      ? `Mirrors “${mirror.phoneTitle ?? album.name}” on this phone`
+                      : 'Mirrors an album on another of your phones'}
+                    {shared ? '' : ' · private until you share it'}
+                    {mirror && mirror.pending.length > 0
+                      ? ` · ${mirror.pending.length} ${mirror.pending.length === 1 ? 'photo' : 'photos'} not backed up yet`
+                      : ''}
+                  </Text>
+                  {mirror && mirror.pending.length > 0 && !saving && (
+                    <PressableScale style={styles.addButton} onPress={() => void backUpPending()}>
+                      <Ionicons name="cloud-upload-outline" size={16} color={palette.accent} />
+                      <Text style={styles.addText}>Back up now</Text>
+                    </PressableScale>
+                  )}
+                </View>
+              )}
               </View>
             ) : null
           }
@@ -390,6 +474,14 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       paddingVertical: spacing.sm,
     },
     subtitle: { flex: 1, fontSize: fontSize.sm, color: p.textTertiary },
+    mirrorNote: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingBottom: spacing.sm,
+    },
+    mirrorText: { flex: 1, fontSize: fontSize.xs, color: p.textTertiary, lineHeight: 17 },
     addButton: {
       flexDirection: 'row',
       alignItems: 'center',

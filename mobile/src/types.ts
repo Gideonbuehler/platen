@@ -166,8 +166,25 @@ export interface Album {
   ownerName: string;
   /** Whether you can add photos to it (always, for its owner). */
   canEdit: boolean;
+  /** Set when it mirrors an album on one of your phones; null otherwise (and for others). */
+  mirror?: AlbumMirror | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** The phone album an album mirrors: the app's id for the phone, and the album's id on it. */
+export interface AlbumMirror {
+  deviceId: string;
+  sourceId: string;
+}
+
+/** What syncing one phone album did. */
+export interface AlbumMirrorResult {
+  album: Album | null;
+  created: boolean;
+  adopted: boolean;
+  added: number;
+  removed: number;
 }
 
 /** Someone an album is shared with, and whether they can add to it. */

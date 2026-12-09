@@ -13,6 +13,8 @@ import * as Battery from 'expo-battery';
 import { api, ApiError, getServerUrl, isSignedIn } from './api';
 import { getSettings, runBackup, syncLedgerFromServer } from './backup';
 import { registerBackgroundBackup } from './backgroundTask';
+import { syncPhoneAlbums } from './albumMirror';
+import type { RunTrigger } from './backupLog';
 import { checkSharedActivity, forgetNotifications, setUpNotifications } from './notifications';
 import { runAutoSave } from './sharedSave';
 import { isPluggedIn } from './nativeMedia';
@@ -38,6 +40,8 @@ const SessionContext = createContext<SessionValue | null>(null);
  * gallery when the server cannot be reached.
  */
 const USER_KEY = 'platen.session.user';
+/** The phone's albums are re-read at most this often from app opens. */
+const MIRROR_INTERVAL = 2 * 60 * 1000;
 
 async function loadSavedUser(): Promise<User | null> {
   try {
@@ -100,38 +104,42 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!user) return;
 
     let running = false;
-    const sync = async () => {
+    const sync = async (trigger: RunTrigger) => {
       if (running) return;
       // Shared albums: what is new, and photos to save by themselves.
       void checkSharedActivity();
       void runAutoSave();
       const settings = await getSettings();
       if (!settings.enabled) {
-        // The photo widget is worth keeping fresh even without backup.
+        // The photo widget is worth keeping fresh even without backup, and
+        // the phone's albums still show what is in Platen.
         void refreshWidgets();
+        void syncPhoneAlbums({ minIntervalMs: MIRROR_INTERVAL }).catch(() => 0);
         return;
       }
 
       running = true;
       try {
-        await runBackup({ maxItems: 40 });
+        await runBackup({ maxItems: 40, trigger });
       } catch {
         // Never surface a foreground sync failure as a crash; the Backup screen
         // shows the real state.
       } finally {
         running = false;
         void refreshWidgets();
+        // With what was just backed up in them.
+        void syncPhoneAlbums({ minIntervalMs: MIRROR_INTERVAL }).catch(() => 0);
       }
     };
 
-    void sync();
+    void sync('app-open');
     // Pushes registered (without asking again: that was at sign-in), and the
     // background task there for shared albums, backup on or off.
     void setUpNotifications(false);
     void registerBackgroundBackup().catch(() => {});
 
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void sync();
+      if (state === 'active') void sync('app-open');
     });
     // Plugging in while the app is open starts a backup that was waiting for
     // the charger, instead of leaving it until the app is next opened.
@@ -142,7 +150,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const now =
         isPluggedIn() ??
         (batteryState === Battery.BatteryState.CHARGING || batteryState === Battery.BatteryState.FULL);
-      if (now && wasPlugged === false && AppState.currentState === 'active') void sync();
+      if (now && wasPlugged === false && AppState.currentState === 'active') void sync('plugged-in');
       wasPlugged = now;
     });
     return () => {

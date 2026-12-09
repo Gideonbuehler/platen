@@ -13,7 +13,8 @@ import { onCameraReview, takeCameraReview } from '../src/lib/nativeMedia';
 import { routeForOpenedFile } from '../src/lib/openedFile';
 import { notificationTarget } from '../src/lib/notifications';
 import { takePendingInvite } from '../src/lib/pendingInvite';
-import '../src/lib/backgroundTask'; // registers the TaskManager task definition
+// The background task is defined in index.ts: this file does not load when
+// the system wakes the app in the background.
 
 /** Notification taps already acted on: the last one is reported again on every start. */
 const handledNotifications = new Set<string>();

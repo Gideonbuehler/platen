@@ -24,9 +24,11 @@ interface AlbumRow {
   shared_with: { id: string; name: string; email: string; canEdit: boolean }[] | null;
   /** The asking user's own share, if the album is shared with them: whether they may add. */
   can_edit: boolean | null;
+  mirror_device_id: string | null;
+  mirror_source_id: string | null;
 }
 
-const toAlbumDto = (row: AlbumRow, userId: string): Album => ({
+export const toAlbumDto = (row: AlbumRow, userId: string): Album => ({
   id: row.id,
   ownerId: row.owner_id,
   name: row.name,
@@ -36,6 +38,11 @@ const toAlbumDto = (row: AlbumRow, userId: string): Album => ({
   sharedWith: row.shared_with ?? [],
   ownerName: row.owner_name,
   canEdit: row.owner_id === userId || row.can_edit === true,
+  // Which phone album it mirrors: its owner's business only.
+  mirror:
+    row.owner_id === userId && row.mirror_device_id && row.mirror_source_id
+      ? { deviceId: row.mirror_device_id, sourceId: row.mirror_source_id }
+      : null,
   createdAt: row.created_at.toISOString(),
   updatedAt: row.updated_at.toISOString(),
 });
@@ -43,7 +50,7 @@ const toAlbumDto = (row: AlbumRow, userId: string): Album => ({
 /** The columns of an album as seen by `userId`, for the queries below. */
 const albumColumns = (userId: string) => sql`
   al.id, al.owner_id, al.name, al.description, al.cover_asset_id,
-  al.created_at, al.updated_at,
+  al.created_at, al.updated_at, al.mirror_device_id, al.mirror_source_id,
   (SELECT name FROM users WHERE id = al.owner_id) AS owner_name,
   (SELECT COUNT(*)::int FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
     WHERE aa.album_id = al.id AND a.deleted_at IS NULL) AS asset_count,

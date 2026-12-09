@@ -13,6 +13,7 @@ import { config } from './config.js';
 import { HttpError } from './lib/errors.js';
 import { redactUrl } from './lib/redact.js';
 import { albumRoutes } from './routes/albums.js';
+import { albumMirrorRoutes } from './routes/albumMirrors.js';
 import { albumSocialRoutes } from './routes/albumSocial.js';
 import { inviteRoutes } from './routes/invites.js';
 import { notificationRoutes } from './routes/notifications.js';
@@ -186,6 +187,7 @@ export async function buildApp(
   await app.register(authRoutes, { prefix: '/api/auth' });
   await app.register(assetRoutes, { prefix: '/api/assets' });
   await app.register(albumRoutes, { prefix: '/api/albums' });
+  await app.register(albumMirrorRoutes, { prefix: '/api/albums/mirrors' });
   await app.register(albumSocialRoutes, { prefix: '/api/albums' });
   await app.register(inviteRoutes, { prefix: '/api/invites' });
   await app.register(notificationRoutes, { prefix: '/api/notifications' });

@@ -2,6 +2,7 @@ import * as Battery from 'expo-battery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -13,6 +14,9 @@ import {
 import {
   ensurePermission,
   getBlockedReason,
+  getLastBackgroundRun,
+  getRunLog,
+  getSeenDevice,
   getSettings,
   getStats,
   resetLedger,
@@ -25,9 +29,26 @@ import {
 } from '../src/lib/backup';
 import {
   getBackgroundStatus,
+  isBackgroundBackupRegistered,
   registerBackgroundBackup,
 } from '../src/lib/backgroundTask';
+import {
+  describeDevice,
+  describeRun,
+  triggerLabel,
+  type RunLogEntry,
+  type SeenDevice,
+} from '../src/lib/backupLog';
+import {
+  getMirrorStatus,
+  resumeStoppedMirrors,
+  setMirroring,
+  syncPhoneAlbums,
+} from '../src/lib/albumMirror';
+import { timeAgo } from '../src/lib/timeAgo';
 import { findFreeable, freeUp } from '../src/lib/freeUpSpace';
+import { Ionicons } from '@expo/vector-icons';
+import { LiquidOrb } from '../src/components/LiquidOrb';
 import { phoneHasTrash } from '../src/lib/nativeMedia';
 import { useSession } from '../src/lib/session';
 import { formatBytes } from '../src/widgets/pick';
@@ -49,17 +70,32 @@ export default function BackupScreen() {
   const [running, setRunning] = useState(false);
   const [backgroundNote, setBackgroundNote] = useState<string | null>(null);
   const [waitingFor, setWaitingFor] = useState<string | null>(null);
+  const [runLog, setRunLog] = useState<RunLogEntry[]>([]);
+  const [scheduled, setScheduled] = useState<boolean | null>(null);
+  const [lastBackground, setLastBackground] = useState<RunLogEntry | null>(null);
+  const [device, setDevice] = useState<SeenDevice | null>(null);
+  const [mirror, setMirror] = useState<Awaited<ReturnType<typeof getMirrorStatus>> | null>(null);
   const cancelRef = useRef({ cancelled: false });
 
   const refresh = useCallback(async () => {
-    const [nextSettings, nextStats, background] = await Promise.all([
+    const [nextSettings, nextStats, background, log, lastBg, registered, seen, mirrorStatus] = await Promise.all([
       getSettings(),
       getStats(),
       getBackgroundStatus(),
+      getRunLog(),
+      getLastBackgroundRun(),
+      isBackgroundBackupRegistered(),
+      getSeenDevice().catch(() => null),
+      getMirrorStatus().catch(() => null),
     ]);
     setLocalSettings(nextSettings);
     setStats(nextStats);
     setBackgroundNote(background.available ? null : background.reason);
+    setRunLog(log);
+    setLastBackground(lastBg);
+    setScheduled(registered);
+    setDevice(seen);
+    setMirror(mirrorStatus);
     setWaitingFor(await getBlockedReason(nextSettings).catch(() => null));
   }, []);
 
@@ -175,6 +211,7 @@ export default function BackupScreen() {
 
     try {
       const result = await runBackup({
+        trigger: 'manual',
         onProgress: setProgress,
         signal: cancelRef.current,
         ignoreConditions,
@@ -214,30 +251,45 @@ export default function BackupScreen() {
     );
   }
 
-  const percent = stats.total > 0 ? Math.round(((stats.total - stats.pending) / stats.total) * 100) : 100;
+  // Live while a backup runs: each photo sent raises the level.
+  const sentThisRun = running && progress ? progress.current - 1 : 0;
+  const backedUp = Math.min(stats.total, stats.total - stats.pending + sentThisRun);
+  const fraction = stats.total > 0 ? backedUp / stats.total : 1;
+  const percent = Math.round(fraction * 100);
+  const complete = stats.pending === 0 && !running;
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
       {/* --- status ---------------------------------------------------- */}
       <View style={styles.card}>
-        <Text style={styles.bigNumber}>{percent}%</Text>
-        <Text style={styles.bigLabel}>
+        <View style={styles.orb}>
+          <LiquidOrb
+            progress={fraction}
+            active={running}
+            palette={palette}
+            drop={progress?.uri ? { key: `${progress.current}:${progress.filename}`, uri: progress.uri } : null}
+          >
+            {complete ? (
+              <Ionicons name="checkmark" size={52} color="#fff" />
+            ) : (
+              // Over the liquid once it reaches the middle: white reads on it in both themes.
+              <Text style={[styles.bigNumber, fraction >= 0.55 && styles.bigNumberOnLiquid]}>{percent}%</Text>
+            )}
+          </LiquidOrb>
+        </View>
+        <Text style={[styles.bigLabel, styles.centered]}>
           {stats.pending === 0
             ? 'Everything is backed up'
             : `${stats.pending.toLocaleString()} of ${stats.total.toLocaleString()} still to upload`}
         </Text>
 
-        <View style={styles.bar}>
-          <View style={[styles.barFill, { width: `${percent}%` }]} />
-        </View>
-
         {stats.lastRun && (
-          <Text style={styles.muted}>
+          <Text style={[styles.muted, styles.centered]}>
             Last run {new Date(stats.lastRun).toLocaleString()}
           </Text>
         )}
         {waitingFor && settings.enabled && stats.pending > 0 && (
-          <Text style={styles.waiting}>{waitingFor}</Text>
+          <Text style={[styles.waiting, styles.centered]}>{waitingFor}</Text>
         )}
       </View>
 
@@ -386,6 +438,95 @@ export default function BackupScreen() {
         </Text>
       )}
 
+      {/* --- phone albums ------------------------------------------------ */}
+      {mirror && (
+        <View style={styles.card}>
+          <View style={styles.row}>
+            <View style={styles.rowText}>
+              <Text style={styles.rowTitle}>Phone albums in Platen</Text>
+              <Text style={styles.rowSubtitle}>
+                Each album on this phone (not the camera roll) becomes a private Platen album, kept in step as
+                photos come and go, ready to share. It fills in as its photos are backed up.
+              </Text>
+            </View>
+            <Switch
+              value={mirror.on}
+              onValueChange={async (on) => {
+                await setMirroring(on);
+                setMirror({ ...mirror, on });
+                if (on) void syncPhoneAlbums().then(refresh).catch(() => {});
+              }}
+              trackColor={{ true: palette.accent, false: palette.surfaceHover }}
+              thumbColor="#fff"
+            />
+          </View>
+          {mirror.on && (
+            <Text style={styles.muted}>
+              {mirror.mirrored === 0
+                ? mirror.lastSync
+                  ? 'No phone albums to show yet.'
+                  : 'Not synced yet.'
+                : `${mirror.mirrored} ${mirror.mirrored === 1 ? 'album' : 'albums'}`}
+              {mirror.pendingPhotos > 0 ? ` · ${itemCount(mirror.pendingPhotos)} waiting for backup` : ''}
+              {mirror.lastSync ? ` · synced ${timeAgo(mirror.lastSync)}` : ''}
+            </Text>
+          )}
+          {mirror.on && mirror.stopped > 0 && (
+            <Pressable
+              style={[styles.button, styles.buttonSecondary]}
+              onPress={async () => {
+                await resumeStoppedMirrors();
+                await syncPhoneAlbums().catch(() => 0);
+                await refresh();
+              }}
+            >
+              <Text style={styles.buttonSecondaryText}>
+                Mirror the {mirror.stopped} stopped {mirror.stopped === 1 ? 'album' : 'albums'} again
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      {/* --- recent runs: why a backup ran or waited ---------------------- */}
+      <View style={styles.card}>
+        <Text style={styles.rowTitle}>Recent runs</Text>
+        <Text style={styles.rowSubtitle}>
+          {scheduled === false
+            ? 'Background backup is not scheduled. It is scheduled again whenever Platen opens.'
+            : lastBackground
+              ? `Background backup last ran ${timeAgo(lastBackground.at)} (${describeRun(lastBackground).toLowerCase()}).`
+              : 'Background backup is scheduled, and has not run yet.'}
+          {device ? ` Right now: ${describeDevice(device)}.` : ''}
+        </Text>
+        {runLog.length === 0 ? (
+          <Text style={styles.muted}>Nothing yet.</Text>
+        ) : (
+          runLog.slice(0, 8).map((entry) => (
+            <View key={`${entry.at}-${entry.trigger}`} style={styles.logRow}>
+              <Text style={styles.muted}>
+                {timeAgo(entry.at)} · {triggerLabel(entry.trigger)}
+              </Text>
+              <Text style={[styles.logText, entry.outcome === 'failed' && styles.logFailed]}>{describeRun(entry)}</Text>
+              {entry.device && entry.outcome !== 'uploaded' && entry.outcome !== 'up-to-date' && (
+                <Text style={styles.muted}>Saw: {describeDevice(entry.device)}</Text>
+              )}
+            </View>
+          ))
+        )}
+        {Platform.OS === 'android' && (
+          <>
+            <Text style={styles.rowSubtitle}>
+              Backups only when you open Platen? Android may be keeping it asleep: in Platen’s app settings, set
+              Battery to Unrestricted (on Samsung, also take it off Sleeping apps).
+            </Text>
+            <Pressable style={[styles.button, styles.buttonSecondary]} onPress={() => void Linking.openSettings()}>
+              <Text style={styles.buttonSecondaryText}>Open Platen’s app settings</Text>
+            </Pressable>
+          </>
+        )}
+      </View>
+
       {/* --- troubleshooting -------------------------------------------- */}
       <View style={styles.card}>
         <Text style={styles.rowTitle}>Troubleshooting</Text>
@@ -455,7 +596,15 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       color: p.textPrimary,
       letterSpacing: -1,
     },
+    bigNumberOnLiquid: {
+      color: '#fff',
+      textShadowColor: 'rgba(0,0,0,0.25)',
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 6,
+    },
     bigLabel: { fontSize: fontSize.md, color: p.textSecondary },
+    orb: { alignItems: 'center', marginTop: -spacing.sm },
+    centered: { textAlign: 'center' },
     bar: {
       height: 6,
       marginTop: spacing.sm,
@@ -489,6 +638,9 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     warning: { backgroundColor: p.dangerMuted, borderColor: p.danger },
     warningText: { fontSize: fontSize.sm, color: p.danger, lineHeight: 19 },
     waiting: { fontSize: fontSize.sm, color: p.accent, fontWeight: '600' },
+    logRow: { gap: 1, paddingVertical: 2 },
+    logText: { fontSize: fontSize.sm, color: p.textPrimary },
+    logFailed: { color: p.danger },
     footnote: {
       fontSize: fontSize.xs,
       color: p.textTertiary,

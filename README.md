@@ -338,10 +338,39 @@ name and what was said leave your server. Turn **Phone notifications** off in
 Server settings (or set `PUSH_NOTIFICATIONS=false`) to keep them in; the app
 then goes back to checking for itself.
 
+#### Phone albums in Platen
+
+Every album on the phone (Android: its folders, like Screenshots or WhatsApp
+Images; iOS: your own albums) shows up as a Platen album by itself, so any of
+them can be shared without making it again. The camera roll is left out (it is
+the whole library, which the timeline already is), and so are the phone albums
+Platen makes for photos saved from other people's albums.
+
+- A mirrored album holds the Platen copies of its photos, so it fills in as
+  backup sends them; its screen offers **Back up now** for the rest.
+- It follows the phone album: photos added or taken out there are added or
+  taken out here, and a rename there renames it (unless you renamed it in
+  Platen). Photos added in Platen by hand, or by people it is shared with,
+  are never taken out.
+- It is private until you share it, like any album.
+- An album you made by hand with the same name becomes the mirror, rather than
+  getting a twin.
+- When the phone album is deleted, its Platen album goes too, unless it has
+  been shared, linked or added to by hand: then it stays, as an ordinary album.
+- Deleting a mirrored album in Platen, or ⋯ → **Stop mirroring the phone
+  album**, stops it for good; Backup → **Phone albums in Platen** turns
+  mirroring off, or brings back the stopped ones.
+
 ### How reliable is background backup, honestly?
 
-- **Android** — genuinely automatic. Backup runs on a periodic WorkManager job,
-  survives the app being swiped away, and resumes after a reboot.
+- **Android** — automatic. Backup runs every 15 minutes or so (an inexact
+  alarm, which Doze moves into its maintenance windows), survives the app
+  being swiped away, and resumes after a reboot. Phones that put apps to sleep
+  (Samsung's *Sleeping apps*, battery *Restricted* or *Optimised* on some
+  makes) can stop it altogether: set Platen's battery use to **Unrestricted**.
+  Backup → **Recent runs** shows when it last ran and why each run uploaded,
+  waited ("Skipped: not plugged in") or failed; on a computer,
+  `adb logcat -s ReactNativeJS` shows the same lines as they happen.
 - **iOS** — partly. Apple gives no API that guarantees background execution.
   The app takes whatever opportunistic windows iOS offers (which get more
   frequent the more you use the app) **and** runs a full sync every time you

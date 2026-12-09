@@ -5,7 +5,16 @@ import * as FileSystem from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library';
 import { Platform } from 'react-native';
 import { getAccessToken, getServerUrl } from './api';
-import { uploadBlockedReason, type DeviceState } from './conditions';
+import { uploadBlock, type DeviceState } from './conditions';
+import {
+  appendRun,
+  describeRun,
+  outcomeOf,
+  parseLog,
+  type RunLogEntry,
+  type RunTrigger,
+  type SeenDevice,
+} from './backupLog';
 import { guessMimeType } from './mime';
 import { isPluggedIn } from './nativeMedia';
 import type { DeviceAssetsResponse } from '../types';
@@ -39,6 +48,10 @@ const KEYS = {
   deviceId: 'platen.backup.deviceId',
   lastRun: 'platen.backup.lastRun',
   stats: 'platen.backup.stats',
+  /** Recent runs and why each skipped or stopped (backupLog.ts). */
+  log: 'platen.backup.log',
+  /** The background task's last run, kept apart: app opens can push it out of the log. */
+  lastBackground: 'platen.backup.lastBackground',
 } as const;
 
 export interface BackupSettings {
@@ -63,6 +76,8 @@ export interface BackupProgress {
   current: number;
   total: number;
   filename: string;
+  /** The photo being sent, for showing it (file:// on Android, ph:// on iOS). */
+  uri?: string;
 }
 
 // --- settings ---------------------------------------------------------------
@@ -98,33 +113,94 @@ export async function setSettings(patch: Partial<BackupSettings>): Promise<void>
 
 // --- device conditions ----------------------------------------------------------
 
-async function readDeviceState(): Promise<DeviceState> {
+async function readDeviceState(): Promise<DeviceState & { pluggedFrom: SeenDevice['pluggedFrom'] }> {
   const [network, battery] = await Promise.all([
     NetInfo.fetch(),
     Battery.getBatteryStateAsync().catch(() => Battery.BatteryState.UNKNOWN),
   ]);
   const details = network.details as { isConnectionExpensive?: boolean } | null;
+  // Whether a charger is connected, asked of Android directly: the battery
+  // state below reads "unplugged" on a phone that is plugged in but holding
+  // its battery at 85% (Samsung's "Protect battery"), which kept backups
+  // waiting for a plug that was already in. The battery state is the
+  // fallback for builds without the check; FULL still means plugged in, and
+  // UNKNOWN (simulators, some tablets) counts as unplugged: the person
+  // asked not to run on battery.
+  const plugged = isPluggedIn();
   return {
     networkType: network.isConnected === false ? 'none' : network.type,
     metered: typeof details?.isConnectionExpensive === 'boolean' ? details.isConnectionExpensive : null,
-    // Whether a charger is connected, asked of Android directly: the battery
-    // state below reads "unplugged" on a phone that is plugged in but holding
-    // its battery at 85% (Samsung's "Protect battery"), which kept backups
-    // waiting for a plug that was already in. The battery state is the
-    // fallback for builds without the check; FULL still means plugged in, and
-    // UNKNOWN (simulators, some tablets) counts as unplugged: the person
-    // asked not to run on battery.
     charging:
-      isPluggedIn() ??
-      (battery === Battery.BatteryState.CHARGING || battery === Battery.BatteryState.FULL),
+      plugged ?? (battery === Battery.BatteryState.CHARGING || battery === Battery.BatteryState.FULL),
+    pluggedFrom: plugged === null ? 'battery' : 'android',
   };
+}
+
+const seen = (device: Awaited<ReturnType<typeof readDeviceState>>): SeenDevice => ({
+  network: device.networkType,
+  metered: device.metered,
+  plugged: device.charging,
+  pluggedFrom: device.pluggedFrom,
+});
+
+/** Short words for the log, by why uploading waits. */
+const BLOCK_WORDS = {
+  'not-plugged-in': 'not plugged in',
+  'no-network': 'no network',
+  'not-wifi': 'not on Wi-Fi',
+} as const;
+
+interface Blocked {
+  message: string;
+  /** For the log. */
+  words: string;
+  device: SeenDevice;
+}
+
+async function checkBlocked(rules: BackupSettings): Promise<Blocked | null> {
+  if (!rules.wifiOnly && !rules.chargingOnly) return null;
+  const device = await readDeviceState();
+  const block = uploadBlock(rules, device);
+  return block ? { message: block.message, words: BLOCK_WORDS[block.code], device: seen(device) } : null;
 }
 
 /** Why a backup would wait right now under these settings, or null if it would run. */
 export async function getBlockedReason(settings?: BackupSettings): Promise<string | null> {
-  const rules = settings ?? (await getSettings());
-  if (!rules.wifiOnly && !rules.chargingOnly) return null;
-  return uploadBlockedReason(rules, await readDeviceState());
+  return (await checkBlocked(settings ?? (await getSettings())))?.message ?? null;
+}
+
+/** The phone's network and power as a backup sees them, for the Backup screen. */
+export async function getSeenDevice(): Promise<SeenDevice> {
+  return seen(await readDeviceState());
+}
+
+// --- run log ----------------------------------------------------------------
+
+/** Recent runs, newest first. */
+export async function getRunLog(): Promise<RunLogEntry[]> {
+  return parseLog(await AsyncStorage.getItem(KEYS.log).catch(() => null));
+}
+
+/** The background task's last run, or null if it has never run (or never got this far). */
+export async function getLastBackgroundRun(): Promise<RunLogEntry | null> {
+  const raw = await AsyncStorage.getItem(KEYS.lastBackground).catch(() => null);
+  return parseLog(raw ? `[${raw}]` : null)[0] ?? null;
+}
+
+/**
+ * Notes a run in the log, and in the device log too (`adb logcat -s
+ * ReactNativeJS` on Android, Console.app on iOS), so a phone that never
+ * seems to back up shows why. Never throws: the log is a nicety.
+ */
+export async function recordRun(entry: Omit<RunLogEntry, 'at'>): Promise<void> {
+  const full: RunLogEntry = { at: new Date().toISOString(), ...entry };
+  console.log(`[platen backup] ${full.trigger}: ${describeRun(full)}`);
+  try {
+    await AsyncStorage.setItem(KEYS.log, JSON.stringify(appendRun(await getRunLog(), full)));
+    if (full.trigger === 'background') await AsyncStorage.setItem(KEYS.lastBackground, JSON.stringify(full));
+  } catch {
+    // Storage full: the screen just has less history.
+  }
 }
 
 // --- device identity --------------------------------------------------------
@@ -404,6 +480,8 @@ async function uploadAsset(
 }
 
 export interface RunOptions {
+  /** What started it, for the run log. Background runs never ask for photo access. */
+  trigger?: RunTrigger;
   onProgress?: (progress: BackupProgress) => void;
   /** Caps a background run so the OS does not kill us mid-upload. */
   maxItems?: number;
@@ -419,6 +497,8 @@ export interface RunResult {
   remaining: number;
   /** Set when the run stopped, or never started, for Wi-Fi or charging. */
   blocked?: string;
+  /** Short words for why it did nothing or stopped: "not plugged in", "not signed in". */
+  reason?: string;
 }
 
 /**
@@ -429,7 +509,8 @@ export interface RunResult {
  * off rather than starting over.
  */
 export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
-  const { onProgress, maxItems, signal, ignoreConditions } = options;
+  const { onProgress, maxItems, signal, ignoreConditions, trigger = 'manual' } = options;
+  const nothing = { uploaded: 0, skipped: 0, failed: 0, remaining: 0 };
 
   const [settings, base, token, deviceId] = await Promise.all([
     getSettings(),
@@ -438,13 +519,27 @@ export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
     getDeviceId(),
   ]);
 
-  if (!base || !token) return { uploaded: 0, skipped: 0, failed: 0, remaining: 0 };
-  if (!(await ensurePermission())) return { uploaded: 0, skipped: 0, failed: 0, remaining: 0 };
+  if (!base || !token) {
+    await recordRun({ trigger, outcome: 'skipped', reason: 'not signed in' });
+    return { ...nothing, reason: 'not signed in' };
+  }
+  // In the background there is nobody to ask: a request would fail or hang.
+  const allowed =
+    trigger === 'background'
+      ? await MediaLibrary.getPermissionsAsync().then((p) => p.granted)
+      : await ensurePermission();
+  if (!allowed) {
+    await recordRun({ trigger, outcome: 'skipped', reason: 'no access to photos' });
+    return { ...nothing, reason: 'no access to photos' };
+  }
 
   // Checked before listing the roll, which is itself real work on a big one.
-  const checkConditions = () => (ignoreConditions ? null : getBlockedReason(settings));
+  const checkConditions = () => (ignoreConditions ? null : checkBlocked(settings));
   const blockedAtStart = await checkConditions();
-  if (blockedAtStart) return { uploaded: 0, skipped: 0, failed: 0, remaining: 0, blocked: blockedAtStart };
+  if (blockedAtStart) {
+    await recordRun({ trigger, outcome: 'skipped', reason: blockedAtStart.words, device: blockedAtStart.device });
+    return { ...nothing, blocked: blockedAtStart.message, reason: blockedAtStart.words };
+  }
 
   const [ledger, links] = await Promise.all([readLedger(), readLinks()]);
   const assets = await listDeviceAssets(settings.includeVideos);
@@ -455,8 +550,9 @@ export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
   let uploaded = 0;
   let skipped = 0;
   let failed = 0;
-  let blocked: string | undefined;
+  let blocked: Blocked | undefined;
   let attempted = 0;
+  let lastError: string | undefined;
 
   for (let i = 0; i < batch.length; i++) {
     if (signal?.cancelled) break;
@@ -473,7 +569,7 @@ export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
     attempted++;
 
     const asset = batch[i]!;
-    onProgress?.({ current: i + 1, total: batch.length, filename: asset.filename });
+    onProgress?.({ current: i + 1, total: batch.length, filename: asset.filename, uri: asset.uri });
 
     const outcome = await uploadAsset(asset, base, token, deviceId);
 
@@ -490,6 +586,7 @@ export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
       await Promise.all([writeLedger(ledger), writeLinks(links)]);
     } else {
       failed++;
+      lastError = outcome.error;
     }
   }
 
@@ -498,13 +595,25 @@ export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
     [KEYS.stats, JSON.stringify({ uploaded, skipped, failed })],
   ]);
 
-  return {
+  const result: RunResult = {
     uploaded,
     skipped,
     failed,
     remaining: queue.length - attempted,
-    ...(blocked ? { blocked } : {}),
+    ...(blocked ? { blocked: blocked.message, reason: blocked.words } : {}),
   };
+  const outcome = outcomeOf(result);
+  await recordRun({
+    trigger,
+    outcome,
+    ...(blocked ? { reason: blocked.words, device: blocked.device } : {}),
+    ...(outcome === 'failed' && lastError ? { reason: lastError } : {}),
+    uploaded,
+    duplicates: skipped,
+    failed,
+    remaining: result.remaining,
+  });
+  return result;
 }
 
 /** Clears the local ledger so the next run re-offers everything. The server

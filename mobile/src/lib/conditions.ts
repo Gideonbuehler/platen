@@ -19,19 +19,32 @@ export interface DeviceState {
   charging: boolean;
 }
 
+/** Why uploading waits, as a short code for the backup log and as words for the screen. */
+export type BlockCode = 'not-plugged-in' | 'no-network' | 'not-wifi';
+
+export interface UploadBlock {
+  code: BlockCode;
+  message: string;
+}
+
 /** Returns why uploading should wait, or null when it may go ahead. */
-export function uploadBlockedReason(rules: UploadRules, device: DeviceState): string | null {
+export function uploadBlock(rules: UploadRules, device: DeviceState): UploadBlock | null {
   if (rules.chargingOnly && !device.charging) {
-    return 'Waiting for the phone to be plugged in.';
+    return { code: 'not-plugged-in', message: 'Waiting for the phone to be plugged in.' };
   }
 
   if (rules.wifiOnly && !isUnmetered(device)) {
     return device.networkType === 'none'
-      ? 'Waiting for a network connection.'
-      : 'Waiting for Wi-Fi.';
+      ? { code: 'no-network', message: 'Waiting for a network connection.' }
+      : { code: 'not-wifi', message: 'Waiting for Wi-Fi.' };
   }
 
   return null;
+}
+
+/** The same, as the words alone. */
+export function uploadBlockedReason(rules: UploadRules, device: DeviceState): string | null {
+  return uploadBlock(rules, device)?.message ?? null;
 }
 
 function isUnmetered(device: DeviceState): boolean {

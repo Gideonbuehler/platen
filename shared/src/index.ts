@@ -212,8 +212,31 @@ export interface Album {
   ownerName: string;
   /** Whether the person asking can add photos to it (always, for its owner). */
   canEdit: boolean;
+  /**
+   * Set when the album mirrors an album on one of its owner's phones (made and
+   * kept in step by the app). Null for everyone else, and for ordinary albums.
+   */
+  mirror: AlbumMirror | null;
   createdAt: IsoDate;
   updatedAt: IsoDate;
+}
+
+/** The phone album an album mirrors: the app's id for the phone, and the album's id on it. */
+export interface AlbumMirror {
+  deviceId: string;
+  sourceId: string;
+}
+
+/** What syncing one phone album did (PUT /api/albums/mirrors). */
+export interface AlbumMirrorResult {
+  /** The Platen album, or null when there was nothing to make it from yet. */
+  album: Album | null;
+  /** Made just now. */
+  created: boolean;
+  /** An album made by hand with the same name, now mirroring the phone album. */
+  adopted: boolean;
+  added: number;
+  removed: number;
 }
 
 /** Someone an album is shared with, and whether they can add to it. */

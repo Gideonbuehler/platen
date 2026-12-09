@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { normaliseServerUrl } from './url';
 import type {
+  AlbumMirrorResult,
   Album,
   Asset,
   AuthResponse,
@@ -426,6 +427,26 @@ export const api = {
     request<void>(`/albums/${id}/assets`, { method: 'DELETE', body: { assetIds }, raw: true }),
   renameAlbum: (id: string, name: string) => request<Album>(`/albums/${id}`, { method: 'PATCH', body: { name } }),
   deleteAlbum: (id: string) => request<void>(`/albums/${id}`, { method: 'DELETE', raw: true }),
+
+  // --- phone albums mirrored as Platen albums ---
+  /** Brings the Platen album mirroring one phone album in step with it (makes it if need be). */
+  mirrorAlbum: (body: {
+    deviceId: string;
+    sourceId: string;
+    name: string;
+    assetIds: string[];
+    previousSourceId?: string;
+    allowEmpty?: boolean;
+  }) => request<AlbumMirrorResult>('/albums/mirrors', { method: 'PUT', body }),
+  /**
+   * The phone album is gone, or (`keep`) the person stopped mirroring it. The
+   * server deletes the Platen album only if nobody else has a stake in it.
+   */
+  unmirrorAlbum: (deviceId: string, sourceId: string, keep = false) =>
+    request<{ deleted: boolean; albumId: string | null }>(
+      `/albums/mirrors?deviceId=${encodeURIComponent(deviceId)}&sourceId=${encodeURIComponent(sourceId)}${keep ? '&keep=true' : ''}`,
+      { method: 'DELETE' },
+    ),
 
   shareLinks: () => request<ShareLink[]>('/shares'),
   createShareLink: (body: { albumId?: string; assetId?: string }) =>
