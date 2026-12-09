@@ -436,6 +436,8 @@ export const api = {
     name: string;
     assetIds: string[];
     previousSourceId?: string;
+    /** An album of the person's that this phone album fed before: it becomes the mirror. */
+    albumId?: string;
     allowEmpty?: boolean;
   }) => request<AlbumMirrorResult>('/albums/mirrors', { method: 'PUT', body }),
   /**

@@ -30,7 +30,8 @@ import type { Album, Asset } from '../../src/types';
  * the phone, by hand or as they arrive.
  */
 export default function AlbumScreen() {
-  const { id, tab } = useLocalSearchParams<{ id: string; tab?: string }>();
+  // `invite`: just made from a phone folder to be shared, so the People sheet opens.
+  const { id, tab, invite } = useLocalSearchParams<{ id: string; tab?: string; invite?: string }>();
   const { palette, user } = useSession();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -65,6 +66,14 @@ export default function AlbumScreen() {
     void load().finally(() => setLoading(false));
     void isAutoSaving(id).then(setAutoSave);
   }, [load, id]);
+
+  const invited = useRef(false);
+  useEffect(() => {
+    if (invite && album?.canEdit && !invited.current) {
+      invited.current = true;
+      setSheet('people');
+    }
+  }, [invite, album]);
 
   // Back from adding photos: show them. (Not on coming back from the photo
   // viewer: reloading under a photo shrinking back into its tile shook it.)

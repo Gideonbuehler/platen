@@ -301,6 +301,24 @@ page on your server showing the album, with a button to open it in the app and
 a way to join on the web. Someone without an account can create one through
 the link, even with sign-ups turned off. Links work for 30 days.
 
+The albums on your phone show up in Platen by themselves, ready to share (see
+**Phone albums in Platen** below). The camera roll is left out, but a folder's
+⋯ → **Mirror in Platen** under **On this phone** brings in any folder, the
+camera roll included.
+
+On an iPhone, the Albums tab lists your own albums first, then the built-in
+ones (Screenshots, Favorites, Selfies, Videos, Recents…). iOS only lets an app
+list or read albums when it may see **all** photos, so with "Selected photos"
+access the tab shows a card with a button to Settings instead.
+
+On the website (the way in on an iPhone, which has no app yet), an invitation
+link opens a page that shows the album and lets someone create an account or
+sign in and join. On Android it also offers to open the link in the app. The
+album then shows under **Shared with you** in Albums, with who it is from. On
+the web, people in an album can invite others by text (the album's **People**
+button), the owner can take people out, and anyone else can leave. Comments,
+reactions, captions and the Activity feed are in the app only.
+
 A shared album has two tabs. **Photos** is the album; **Activity** is what
 happened in it: photos people added, with the caption they added them with,
 comments, and who joined, with a box to say something. Photos take one
@@ -360,6 +378,10 @@ Platen makes for photos saved from other people's albums.
 - Deleting a mirrored album in Platen, or ⋯ → **Stop mirroring the phone
   album**, stops it for good; Backup → **Phone albums in Platen** turns
   mirroring off, or brings back the stopped ones.
+- Folders shared with the old ⋯ → **Share as a Platen album** carry on as
+  mirrors of the same album. Unlike before, a photo taken out of the folder
+  now leaves the album too, and photos waiting for upload go with backup (or
+  the album's **Back up now**) rather than by themselves.
 
 ### How reliable is background backup, honestly?
 

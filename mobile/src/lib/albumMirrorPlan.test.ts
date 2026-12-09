@@ -68,6 +68,39 @@ describe('which phone albums are mirrored', () => {
   });
 });
 
+describe('albums mirrored on purpose', () => {
+  it('mirrors the camera roll when the person asked for it', () => {
+    const plan = planMirrorSync({
+      phoneAlbums: [phone('1', 'Camera', ['p1'])],
+      links: linksFor('p1'),
+      serverMirrors: [],
+      state: { ...emptyMirrorState('s'), included: ['1'] },
+    });
+    assert.deepEqual(
+      plan.upserts.map((u) => u.sourceId),
+      ['1'],
+    );
+  });
+
+  it('keeps an album that is mirrored already in step, whatever its name now', () => {
+    const state = synced([phone('1', 'Trip', ['p1'])], linksFor('p1'), { '1': 'album-1' });
+    const plan = planMirrorSync({
+      phoneAlbums: [phone('1', 'Camera', ['p1', 'p2'])],
+      links: linksFor('p1', 'p2'),
+      serverMirrors: [{ albumId: 'album-1', sourceId: '1' }],
+      state,
+    });
+    assert.equal(plan.upserts.length, 1);
+  });
+
+  it('forgets one that is gone from the phone', () => {
+    const state = { ...emptyMirrorState('s'), included: ['1'] };
+    const plan = planMirrorSync({ phoneAlbums: [phone('2', 'Other', [])], links: {}, serverMirrors: [], state });
+    const after = applyMirrorResults(state, plan, { made: {}, removed: [] }, 'now');
+    assert.deepEqual(after.included, []);
+  });
+});
+
 describe('what a mirrored album holds', () => {
   it('sends the Platen copies of what is backed up, once each, and counts the rest as pending', () => {
     const plan = planMirrorSync({

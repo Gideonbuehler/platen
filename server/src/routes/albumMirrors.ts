@@ -58,6 +58,11 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
         previousSourceId: z.string().min(1).max(500).optional(),
         /** Make the album even with none of its photos in Platen yet (they wait for backup). */
         allowEmpty: z.boolean().optional(),
+        /**
+         * An album of the person's this phone album already fed (shared by hand
+         * before mirroring existed): it becomes the mirror, whatever its name.
+         */
+        albumId: z.string().uuid().optional(),
       })
       .parse(request.body);
     const { deviceId, sourceId } = body;
@@ -90,15 +95,25 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
       ).map((row) => row.id);
 
       if (!album) {
-        // One album made by hand with this name: that becomes the mirror.
-        const same = await tx<MirrorRow[]>`
-          SELECT id, name, mirror_name FROM albums
-          WHERE owner_id = ${userId} AND mirror_source_id IS NULL
-            AND lower(btrim(name)) = lower(btrim(${body.name}))
-          ORDER BY created_at
-          LIMIT 2
-          FOR UPDATE
-        `;
+        // The album named, else one made by hand with this name: that becomes the mirror.
+        const chosen = body.albumId
+          ? await tx<MirrorRow[]>`
+              SELECT id, name, mirror_name FROM albums
+              WHERE id = ${body.albumId} AND owner_id = ${userId} AND mirror_source_id IS NULL
+              FOR UPDATE
+            `
+          : [];
+        const same =
+          chosen.length > 0
+            ? chosen
+            : await tx<MirrorRow[]>`
+                SELECT id, name, mirror_name FROM albums
+                WHERE owner_id = ${userId} AND mirror_source_id IS NULL
+                  AND lower(btrim(name)) = lower(btrim(${body.name}))
+                ORDER BY created_at
+                LIMIT 2
+                FOR UPDATE
+              `;
         if (same.length === 1) {
           album = same[0]!;
           adopted = true;

@@ -8,7 +8,8 @@
  *  - Every album on the phone is mirrored, except the camera roll (it is the
  *    whole library, which the timeline already is), the albums Platen itself
  *    makes when saving photos from someone's shared album, and the ones the
- *    person stopped.
+ *    person stopped. The person can mirror the camera roll too, on purpose
+ *    (`included`), and an album that is mirrored already stays mirrored.
  *  - A mirrored album holds the Platen copies of its phone photos, so it fills
  *    in as backup sends them. The server only ever takes out photos the
  *    mirror put in: photos added by hand, or by people it is shared with, stay.
@@ -57,12 +58,14 @@ export interface MirrorState {
   mirrors: Record<string, MirrorRecord>;
   /** Phone album ids the person stopped mirroring (or whose album they deleted in Platen). */
   stopped: string[];
+  /** Phone album ids mirrored on purpose even though the rules leave them out (the camera roll). */
+  included?: string[];
   /** ISO time of the last finished sync. */
   lastSync: string | null;
 }
 
 export function emptyMirrorState(scope: string): MirrorState {
-  return { scope, mirrors: {}, stopped: [], lastSync: null };
+  return { scope, mirrors: {}, stopped: [], included: [], lastSync: null };
 }
 
 export interface MirrorUpsert {
@@ -140,6 +143,7 @@ export function planMirrorSync(input: {
   const { phoneAlbums, links, serverMirrors, state } = input;
   const excluded = new Set([...(input.excludedTitles ?? [])].map(normalizeTitle));
   const stopped = new Set(state.stopped);
+  const included = new Set(state.included ?? []);
   const onServer = new Set(serverMirrors.map((mirror) => mirror.sourceId));
   const onPhone = new Set(phoneAlbums.map((album) => album.id));
 
@@ -155,8 +159,9 @@ export function planMirrorSync(input: {
     (album) =>
       !stopped.has(album.id) &&
       !stopping.has(album.id) &&
-      !isCameraRoll(album.title) &&
-      !excluded.has(normalizeTitle(album.title)),
+      (included.has(album.id) ||
+        onServer.has(album.id) ||
+        (!isCameraRoll(album.title) && !excluded.has(normalizeTitle(album.title)))),
   );
 
   // Gone from the phone, with a Platen album: a rename if a new album has its photos.
@@ -221,8 +226,8 @@ export function planMirrorSync(input: {
   for (const sourceId of Object.keys(state.mirrors)) {
     if (!onPhone.has(sourceId) && !onServer.has(sourceId) && !renameSources.has(sourceId)) plan.forget.push(sourceId);
   }
-  for (const sourceId of state.stopped) {
-    if (!onPhone.has(sourceId)) plan.forget.push(sourceId);
+  for (const sourceId of new Set([...state.stopped, ...included])) {
+    if (!onPhone.has(sourceId) && !plan.forget.includes(sourceId)) plan.forget.push(sourceId);
   }
   return plan;
 }
@@ -239,15 +244,18 @@ export function applyMirrorResults(
 ): MirrorState {
   const mirrors = { ...state.mirrors };
   const stopped = new Set(state.stopped);
+  const included = new Set(state.included ?? []);
 
   for (const sourceId of plan.stop) {
     delete mirrors[sourceId];
     stopped.add(sourceId);
+    included.delete(sourceId);
   }
   for (const sourceId of results.removed) delete mirrors[sourceId];
   for (const sourceId of plan.forget) {
     delete mirrors[sourceId];
     stopped.delete(sourceId);
+    included.delete(sourceId);
   }
   for (const upsert of plan.upserts) {
     if (!(upsert.sourceId in results.made)) continue; // failed: try again next time
@@ -259,7 +267,7 @@ export function applyMirrorResults(
       phoneIds: upsert.phoneIds,
     };
   }
-  return { scope: state.scope, mirrors, stopped: [...stopped], lastSync: at };
+  return { scope: state.scope, mirrors, stopped: [...stopped], included: [...included], lastSync: at };
 }
 
 /** Phone photos of a mirrored album that are not in Platen yet. */

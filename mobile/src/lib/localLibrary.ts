@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as MediaLibrary from 'expo-media-library';
+import { Platform } from 'react-native';
 import type { Asset } from '../types';
+import { orderFolders } from './folderOrder';
 import type { LocalItem } from './gallery';
 import { phoneCaptureTime } from './captureTime';
 
@@ -17,6 +19,20 @@ export async function canReadLibrary(ask: boolean): Promise<boolean> {
   if (!ask || !current.canAskAgain) return false;
   const requested = await MediaLibrary.requestPermissionsAsync();
   return requested.granted || requested.accessPrivileges === 'limited';
+}
+
+/**
+ * iPhone only: with "Selected photos" access, iOS refuses to list the albums or
+ * to read what is in one, so the gallery's folders (and sharing them) need
+ * access to all photos. Android hands over what was picked, albums included.
+ */
+export async function foldersNeedFullAccess(): Promise<boolean> {
+  if (Platform.OS !== 'ios') return false;
+  try {
+    return (await MediaLibrary.getPermissionsAsync()).accessPrivileges === 'limited';
+  } catch {
+    return false;
+  }
 }
 
 function toLocalItem(asset: MediaLibrary.Asset): LocalItem {
@@ -97,14 +113,16 @@ export interface PhoneFolder {
   count: number;
   /** Its newest photo. */
   coverUri: string | null;
+  /** One of an iPhone's built-in albums (Recents, Favorites…), not one the person made. */
+  smart: boolean;
 }
 
-/** Folders people look for first; the rest follow, biggest first. */
-const FOLDER_ORDER = ['camera', 'screenshots', 'download', 'downloads'];
-
 export async function readPhoneFolders(): Promise<PhoneFolder[]> {
-  if (!(await canReadLibrary(false))) return [];
-  const albums = await MediaLibrary.getAlbumsAsync();
+  if (!(await canReadLibrary(false)) || (await foldersNeedFullAccess())) return [];
+  // An iPhone lists only the albums people made unless asked for the built-in
+  // ones too (Screenshots, Favorites, Selfies, Videos…), where Android's
+  // folders (Camera, Screenshots…) already come with everything.
+  const albums = await MediaLibrary.getAlbumsAsync({ includeSmartAlbums: Platform.OS === 'ios' });
   const folders = await Promise.all(
     albums
       .filter((album) => album.assetCount > 0)
@@ -115,16 +133,16 @@ export async function readPhoneFolders(): Promise<PhoneFolder[]> {
           mediaType: [MediaLibrary.MediaType.photo, MediaLibrary.MediaType.video],
           sortBy: [[MediaLibrary.SortBy.creationTime, false]],
         });
-        return { id: album.id, title: album.title, count: album.assetCount, coverUri: page.assets[0]?.uri ?? null };
+        return {
+          id: album.id,
+          title: album.title,
+          count: album.assetCount,
+          coverUri: page.assets[0]?.uri ?? null,
+          smart: album.type === 'smartAlbum',
+        };
       }),
   );
-  const rank = (folder: PhoneFolder) => {
-    const at = FOLDER_ORDER.indexOf(folder.title.toLowerCase());
-    return at < 0 ? FOLDER_ORDER.length : at;
-  };
-  return folders
-    .filter((folder) => folder.coverUri !== null)
-    .sort((a, b) => rank(a) - rank(b) || b.count - a.count);
+  return orderFolders(folders.filter((folder) => folder.coverUri !== null));
 }
 
 // --- the server timeline, saved for offline ---------------------------------

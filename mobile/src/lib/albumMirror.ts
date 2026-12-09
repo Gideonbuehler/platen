@@ -30,6 +30,12 @@ const KEYS = {
   /** Off by choice only: on unless turned off. */
   enabled: 'platen.mirror.enabled',
   state: 'platen.mirror.state',
+  /**
+   * Folders shared by hand with the "Share as a Platen album" this replaced:
+   * folder id → { albumId, name }. Each becomes a mirror of the same album
+   * on the next sync, and leaves this list.
+   */
+  legacyFolders: 'platen.folderAlbums',
 } as const;
 /** session.tsx keeps the signed-in user here. */
 const USER_KEY = 'platen.session.user';
@@ -73,15 +79,34 @@ async function writeState(state: MirrorState): Promise<void> {
   }
 }
 
-/** Every album on the phone, with what is in it (not for the camera roll, which is never mirrored). */
-async function readPhoneAlbums(): Promise<PhoneAlbum[]> {
+async function readLegacyFolders(): Promise<Record<string, { albumId: string }>> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.legacyFolders);
+    return raw ? (JSON.parse(raw) as Record<string, { albumId: string }>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function dropLegacyFolders(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const legacy = await readLegacyFolders();
+  for (const id of ids) delete legacy[id];
+  await AsyncStorage.setItem(KEYS.legacyFolders, JSON.stringify(legacy)).catch(() => {});
+}
+
+/**
+ * Every album on the phone, with what is in it. The camera roll's photos are
+ * read only when it is mirrored (`listAnyway`): it is the whole library.
+ */
+async function readPhoneAlbums(listAnyway: ReadonlySet<string>): Promise<PhoneAlbum[]> {
   // iOS: the person's own albums, not "Recents", "Favourites" and the other
   // smart albums. Android: the folders (Camera, Screenshots, WhatsApp…).
   const albums = await MediaLibrary.getAlbumsAsync();
   const result: PhoneAlbum[] = [];
   for (const album of albums) {
     const phoneIds: string[] = [];
-    if (album.assetCount > 0 && !isCameraRoll(album.title)) {
+    if (album.assetCount > 0 && (!isCameraRoll(album.title) || listAnyway.has(album.id))) {
       let after: string | undefined;
       let hasNextPage = true;
       while (hasNextPage) {
@@ -129,19 +154,41 @@ async function sync({ minIntervalMs }: { minIntervalMs?: number }): Promise<numb
   let state = await readState(who.scope);
   if (minIntervalMs && state.lastSync && Date.now() - Date.parse(state.lastSync) < minIntervalMs) return 0;
 
-  const [phoneAlbums, deviceId, { links }, albums] = await Promise.all([
-    readPhoneAlbums(),
+  const [deviceId, { links }, albums, legacy] = await Promise.all([
     getDeviceId(),
     getGalleryLinks(),
     api.albums(),
+    readLegacyFolders(),
   ]);
+  const serverMirrors = albums
+    .filter((album) => album.ownerId === who.userId && album.mirror?.deviceId === deviceId)
+    .map((album) => ({ albumId: album.id, sourceId: album.mirror!.sourceId }));
+
+  // Folders shared by hand before: mirrored from now on, into the same album
+  // (still there, and still the person's), whatever the rules would say.
+  const adopt: Record<string, string> = {};
+  const owned = new Set(albums.filter((album) => album.ownerId === who.userId).map((album) => album.id));
+  const goneLegacy: string[] = [];
+  for (const [folderId, link] of Object.entries(legacy)) {
+    if (!owned.has(link.albumId) || state.stopped.includes(folderId)) goneLegacy.push(folderId);
+    else adopt[folderId] = link.albumId;
+  }
+  await dropLegacyFolders(goneLegacy);
+  if (Object.keys(adopt).length > 0) {
+    state = { ...state, included: [...new Set([...(state.included ?? []), ...Object.keys(adopt)])] };
+  }
+
+  const phoneAlbums = await readPhoneAlbums(
+    new Set([...(state.included ?? []), ...serverMirrors.map((mirror) => mirror.sourceId)]),
+  );
+  const onPhone = new Set(phoneAlbums.map((album) => album.id));
+  // A folder deleted from the phone since: its album stays, as an ordinary one.
+  await dropLegacyFolders(Object.keys(adopt).filter((id) => !onPhone.has(id) && phoneAlbums.length > 0));
 
   const plan = planMirrorSync({
     phoneAlbums,
     links,
-    serverMirrors: albums
-      .filter((album) => album.ownerId === who.userId && album.mirror?.deviceId === deviceId)
-      .map((album) => ({ albumId: album.id, sourceId: album.mirror!.sourceId })),
+    serverMirrors,
     state,
     // The phone albums Platen makes for photos saved from other people's albums.
     excludedTitles: albums.filter((album) => album.ownerId !== who.userId).map((album) => phoneFolderName(album.name)),
@@ -173,9 +220,11 @@ async function sync({ minIntervalMs }: { minIntervalMs?: number }): Promise<numb
         name: upsert.name,
         assetIds: upsert.assetIds,
         ...(upsert.previousSourceId ? { previousSourceId: upsert.previousSourceId } : {}),
-        allowEmpty: upsert.allowEmpty,
+        ...(adopt[upsert.sourceId] ? { albumId: adopt[upsert.sourceId] } : {}),
+        allowEmpty: upsert.allowEmpty || adopt[upsert.sourceId] !== undefined,
       });
       made[upsert.sourceId] = result.album?.id ?? null;
+      if (adopt[upsert.sourceId] && result.album) await dropLegacyFolders([upsert.sourceId]);
       if (result.created || result.adopted || result.added > 0 || result.removed > 0) changed++;
     } catch {
       // Next time: left out of `made`, so it is sent again.
@@ -198,6 +247,50 @@ export async function stopMirroring(sourceId: string): Promise<void> {
   delete state.mirrors[sourceId];
   if (!state.stopped.includes(sourceId)) state.stopped.push(sourceId);
   await writeState(state);
+}
+
+/**
+ * Mirrors one phone album, now: the camera roll (left out unless asked for),
+ * or one that was stopped. Resolves with its Platen album, if one was made.
+ */
+export async function mirrorFolder(sourceId: string): Promise<string | null> {
+  const who = await readScope();
+  if (!who) return null;
+  const state = await readState(who.scope);
+  await writeState({
+    ...state,
+    stopped: state.stopped.filter((id) => id !== sourceId),
+    included: [...new Set([...(state.included ?? []), sourceId])],
+    lastSync: null,
+  });
+  await syncPhoneAlbums();
+  let record = (await readState(who.scope)).mirrors[sourceId];
+  // A sync already running when this was asked started without it: once more.
+  if (!record) {
+    await syncPhoneAlbums();
+    record = (await readState(who.scope)).mirrors[sourceId];
+  }
+  return record?.albumId ?? null;
+}
+
+/** For a phone folder's screen: its Platen album if it is mirrored, and whether the person stopped it. */
+export async function folderMirror(sourceId: string): Promise<{ albumId: string | null; stopped: boolean }> {
+  const who = await readScope();
+  if (!who) return { albumId: null, stopped: false };
+  const state = await readState(who.scope);
+  return { albumId: state.mirrors[sourceId]?.albumId ?? null, stopped: state.stopped.includes(sourceId) };
+}
+
+/** Phone albums that have a Platen album: the Albums tab shows them there, not under On this phone. */
+export async function mirroredFolderIds(): Promise<Set<string>> {
+  const who = await readScope();
+  if (!who || !(await isMirroringOn())) return new Set();
+  const state = await readState(who.scope);
+  return new Set(
+    Object.entries(state.mirrors)
+      .filter(([, record]) => record.albumId !== null)
+      .map(([id]) => id),
+  );
 }
 
 /** Mirrors again every phone album that was stopped, from the next sync. */

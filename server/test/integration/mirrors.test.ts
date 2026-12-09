@@ -154,6 +154,45 @@ describe('mirroring and albums made by hand', () => {
   });
 });
 
+describe('a folder shared by hand before mirroring existed', () => {
+  it('becomes the mirror of the album it fed, whatever that album is called now', async () => {
+    const mine = await photo();
+    const made = await h.app.inject({
+      method: 'POST',
+      url: '/api/albums',
+      headers: bearer(owner.token),
+      payload: { name: 'Our garden', assetIds: [mine] },
+    });
+    const albumId = (made.json() as Album).id;
+    const result = (
+      await mirror(owner.token, { sourceId: 'bucket-garden', name: 'Garden', assetIds: [mine], albumId })
+    ).json() as AlbumMirrorResult;
+    assert.equal(result.adopted, true);
+    assert.equal(result.album!.id, albumId);
+    assert.equal(result.album!.name, 'Our garden');
+  });
+
+  it('does not take someone else’s album', async () => {
+    const theirs = await h.app.inject({
+      method: 'POST',
+      url: '/api/albums',
+      headers: bearer(friend.token),
+      payload: { name: 'Not yours' },
+    });
+    const result = (
+      await mirror(owner.token, {
+        sourceId: 'bucket-theirs',
+        name: 'Elsewhere',
+        assetIds: [],
+        albumId: (theirs.json() as Album).id,
+        allowEmpty: true,
+      })
+    ).json() as AlbumMirrorResult;
+    assert.notEqual(result.album!.id, (theirs.json() as Album).id);
+    assert.equal(result.created, true);
+  });
+});
+
 describe('a phone album with nothing in Platen yet', () => {
   it('makes no album from photos that are not the person’s own', async () => {
     const theirs = await photo(friend.token);

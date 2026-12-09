@@ -216,3 +216,45 @@
   font-size: var(--text-xs);
   color: var(--text-secondary);
 }
+
+.albums-section-title {
+  margin: var(--space-5) 0 var(--space-3);
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.albums-section-title:first-of-type {
+  margin-top: 0;
+}
+
+.album-from {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.album-share-hint {
+  margin-top: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.album-share-remove {
+  margin-left: var(--space-2);
+  padding: 0 2px;
+  color: var(--text-tertiary);
+  font-size: 1.1em;
+  line-height: 1;
+}
+
+.album-share-remove:hover {
+  color: var(--danger);
+}
+
+.album-leave {
+  margin-top: var(--space-3);
+  color: var(--danger);
+}
