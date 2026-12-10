@@ -75,6 +75,23 @@ export async function queueMissingThumbHashes(): Promise<number> {
   return enqueueMany('thumbhash', missing.map((row) => row.id));
 }
 
+/**
+ * Videos with a thumbnail but no scrubbing previews yet, from before the
+ * server made them. One whose storyboard failed keeps its failed job, which
+ * holds its key, so it is not tried again on every start.
+ */
+export async function queueMissingStoryboards(): Promise<number> {
+  const missing = await sql<{ id: string }[]>`
+    SELECT id FROM assets
+    WHERE deleted_at IS NULL
+      AND type = 'video'
+      AND thumb_status = 'ready'
+      AND duration_ms > 0
+      AND storyboard IS NULL
+  `;
+  return enqueueMany('storyboard', missing.map((row) => row.id));
+}
+
 /** At startup: catch up whichever features are on, and repair dates. */
 export async function backfillEnabledFeatures(log: (message: string) => void): Promise<void> {
   const redated = await queueImplausibleDates();
@@ -85,6 +102,8 @@ export async function backfillEnabledFeatures(log: (message: string) => void): P
   if (uncoloured > 0) log(`Queued ${uncoloured} photo(s) to find their main colour.`);
   const unhashed = await queueMissingThumbHashes();
   if (unhashed > 0) log(`Queued ${unhashed} photo(s) for blurred previews.`);
+  const unboarded = await queueMissingStoryboards();
+  if (unboarded > 0) log(`Queued ${unboarded} video(s) for scrubbing previews.`);
   if (config.ENABLE_ML) {
     const queued = await queueMissingEmbeddings();
     if (queued > 0) log(`Queued ${queued} photo(s) for the search index.`);

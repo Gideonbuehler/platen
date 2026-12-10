@@ -162,7 +162,7 @@ export async function setCached(key: string, value: Buffer): Promise<void> {
 export async function invalidateAsset(assetId: string): Promise<void> {
   if (!isCacheConfigured() || !client || !healthy) return;
   try {
-    await client.del(thumbKey(assetId), previewKey(assetId));
+    await client.del(thumbKey(assetId), previewKey(assetId), storyboardKey(assetId));
   } catch {
     // A stale entry expires on its own; failing here must not fail the job.
   }
@@ -170,6 +170,7 @@ export async function invalidateAsset(assetId: string): Promise<void> {
 
 export const thumbKey = (assetId: string) => `platen:thumb:${assetId}`;
 export const previewKey = (assetId: string) => `platen:preview:${assetId}`;
+export const storyboardKey = (assetId: string) => `platen:storyboard:${assetId}`;
 
 export async function closeCache(): Promise<void> {
   if (!client) return;

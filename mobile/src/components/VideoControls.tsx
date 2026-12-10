@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
+import type { ImageSource } from 'expo-image';
 import type { VideoPlayer } from 'expo-video';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { PressableScale } from './PressableScale';
+import { StoryboardFrame } from './StoryboardFrame';
+import type { VideoStoryboard } from '../types';
 import { haptic } from '../lib/nativeMedia';
 import { dark, fontSize, radius, spacing } from '../lib/theme';
 import {
@@ -20,6 +23,7 @@ import {
   stepFrame,
   tickKind,
 } from '../lib/frameStep';
+import { fitFrame, frameOfHeight, previewLeft, storyboardFrameAt, stripSlots } from '../lib/storyboard';
 
 /** How tall the controls are, for laying out what goes above them. */
 export const VIDEO_CONTROLS_HEIGHT = 92;
@@ -31,6 +35,14 @@ const HOLD_MS = 380;
 const REPEAT_MS = 110;
 /** At most one haptic tick this often while dragging through frames. */
 const TICK_MS = 35;
+/** The scrubbing preview's frame fits inside a square this many points across. */
+const PREVIEW_EDGE = 144;
+/** Its card's edge around the frame, and the gap down to the controls. */
+const PREVIEW_PAD = 3;
+const PREVIEW_BORDER = StyleSheet.hairlineWidth * 2;
+const PREVIEW_GAP = spacing.sm;
+/** Space between storyboard frames along the frame strip, so they are seen to move. */
+const SLOT_GAP = 2;
 
 /**
  * The viewer's controls for the video being looked at, over the bottom of it:
@@ -43,16 +55,26 @@ const TICK_MS = 35;
  * `onActivity` hears of every touch: `held` while a finger stays on the seek
  * bar, the strip or an arrow, then false as it lifts (and for a tap), so the
  * viewer keeps the controls up while they are in use.
+ *
+ * With the server's `storyboard` of the video, dragging the seek bar shows
+ * the frame for that time in a small card above the finger, and the frame
+ * strip shows frames instead of marks. Without one (a video only on the phone,
+ * or not processed yet), the bar and strip work as before.
  */
 export function VideoControls({
   player,
   width,
   onActivity,
+  storyboard,
+  storyboardSource,
   accent = dark.accent,
 }: {
   player: VideoPlayer;
   width: number;
   onActivity?: (held: boolean) => void;
+  storyboard?: VideoStoryboard | null;
+  /** The storyboard image; the same object for as long as it is the same image. */
+  storyboardSource?: ImageSource;
   /** The seek bar's fill and the strip's marker: the viewer's ambient accent (lib/ambient). */
   accent?: string;
 }) {
@@ -63,6 +85,11 @@ export function VideoControls({
   const [scrubbing, setScrubbing] = useState(false);
   const [trackWidth, setTrackWidth] = useState(0);
   const [stripWidth, setStripWidth] = useState(0);
+  // Where the seek bar starts across the card, for putting the preview over the thumb.
+  const [rowX, setRowX] = useState(0);
+  const [trackX, setTrackX] = useState(0);
+  // The storyboard image has loaded (it loads, hidden, as soon as the controls show).
+  const [spriteReady, setSpriteReady] = useState(false);
 
   // Where the last seek went, and until when the player's own reports of
   // where it is are behind it and ignored. Quick steps go on from here.
@@ -196,119 +223,175 @@ export function VideoControls({
   }
   const thumb = scrubbing ? 18 : 14;
 
+  const board = storyboard && storyboardSource && storyboard.frameCount > 0 ? storyboard : null;
+  const preview = board ? fitFrame(board, PREVIEW_EDGE, PREVIEW_EDGE) : null;
+  const previewWidth = preview ? PixelRatio.roundToNearestPixel(preview.width) + (PREVIEW_PAD + PREVIEW_BORDER) * 2 : 0;
+  const thumbX = rowX + trackX + progress * trackWidth;
+  const slot = board && spriteReady ? frameOfHeight(board, STRIP_HEIGHT) : null;
+  const slots = board && slot ? stripSlots(time, duration, stripWidth, slot.width + SLOT_GAP, board) : [];
+
   return (
-    <View style={[styles.card, { width }]}>
-      {Platform.OS === 'ios' ? (
-        <BlurView style={StyleSheet.absoluteFill} intensity={40} tint="dark" />
-      ) : (
-        // Android's blur is still experimental: a deeper tint and a light top edge instead.
-        <View style={[StyleSheet.absoluteFill, styles.sheen]} />
+    <View style={{ width }}>
+      {board && preview && storyboardSource && (
+        // Always there once the controls are, so the image is loaded before
+        // the first drag; seen only while the seek bar is held.
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[
+            styles.preview,
+            {
+              left: previewLeft(thumbX, previewWidth, width),
+              bottom: VIDEO_CONTROLS_HEIGHT + PREVIEW_GAP,
+              opacity: scrubbing && spriteReady ? 1 : 0,
+            },
+          ]}
+        >
+          <StoryboardFrame
+            board={board}
+            source={storyboardSource}
+            frame={storyboardFrameAt(time, board)}
+            width={PixelRatio.roundToNearestPixel(preview.width)}
+            height={PixelRatio.roundToNearestPixel(preview.height)}
+            scale={preview.scale}
+            style={styles.previewFrame}
+            onLoad={() => setSpriteReady(true)}
+            onError={() => setSpriteReady(false)}
+          />
+          <Text style={styles.previewTime}>{formatClock(time)}</Text>
+        </View>
       )}
-      <View style={[StyleSheet.absoluteFill, styles.tint]} />
+      <View style={[styles.card, { width }]}>
+        {Platform.OS === 'ios' ? (
+          <BlurView style={StyleSheet.absoluteFill} intensity={40} tint="dark" />
+        ) : (
+          // Android's blur is still experimental: a deeper tint and a light top edge instead.
+          <View style={[StyleSheet.absoluteFill, styles.sheen]} />
+        )}
+        <View style={[StyleSheet.absoluteFill, styles.tint]} />
 
-      <View style={styles.row}>
-        <PressableScale
-          style={styles.play}
-          scaleTo={0.88}
-          onPress={togglePlay}
-          accessibilityRole="button"
-          accessibilityLabel={playing ? 'Pause' : 'Play'}
-        >
-          <Ionicons name={playing ? 'pause' : 'play'} size={20} color="#fff" style={playing ? undefined : styles.playNudge} />
-        </PressableScale>
-        <Text style={[styles.time, styles.timeNow]}>{formatFrameTime(time)}</Text>
-        <GestureDetector gesture={seekBar}>
-          <View
-            style={styles.seekArea}
-            onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
-            accessible
-            accessibilityRole="adjustable"
-            accessibilityLabel="Position"
-            accessibilityValue={{ text: `${formatClock(time)} of ${formatClock(duration)}` }}
-            accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-            onAccessibilityAction={(event) =>
-              seek(Math.max(0, Math.min(player.duration, position() + (event.nativeEvent.actionName === 'increment' ? 5 : -5))))
-            }
+        <View style={styles.row} onLayout={(event) => setRowX(event.nativeEvent.layout.x)}>
+          <PressableScale
+            style={styles.play}
+            scaleTo={0.88}
+            onPress={togglePlay}
+            accessibilityRole="button"
+            accessibilityLabel={playing ? 'Pause' : 'Play'}
           >
-            <View style={[styles.track, scrubbing && styles.trackScrubbing]}>
-              <View style={[styles.trackFill, { width: `${progress * 100}%`, backgroundColor: accent }]} />
-            </View>
+            <Ionicons name={playing ? 'pause' : 'play'} size={20} color="#fff" style={playing ? undefined : styles.playNudge} />
+          </PressableScale>
+          <Text style={[styles.time, styles.timeNow]}>{formatFrameTime(time)}</Text>
+          <GestureDetector gesture={seekBar}>
             <View
-              pointerEvents="none"
-              style={[
-                styles.thumb,
-                { width: thumb, height: thumb, borderRadius: thumb / 2, top: (ROW_HEIGHT - thumb) / 2, left: progress * trackWidth - thumb / 2 },
-              ]}
-            />
-          </View>
-        </GestureDetector>
-        <Text style={[styles.time, styles.timeTotal]}>{formatClock(duration)}</Text>
-        <PressableScale
-          style={styles.iconButton}
-          scaleTo={0.85}
-          hitSlop={6}
-          onPress={() => {
-            onActivity?.(false);
-            haptic('tap');
-            player.muted = !player.muted;
-            setMuted(player.muted);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={muted ? 'Turn sound on' : 'Mute'}
-        >
-          <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={18} color="rgba(255,255,255,0.85)" />
-        </PressableScale>
-      </View>
-
-      <View style={styles.row}>
-        <PressableScale
-          style={styles.stepButton}
-          scaleTo={0.85}
-          hitSlop={6}
-          onPressIn={() => holdStep(-1)}
-          onPressOut={releaseStep}
-          accessibilityRole="button"
-          accessibilityLabel="Back one frame"
-          accessibilityActions={[{ name: 'activate' }]}
-          onAccessibilityAction={() => step(-1)}
-        >
-          <Ionicons name="caret-back" size={16} color="#fff" />
-        </PressableScale>
-        <GestureDetector gesture={strip}>
-          <View
-            style={styles.strip}
-            onLayout={(event) => setStripWidth(event.nativeEvent.layout.width)}
-            accessible
-            accessibilityRole="adjustable"
-            accessibilityLabel="Frames"
-            accessibilityHint="Drag left or right to move a frame at a time"
-            accessibilityValue={{ text: formatFrameTime(time) }}
-            accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-            onAccessibilityAction={(event) => step(event.nativeEvent.actionName === 'increment' ? 1 : -1)}
-          >
-            {ticks.map(({ offset, kind }) => (
+              style={styles.seekArea}
+              onLayout={(event) => {
+                setTrackX(event.nativeEvent.layout.x);
+                setTrackWidth(event.nativeEvent.layout.width);
+              }}
+              accessible
+              accessibilityRole="adjustable"
+              accessibilityLabel="Position"
+              accessibilityValue={{ text: `${formatClock(time)} of ${formatClock(duration)}` }}
+              accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+              onAccessibilityAction={(event) =>
+                seek(Math.max(0, Math.min(player.duration, position() + (event.nativeEvent.actionName === 'increment' ? 5 : -5))))
+              }
+            >
+              <View style={[styles.track, scrubbing && styles.trackScrubbing]}>
+                <View style={[styles.trackFill, { width: `${progress * 100}%`, backgroundColor: accent }]} />
+              </View>
               <View
-                key={offset}
                 pointerEvents="none"
-                style={[styles.tick, tickStyles[kind], { left: stripWidth / 2 + offset * PX_PER_FRAME - 1 }]}
+                style={[
+                  styles.thumb,
+                  { width: thumb, height: thumb, borderRadius: thumb / 2, top: (ROW_HEIGHT - thumb) / 2, left: progress * trackWidth - thumb / 2 },
+                ]}
               />
-            ))}
-            <View pointerEvents="none" style={[styles.marker, { left: stripWidth / 2 - 1.5, backgroundColor: accent }]} />
-          </View>
-        </GestureDetector>
-        <PressableScale
-          style={styles.stepButton}
-          scaleTo={0.85}
-          hitSlop={6}
-          onPressIn={() => holdStep(1)}
-          onPressOut={releaseStep}
-          accessibilityRole="button"
-          accessibilityLabel="Forward one frame"
-          accessibilityActions={[{ name: 'activate' }]}
-          onAccessibilityAction={() => step(1)}
-        >
-          <Ionicons name="caret-forward" size={16} color="#fff" />
-        </PressableScale>
+            </View>
+          </GestureDetector>
+          <Text style={[styles.time, styles.timeTotal]}>{formatClock(duration)}</Text>
+          <PressableScale
+            style={styles.iconButton}
+            scaleTo={0.85}
+            hitSlop={6}
+            onPress={() => {
+              onActivity?.(false);
+              haptic('tap');
+              player.muted = !player.muted;
+              setMuted(player.muted);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={muted ? 'Turn sound on' : 'Mute'}
+          >
+            <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={18} color="rgba(255,255,255,0.85)" />
+          </PressableScale>
+        </View>
+
+        <View style={styles.row}>
+          <PressableScale
+            style={styles.stepButton}
+            scaleTo={0.85}
+            hitSlop={6}
+            onPressIn={() => holdStep(-1)}
+            onPressOut={releaseStep}
+            accessibilityRole="button"
+            accessibilityLabel="Back one frame"
+            accessibilityActions={[{ name: 'activate' }]}
+            onAccessibilityAction={() => step(-1)}
+          >
+            <Ionicons name="caret-back" size={16} color="#fff" />
+          </PressableScale>
+          <GestureDetector gesture={strip}>
+            <View
+              style={styles.strip}
+              onLayout={(event) => setStripWidth(event.nativeEvent.layout.width)}
+              accessible
+              accessibilityRole="adjustable"
+              accessibilityLabel="Frames"
+              accessibilityHint="Drag left or right to move a frame at a time"
+              accessibilityValue={{ text: formatFrameTime(time) }}
+              accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+              onAccessibilityAction={(event) => step(event.nativeEvent.actionName === 'increment' ? 1 : -1)}
+            >
+              {board && slot && storyboardSource
+                ? // The video itself, as film: frames from the storyboard, moving with the finger.
+                  slots.map(({ key, left, width: room, frame: at }) => (
+                    <StoryboardFrame
+                      key={key}
+                      board={board}
+                      source={storyboardSource}
+                      frame={at}
+                      width={Math.max(0, Math.min(slot.width, room - SLOT_GAP))}
+                      height={STRIP_HEIGHT}
+                      scale={slot.scale}
+                      style={[styles.slot, { left: left + SLOT_GAP / 2 }]}
+                    />
+                  ))
+                : ticks.map(({ offset, kind }) => (
+                    <View
+                      key={offset}
+                      pointerEvents="none"
+                      style={[styles.tick, tickStyles[kind], { left: stripWidth / 2 + offset * PX_PER_FRAME - 1 }]}
+                    />
+                  ))}
+              <View pointerEvents="none" style={[styles.marker, slot && styles.markerOnFrames, { left: stripWidth / 2 - 1.5, backgroundColor: accent }]} />
+            </View>
+          </GestureDetector>
+          <PressableScale
+            style={styles.stepButton}
+            scaleTo={0.85}
+            hitSlop={6}
+            onPressIn={() => holdStep(1)}
+            onPressOut={releaseStep}
+            accessibilityRole="button"
+            accessibilityLabel="Forward one frame"
+            accessibilityActions={[{ name: 'activate' }]}
+            onAccessibilityAction={() => step(1)}
+          >
+            <Ionicons name="caret-forward" size={16} color="#fff" />
+          </PressableScale>
+        </View>
       </View>
     </View>
   );
@@ -373,6 +456,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.06)',
   },
   tick: { position: 'absolute', width: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.35)' },
+  slot: { position: 'absolute', top: 0, borderRadius: 2, opacity: 0.9 },
   marker: {
     position: 'absolute',
     top: 0,
@@ -380,6 +464,35 @@ const styles = StyleSheet.create({
     width: 3,
     borderRadius: 1.5,
     backgroundColor: dark.accent,
+  },
+  // Over pictures the marker needs an edge to stand out from them.
+  markerOnFrames: {
+    width: 3,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(0,0,0,0.5)',
+  },
+  preview: {
+    position: 'absolute',
+    padding: PREVIEW_PAD,
+    alignItems: 'center',
+    borderRadius: radius.md,
+    backgroundColor: 'rgba(16,16,20,0.92)',
+    borderWidth: PREVIEW_BORDER,
+    borderColor: 'rgba(255,255,255,0.18)',
+    shadowColor: '#000',
+    shadowOpacity: 0.4,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 10,
+  },
+  previewFrame: { borderRadius: radius.md - PREVIEW_PAD, backgroundColor: '#000' },
+  previewTime: {
+    marginTop: 3,
+    marginBottom: 1,
+    color: '#fff',
+    fontSize: fontSize.xs,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
 });
 

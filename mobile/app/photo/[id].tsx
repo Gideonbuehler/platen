@@ -448,6 +448,14 @@ export default function PhotoScreen() {
 
   const asset = assets[index];
 
+  // The video's scrubbing previews, when the server has made them. Kept as
+  // one source object so the controls never see a new image to load.
+  const storyboardUri =
+    asset?.storyboard && !isLocalOnly(asset) ? mediaSource(auth, `/assets/${asset.id}/storyboard`, asset.updatedAt) : undefined;
+  const storyboardKey = storyboardUri?.uri;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const storyboardSource = useMemo(() => storyboardUri, [storyboardKey]);
+
   // --- stacks: lookalikes the grid showed as one photo -----------------------
   // The viewer pages through a stack's photos one after another. A strip of
   // them along the bottom shows the whole stack and jumps to any of it; the
@@ -1339,6 +1347,8 @@ export default function PhotoScreen() {
             width={Math.min(width - spacing.md * 2, ACTION_BAR_MAX_WIDTH)}
             onActivity={onControlsActivity}
             accent={look.accent}
+            storyboard={asset.storyboard ?? null}
+            storyboardSource={storyboardSource}
           />
         </Animated.View>
       )}
