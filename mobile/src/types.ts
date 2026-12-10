@@ -77,6 +77,12 @@ export interface Asset {
   thumbStatus: DerivativeStatus;
   checksum: string;
   exif: AssetExif | null;
+  /**
+   * A video's scrubbing previews, at `/assets/:id/storyboard`. Not there for
+   * stills, videos only on this phone, ones the server has not made one for
+   * yet, or from a server too old to make them.
+   */
+  storyboard?: VideoStoryboard | null;
   createdAt: string;
   updatedAt: string;
   /**
@@ -86,6 +92,20 @@ export interface Asset {
   local?: LocalCopy;
   /** Only on a group's photos: how many of the group's people it shows. */
   groupPeople?: number;
+}
+
+/**
+ * How a storyboard image is laid out: `frameCount` frames in rows of
+ * `columns` from the top left, each `frameWidth` × `frameHeight` pixels.
+ * Frame i stands for the video from `i * intervalMs` to `(i + 1) * intervalMs`.
+ */
+export interface VideoStoryboard {
+  columns: number;
+  rows: number;
+  frameCount: number;
+  frameWidth: number;
+  frameHeight: number;
+  intervalMs: number;
 }
 
 export interface LocalCopy {

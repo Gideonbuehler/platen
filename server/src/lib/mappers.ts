@@ -1,4 +1,4 @@
-import type { Asset, AssetExif } from '@platen/shared';
+import type { Asset, AssetExif, VideoStoryboard } from '@platen/shared';
 
 /** Shape returned by the asset SELECTs across the route layer. */
 export interface AssetRow {
@@ -18,6 +18,8 @@ export interface AssetRow {
   deleted_at: Date | null;
   thumb_status: 'pending' | 'ready' | 'failed';
   checksum: Buffer | Uint8Array;
+  /** jsonb, parsed by the driver; absent from queries that list their own columns. */
+  storyboard?: VideoStoryboard | null;
   created_at: Date;
   updated_at: Date;
   /** Internal only — never surfaced in the DTO. */
@@ -54,7 +56,7 @@ export function assetColumns(prefix = ''): string {
   return [
     'id', 'owner_id', 'type', 'original_filename', 'mime_type', 'file_size',
     'width', 'height', 'duration_ms', 'taken_at', 'taken_at_offset',
-    'is_favorite', 'is_archived', 'deleted_at', 'thumb_status', 'checksum',
+    'is_favorite', 'is_archived', 'deleted_at', 'thumb_status', 'checksum', 'storyboard',
     'storage_path', 'library_id', 'created_at', 'updated_at',
   ]
     .map((c) => `${p}${c}`)
@@ -110,6 +112,7 @@ export function toAssetDto(row: AssetRow): Asset {
     thumbStatus: row.thumb_status,
     checksum: Buffer.from(row.checksum).toString('hex'),
     exif: buildExif(row),
+    storyboard: row.storyboard ?? null,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };

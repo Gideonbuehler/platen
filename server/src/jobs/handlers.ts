@@ -19,6 +19,7 @@ import {
 import {
   generateImageDerivatives,
   generateVideoDerivatives,
+  generateVideoStoryboard,
   readImageMetadata,
   readVideoMetadata,
 } from '../services/media.js';
@@ -221,12 +222,35 @@ async function handleThumbnail(assetId: string): Promise<void> {
     throw err;
   }
 
+  if (asset.type === 'video') {
+    await enqueue('storyboard', { assetId }, `storyboard:${assetId}`);
+  }
   if (config.ENABLE_ML) {
     await enqueue('embedding', { assetId }, `embedding:${assetId}`);
   }
   if (config.ENABLE_FACES) {
     await enqueue('face-detect', { assetId }, `face-detect:${assetId}`);
   }
+}
+
+/**
+ * Makes a video's scrubbing previews. A job of its own, after the thumbnail,
+ * so a long video's grid tile is not held up by them and a video ffmpeg can
+ * seek but not read through still gets its tile.
+ */
+async function handleStoryboard(assetId: string): Promise<void> {
+  const asset = await loadAsset(assetId);
+  if (!asset || asset.type !== 'video') return;
+
+  const outDir = thumbsPath(thumbDir(asset.owner_id, asset.id));
+  const storyboard = await generateVideoStoryboard(resolveOriginal(asset), outDir, asset.duration_ms);
+  if (!storyboard) return; // length unknown: the phone keeps its plain seek bar
+
+  await sql`
+    UPDATE assets SET storyboard = ${sql.json(storyboard as unknown as Record<string, never>)}
+    WHERE id = ${assetId}
+  `;
+  await invalidateAsset(assetId);
 }
 
 /**
@@ -491,6 +515,9 @@ export async function runJob(type: JobType, payload: Record<string, unknown>): P
     case 'fingerprint':
       if (!assetId) throw new Error('fingerprint job requires assetId');
       return handleFingerprint(assetId);
+    case 'storyboard':
+      if (!assetId) throw new Error('storyboard job requires assetId');
+      return handleStoryboard(assetId);
     default:
       throw new Error(`Unknown job type: ${type}`);
   }
