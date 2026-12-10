@@ -3,6 +3,7 @@ import type { Asset } from '@platen/shared';
 import { useGridSize } from '../hooks/useGridSize';
 import { assetPreviewUrl, assetThumbnailUrl } from '../lib/api';
 import { computeLayout, responsiveRowHeight, type LayoutTile } from '../lib/justified';
+import { thumbhashDataUrl } from '../lib/thumbhash';
 import { IconCheck, IconHeart, IconPlay } from './Icons';
 import './PhotoGrid.css';
 
@@ -403,6 +404,8 @@ function Tile({ tile, selected, selectionMode, thumbnailUrl, onClick, onToggleSe
   const { asset } = tile;
 
   const pending = asset.thumbStatus === 'pending';
+  // The photo's colours, blurred, behind the tile until its thumbnail fades in.
+  const blur = useMemo(() => thumbhashDataUrl(asset.thumbhash), [asset.thumbhash]);
 
   // A thumbnail served from cache — or from a NAS on the same LAN — can finish
   // decoding before React attaches onLoad, in which case the event never fires
@@ -419,7 +422,13 @@ function Tile({ tile, selected, selectionMode, thumbnailUrl, onClick, onToggleSe
   return (
     <div
       className={`grid-tile${selected ? ' is-selected' : ''}`}
-      style={{ top: tile.top, left: tile.left, width: tile.width, height: tile.height }}
+      style={{
+        top: tile.top,
+        left: tile.left,
+        width: tile.width,
+        height: tile.height,
+        ...(blur && { backgroundImage: `url(${blur})`, backgroundSize: 'cover', backgroundPosition: 'center' }),
+      }}
       onClick={onClick}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -432,7 +441,7 @@ function Tile({ tile, selected, selectionMode, thumbnailUrl, onClick, onToggleSe
       aria-selected={selected}
       aria-label={asset.originalFilename}
     >
-      {!loaded && !failed && <div className="grid-tile-placeholder skeleton" />}
+      {!loaded && !failed && !blur && <div className="grid-tile-placeholder skeleton" />}
 
       {failed || pending ? (
         <div className="grid-tile-fallback" title={pending ? 'Still processing' : 'Preview unavailable'}>

@@ -20,6 +20,8 @@ export interface AssetRow {
   checksum: Buffer | Uint8Array;
   /** '#rrggbb'; absent from rows a query built without assetColumns. */
   dominant_color?: string | null;
+  /** Base64 ThumbHash; absent from rows a query built without assetColumns. */
+  thumbhash?: string | null;
   created_at: Date;
   updated_at: Date;
   /** Internal only — never surfaced in the DTO. */
@@ -57,7 +59,7 @@ export function assetColumns(prefix = ''): string {
     'id', 'owner_id', 'type', 'original_filename', 'mime_type', 'file_size',
     'width', 'height', 'duration_ms', 'taken_at', 'taken_at_offset',
     'is_favorite', 'is_archived', 'deleted_at', 'thumb_status', 'checksum',
-    'dominant_color', 'storage_path', 'library_id', 'created_at', 'updated_at',
+    'dominant_color', 'thumbhash', 'storage_path', 'library_id', 'created_at', 'updated_at',
   ]
     .map((c) => `${p}${c}`)
     .join(', ');
@@ -112,6 +114,7 @@ export function toAssetDto(row: AssetRow): Asset {
     thumbStatus: row.thumb_status,
     checksum: Buffer.from(row.checksum).toString('hex'),
     dominantColor: row.dominant_color ?? null,
+    thumbhash: row.thumbhash ?? null,
     exif: buildExif(row),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),

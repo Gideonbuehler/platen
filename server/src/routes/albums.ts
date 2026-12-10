@@ -17,6 +17,7 @@ interface AlbumRow {
   name: string;
   description: string | null;
   cover_asset_id: string | null;
+  cover_thumbhash: string | null;
   asset_count: number;
   created_at: Date;
   updated_at: Date;
@@ -34,6 +35,7 @@ export const toAlbumDto = (row: AlbumRow, userId: string): Album => ({
   name: row.name,
   description: row.description,
   coverAssetId: row.cover_asset_id,
+  coverThumbhash: row.cover_thumbhash,
   assetCount: Number(row.asset_count),
   sharedWith: row.shared_with ?? [],
   ownerName: row.owner_name,
@@ -52,6 +54,7 @@ const albumColumns = (userId: string) => sql`
   al.id, al.owner_id, al.name, al.description, al.cover_asset_id,
   al.created_at, al.updated_at, al.mirror_device_id, al.mirror_source_id,
   (SELECT name FROM users WHERE id = al.owner_id) AS owner_name,
+  (SELECT thumbhash FROM assets WHERE id = al.cover_asset_id) AS cover_thumbhash,
   (SELECT COUNT(*)::int FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
     WHERE aa.album_id = al.id AND a.deleted_at IS NULL) AS asset_count,
   (SELECT COALESCE(json_agg(json_build_object('id', u.id, 'name', u.name, 'email', u.email, 'canEdit', au.can_edit)

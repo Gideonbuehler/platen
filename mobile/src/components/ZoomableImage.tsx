@@ -5,6 +5,7 @@ import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } fro
 import { clampScale, clampTranslate, DOUBLE_TAP_SCALE, zoomAbout } from '../lib/zoomMath';
 import { fitRect } from '../lib/flightMath';
 import { useViewerSwipe, type DismissHandlers, type InfoHandlers } from './viewerSwipe';
+import { PhotoBlur } from './PhotoBlur';
 
 export { INFO_SPRING, type CloseLaunch, type DismissHandlers, type InfoHandlers } from './viewerSwipe';
 
@@ -28,6 +29,7 @@ export function ZoomableImage({
   onError,
   onLoad,
   placeholder,
+  blur,
   aspect = 1,
   dismiss,
   info,
@@ -45,6 +47,12 @@ export function ZoomableImage({
   onLoad?: () => void;
   /** Shown until `source` has loaded: the grid's thumbnail, already in memory. */
   placeholder?: ImageSource;
+  /**
+   * The photo's blurred colours (its ThumbHash), under it until `source` has
+   * drawn: what shows when the photo is opened before even its thumbnail has
+   * loaded.
+   */
+  blur?: ImageSource;
   /** Width over height of the photo, to know where it sits when closed by a swipe. */
   aspect?: number;
   /** Swipe down to close; off when not given. */
@@ -52,6 +60,9 @@ export function ZoomableImage({
   /** Swipe up for the info panel, and down to put it away; off when not given. */
   info?: InfoHandlers;
 }) {
+  // Once the photo has drawn, the blur under it goes: nothing of it can then
+  // show round a photo whose stored shape is a pixel out.
+  const [drawnFor, setDrawnFor] = useState<string | null>(null);
   const scale = useSharedValue(1);
   const x = useSharedValue(0);
   const y = useSharedValue(0);
@@ -152,6 +163,7 @@ export function ZoomableImage({
       <Reanimated.View style={[{ width, height }, swipe.style]} collapsable={false}>
         <Reanimated.View style={{ width, height, overflow: 'hidden' }} collapsable={false}>
           <Reanimated.View style={[{ width, height }, transform]}>
+            {drawnFor !== recyclingKey && <PhotoBlur source={blur} aspect={aspect} width={width} height={height} />}
             {/* No fade: the placeholder is the same photo, and a cross-fade from
                 soft to sharp is exactly the "low resolution first" look. */}
             <Image
@@ -159,7 +171,10 @@ export function ZoomableImage({
               placeholder={placeholder}
               placeholderContentFit="contain"
               onError={onError}
-              onLoad={onLoad}
+              onLoad={() => {
+                setDrawnFor(recyclingKey);
+                onLoad?.();
+              }}
               style={{ width, height }}
               contentFit="contain"
               transition={0}

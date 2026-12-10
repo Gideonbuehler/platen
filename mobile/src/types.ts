@@ -82,6 +82,12 @@ export interface Asset {
    * photos only on the phone. The viewer tints its background by it (lib/ambient).
    */
   dominantColor?: string | null;
+  /**
+   * A ThumbHash of the photo, base64, from its thumbnail. Images draw it as a
+   * blurred placeholder while the real one loads. Null until the server has
+   * made it; absent from older servers and from photos only on the phone.
+   */
+  thumbhash?: string | null;
   exif: AssetExif | null;
   createdAt: string;
   updatedAt: string;
@@ -167,6 +173,8 @@ export interface Album {
   name: string;
   description: string | null;
   coverAssetId: string | null;
+  /** The cover photo's ThumbHash, for a blurred cover while it loads. Absent from older servers. */
+  coverThumbhash?: string | null;
   assetCount: number;
   sharedWith: AlbumMember[];
   ownerName: string;

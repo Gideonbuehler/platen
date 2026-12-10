@@ -19,6 +19,7 @@ import { foldersNeedFullAccess, readPhoneFolders, type PhoneFolder } from '../..
 import { mirroredFolderIds, syncPhoneAlbums } from '../../src/lib/albumMirror';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaSource } from '../../src/lib/mediaSource';
+import { thumbhashSource } from '../../src/lib/thumbhash';
 import { useSession } from '../../src/lib/session';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Album } from '../../src/types';
@@ -226,6 +227,8 @@ export default function AlbumsScreen() {
                 {item.coverAssetId && auth ? (
                   <Image
                     source={mediaSource(auth, `/assets/${item.coverAssetId}/thumbnail`, item.updatedAt)}
+                    placeholder={thumbhashSource(item.coverThumbhash)}
+                    placeholderContentFit="cover"
                     onError={retryMediaAuth}
                     style={styles.coverImage}
                     contentFit="cover"

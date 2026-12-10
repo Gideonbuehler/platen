@@ -72,6 +72,7 @@ import { assetAtPoint, dragSelection, type DragMode } from '../lib/gridSelection
 import { retryMediaAuth, useMediaAuth } from '../lib/mediaAuth';
 import { noteGridBusy } from '../lib/thumbnailCache';
 import { mediaSource, type MediaAuth } from '../lib/mediaSource';
+import { thumbhashSource } from '../lib/thumbhash';
 import { useSession } from '../lib/session';
 import { applyStacks, expandStacks, type Stack } from '../lib/stackPlan';
 import { setViewerAlbum, setViewerAssets, setViewerStacks, type ViewerAlbum } from '../lib/viewer';
@@ -193,6 +194,7 @@ const Tile = memo(function Tile({
 }) {
   // Its photo is on its way to or from the viewer: the tile stands empty meanwhile.
   const hidden = useIsHiddenTile(asset.id);
+  const onPhone = fromPhone && !!asset.local;
   return (
     <Pressable
       onPress={() => onPress(asset.id)}
@@ -201,6 +203,17 @@ const Tile = memo(function Tile({
       style={{ width: size, height: size, marginRight: last ? 0 : GAP, opacity: hidden ? 0 : 1 }}
       accessibilityState={selecting ? { selected } : undefined}
     >
+      {/* The photo's colours, blurred, at once: what a fast fling or a slow
+          connection shows until the thumbnail arrives and fades in over it.
+          An Image of its own, not the photo's placeholder, so a recycled tile
+          never shows the previous photo's blur (see lib/thumbhash). */}
+      <Image
+        source={thumbhashSource(asset.thumbhash, onPhone)}
+        style={styles.tile}
+        contentFit="cover"
+        cachePolicy="memory"
+        recyclingKey={asset.id}
+      />
       <Image
           // The phone's own file when it has one: no download, and there offline.
           source={
@@ -209,7 +222,7 @@ const Tile = memo(function Tile({
               : mediaSource(auth, `/assets/${asset.id}/${derivative}`, asset.updatedAt)
           }
           onError={fromPhone ? undefined : retryMediaAuth}
-          style={styles.tile}
+          style={StyleSheet.absoluteFill}
           contentFit="cover"
           transition={160}
           cachePolicy="memory-disk"

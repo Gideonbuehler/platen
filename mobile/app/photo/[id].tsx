@@ -30,7 +30,9 @@ import { confirmAndDelete, type DeleteOutcome } from '../../src/lib/deleteMedia'
 import { announceChange } from '../../src/lib/galleryChanges';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaQueryUrl, mediaSource } from '../../src/lib/mediaSource';
+import { thumbhashSource } from '../../src/lib/thumbhash';
 import { ZoomableImage } from '../../src/components/ZoomableImage';
+import { PhotoBlur } from '../../src/components/PhotoBlur';
 import {
   INFO_SPRING,
   useViewerSwipe,
@@ -124,6 +126,7 @@ function formatBytes(bytes: number): string {
 function VideoPage({
   uri,
   poster,
+  blur,
   isActive,
   width,
   height,
@@ -136,6 +139,8 @@ function VideoPage({
 }: {
   uri: string;
   poster: ImageSource | undefined;
+  /** The video's blurred colours (its ThumbHash), under the poster until it has drawn. */
+  blur?: ImageSource;
   isActive: boolean;
   width: number;
   height: number;
@@ -161,10 +166,12 @@ function VideoPage({
     [onTap],
   );
   const gesture = useMemo(() => Gesture.Race(swipe.gesture, tap), [swipe.gesture, tap]);
+  const [posterDrawn, setPosterDrawn] = useState(false);
 
   return (
     <GestureDetector gesture={gesture}>
       <Reanimated.View style={[{ width, height }, swipe.style]} collapsable={false}>
+        {!posterDrawn && <PhotoBlur source={blur} aspect={aspect} width={width} height={height} />}
         {/* Behind the player so the frame is filled while the stream buffers,
             instead of a black rectangle. */}
         <Image
@@ -172,7 +179,10 @@ function VideoPage({
           style={StyleSheet.absoluteFill}
           contentFit="contain"
           cachePolicy="memory-disk"
-          onLoad={onReady}
+          onLoad={() => {
+            setPosterDrawn(true);
+            onReady?.();
+          }}
         />
         {isActive && <ActiveVideo uri={uri} width={width} height={height} onPlayer={onPlayer} />}
       </Reanimated.View>
@@ -1294,8 +1304,11 @@ export default function PhotoScreen() {
                         ? { uri: member.local.uri }
                         : mediaSource(auth, `/assets/${member.id}/thumbnail`, member.updatedAt)
                     }
+                    placeholder={thumbhashSource(member.thumbhash, !!member.local)}
+                    placeholderContentFit="cover"
                     style={StyleSheet.absoluteFill}
                     contentFit="cover"
+                    transition={120}
                     cachePolicy="memory-disk"
                     recyclingKey={member.id}
                   />
@@ -1479,6 +1492,7 @@ const ViewerPage = memo(function ViewerPage({
         <VideoPage
           uri={item.local?.uri ?? mediaQueryUrl(auth, `/assets/${item.id}/original`) ?? ''}
           poster={pageImage(item, auth)}
+          blur={thumbhashSource(item.thumbhash)}
           isActive={active}
           width={width}
           height={height}
@@ -1495,6 +1509,9 @@ const ViewerPage = memo(function ViewerPage({
           // The grid's thumbnail, already in memory: a photo paged to is
           // never a blank frame while its full-size version loads.
           placeholder={onPhone ? undefined : mediaSource(auth, `/assets/${item.id}/thumbnail`, item.updatedAt)}
+          // Under both, its colours at once: a photo opened before even its
+          // thumbnail has loaded shows a blur of itself, not a black frame.
+          blur={thumbhashSource(item.thumbhash, onPhone)}
           aspect={aspect}
           width={width}
           height={height}
