@@ -163,6 +163,11 @@ export interface Asset {
    * stills and for videos the server has not made one for yet.
    */
   storyboard: VideoStoryboard | null;
+  /**
+   * Set on a motion photo: a still with a short clip in the same file, as
+   * Samsung and Pixel cameras write. The clip is at `/assets/:id/motion`.
+   */
+  motionPhoto: MotionPhoto | null;
   createdAt: IsoDate;
   updatedAt: IsoDate;
 }
@@ -180,6 +185,11 @@ export interface VideoStoryboard {
   frameWidth: number;
   frameHeight: number;
   intervalMs: number;
+}
+
+export interface MotionPhoto {
+  /** The clip's length; null when its header does not say. */
+  durationMs: number | null;
 }
 
 /** A day-bucketed slice of the timeline. The web grid asks for buckets lazily
@@ -565,7 +575,8 @@ export type JobType =
   | 'fingerprint'
   | 'dominant-color'
   | 'thumbhash'
-  | 'storyboard';
+  | 'storyboard'
+  | 'motion-photo';
 
 export interface JobStats {
   type: JobType;

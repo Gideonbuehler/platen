@@ -1,11 +1,19 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { Image, type ImageSource } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Reanimated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
 import { clampScale, clampTranslate, DOUBLE_TAP_SCALE, zoomAbout } from '../lib/zoomMath';
 import { fitRect } from '../lib/flightMath';
 import { useViewerSwipe, type DismissHandlers, type InfoHandlers } from './viewerSwipe';
 import { PhotoBlur } from './PhotoBlur';
+import { HOLD_MS, useHoldGesture } from './holdGesture';
 
 export { INFO_SPRING, type CloseLaunch, type DismissHandlers, type InfoHandlers } from './viewerSwipe';
 
@@ -17,6 +25,9 @@ export { INFO_SPRING, type CloseLaunch, type DismissHandlers, type InfoHandlers 
  * (the viewer uses it to show and hide its controls). Dragging only pans
  * while zoomed in, so at normal size a swipe still pages to the next photo;
  * the viewer also stops paging while `onZoomedChange` says it is zoomed.
+ *
+ * With `onHold`, pressing and holding is reported too (a motion photo plays
+ * its clip), alongside all of the above rather than in place of any of it.
  */
 export function ZoomableImage({
   source,
@@ -33,6 +44,9 @@ export function ZoomableImage({
   aspect = 1,
   dismiss,
   info,
+  onHold,
+  behind,
+  photoOpacity,
 }: {
   source: ImageSource | undefined;
   width: number;
@@ -59,6 +73,12 @@ export function ZoomableImage({
   dismiss?: DismissHandlers;
   /** Swipe up for the info panel, and down to put it away; off when not given. */
   info?: InfoHandlers;
+  /** Press and hold, as it starts and ends; off when not given. */
+  onHold?: (holding: boolean) => void;
+  /** Drawn under the photo, zoomed and moved with it. */
+  behind?: ReactNode;
+  /** The photo's opacity, to show what is behind it. */
+  photoOpacity?: SharedValue<number>;
 }) {
   // Once the photo has drawn, the blur under it goes: nothing of it can then
   // show round a photo whose stored shape is a pixel out.
@@ -143,9 +163,14 @@ export function ZoomableImage({
       runOnJS(report)(true);
     });
 
-  const singleTap = Gesture.Tap().onEnd((_event, success) => {
-    if (success) runOnJS(onTap)();
-  });
+  // A press long enough to be a hold is not also a tap when it lifts.
+  const singleTap = Gesture.Tap()
+    .maxDuration(onHold ? HOLD_MS : 500)
+    .onEnd((_event, success) => {
+      if (success) runOnJS(onTap)();
+    });
+
+  const hold = useHoldGesture(onHold);
 
   // Only at normal size: zoomed in, a drag looks around the photo; sideways,
   // it pages to the next one. Up pulls the info panel open; down puts it away
@@ -153,34 +178,42 @@ export function ZoomableImage({
   const swipe = useViewerSwipe({ width, height, rest: fitRect(aspect, width, height), enabled: !zoomed, dismiss, info });
   const vertical = swipe.gesture;
 
-  const gesture = Gesture.Simultaneous(pinch, pan, vertical, Gesture.Exclusive(doubleTap, singleTap));
+  const gesture = Gesture.Simultaneous(pinch, pan, vertical, hold, Gesture.Exclusive(doubleTap, singleTap));
 
   const transform = useAnimatedStyle(() => ({
     transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }],
   }));
+  const photoFade = useAnimatedStyle(() => ({ opacity: photoOpacity ? photoOpacity.value : 1 }));
   return (
     <GestureDetector gesture={gesture}>
       <Reanimated.View style={[{ width, height }, swipe.style]} collapsable={false}>
         <Reanimated.View style={{ width, height, overflow: 'hidden' }} collapsable={false}>
           <Reanimated.View style={[{ width, height }, transform]}>
             {drawnFor !== recyclingKey && <PhotoBlur source={blur} aspect={aspect} width={width} height={height} />}
-            {/* No fade: the placeholder is the same photo, and a cross-fade from
-                soft to sharp is exactly the "low resolution first" look. */}
-            <Image
-              source={source}
-              placeholder={placeholder}
-              placeholderContentFit="contain"
-              onError={onError}
-              onLoad={() => {
-                setDrawnFor(recyclingKey);
-                onLoad?.();
-              }}
-              style={{ width, height }}
-              contentFit="contain"
-              transition={0}
-              cachePolicy="memory-disk"
-              recyclingKey={recyclingKey}
-            />
+            {behind ? (
+              <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                {behind}
+              </View>
+            ) : null}
+            <Reanimated.View style={[{ width, height }, photoFade]}>
+              {/* No fade: the placeholder is the same photo, and a cross-fade from
+                  soft to sharp is exactly the "low resolution first" look. */}
+              <Image
+                source={source}
+                placeholder={placeholder}
+                placeholderContentFit="contain"
+                onError={onError}
+                onLoad={() => {
+                  setDrawnFor(recyclingKey);
+                  onLoad?.();
+                }}
+                style={{ width, height }}
+                contentFit="contain"
+                transition={0}
+                cachePolicy="memory-disk"
+                recyclingKey={recyclingKey}
+              />
+            </Reanimated.View>
           </Reanimated.View>
         </Reanimated.View>
       </Reanimated.View>

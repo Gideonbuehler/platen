@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -20,6 +20,7 @@ import {
   storyboardTile,
   type StoryboardPlan,
 } from '../lib/storyboard.js';
+import { findMotionClip, type MotionClip } from '../lib/motion-photo.js';
 
 // Concurrency is governed by the job worker; sharp's own pool would otherwise
 // spawn one thread per core per image and thrash a NAS CPU.
@@ -686,4 +687,43 @@ export async function hasFfmpeg(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Stills that can carry a motion photo's clip. */
+export const MOTION_PHOTO_MIME_TYPES = ['image/jpeg', 'image/heic', 'image/heif'];
+
+/**
+ * Past this a file is read as not a motion photo. Phones write a few
+ * megabytes of picture and a few of clip; reading a 200 MB panorama whole to
+ * find nothing is not worth it.
+ */
+const MOTION_SCAN_MAX_BYTES = 80 * 1024 * 1024;
+
+/**
+ * Copies a motion photo's clip to `motion.mp4` beside the asset's previews,
+ * or removes a stale one when the file has none. Returns the clip found.
+ *
+ * Written to a temporary name and renamed into place, so a phone playing the
+ * clip while it is regenerated never reads half a file.
+ */
+export async function extractMotionClip(sourcePath: string, outputDir: string): Promise<MotionClip | null> {
+  const target = join(outputDir, 'motion.mp4');
+  const info = await stat(sourcePath);
+  const bytes = info.size <= MOTION_SCAN_MAX_BYTES ? await readFile(sourcePath) : null;
+  const clip = bytes ? findMotionClip(bytes) : null;
+  if (!bytes || !clip) {
+    await rm(target, { force: true });
+    return null;
+  }
+
+  await mkdir(outputDir, { recursive: true });
+  const staging = join(outputDir, `motion.${randomUUID()}.tmp`);
+  try {
+    await writeFile(staging, bytes.subarray(clip.offset, clip.offset + clip.length));
+    await rename(staging, target);
+  } catch (err) {
+    await rm(staging, { force: true });
+    throw err;
+  }
+  return clip;
 }

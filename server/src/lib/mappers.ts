@@ -24,6 +24,8 @@ export interface AssetRow {
   thumbhash?: string | null;
   /** jsonb, parsed by the driver; absent from queries that list their own columns. */
   storyboard?: VideoStoryboard | null;
+  /** Length of a motion photo's clip (0 when unknown); null for none. */
+  motion_ms?: number | null;
   created_at: Date;
   updated_at: Date;
   /** Internal only — never surfaced in the DTO. */
@@ -61,7 +63,7 @@ export function assetColumns(prefix = ''): string {
     'id', 'owner_id', 'type', 'original_filename', 'mime_type', 'file_size',
     'width', 'height', 'duration_ms', 'taken_at', 'taken_at_offset',
     'is_favorite', 'is_archived', 'deleted_at', 'thumb_status', 'checksum',
-    'dominant_color', 'thumbhash', 'storyboard', 'storage_path', 'library_id', 'created_at', 'updated_at',
+    'dominant_color', 'thumbhash', 'storyboard', 'motion_ms', 'storage_path', 'library_id', 'created_at', 'updated_at',
   ]
     .map((c) => `${p}${c}`)
     .join(', ');
@@ -119,6 +121,7 @@ export function toAssetDto(row: AssetRow): Asset {
     thumbhash: row.thumbhash ?? null,
     exif: buildExif(row),
     storyboard: row.storyboard ?? null,
+    motionPhoto: row.motion_ms == null ? null : { durationMs: row.motion_ms || null },
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };

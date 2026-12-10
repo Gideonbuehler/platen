@@ -59,6 +59,11 @@ export interface AssetExif {
   country: string | null;
 }
 
+export interface MotionPhoto {
+  /** The clip's length; null when its header does not say. */
+  durationMs: number | null;
+}
+
 export interface Asset {
   id: string;
   ownerId: string;
@@ -95,6 +100,12 @@ export interface Asset {
    * yet, or from a server too old to make them.
    */
   storyboard?: VideoStoryboard | null;
+  /**
+   * A motion photo: a still with a short clip in the same file, as Samsung
+   * and Pixel cameras write. The clip is at `/assets/:id/motion`. Absent from
+   * servers too old to look, and from photos only on the phone.
+   */
+  motionPhoto?: MotionPhoto | null;
   createdAt: string;
   updatedAt: string;
   /**

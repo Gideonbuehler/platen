@@ -33,6 +33,7 @@ import { mediaQueryUrl, mediaSource } from '../../src/lib/mediaSource';
 import { thumbhashSource } from '../../src/lib/thumbhash';
 import { ZoomableImage } from '../../src/components/ZoomableImage';
 import { PhotoBlur } from '../../src/components/PhotoBlur';
+import { useMotionPhoto } from '../../src/components/MotionPhoto';
 import {
   INFO_SPRING,
   useViewerSwipe,
@@ -1228,17 +1229,27 @@ export default function PhotoScreen() {
           <Ionicons name="chevron-back" size={26} color="#fff" />
         </PressableScale>
 
-        {stack && asset && (
-          <View
-            style={styles.stackPill}
-            accessibilityLabel={`Photo ${stack.indexOf(asset.id) + 1} of ${stack.length} in a stack of lookalikes`}
-          >
-            <Ionicons name="layers-outline" size={14} color="#fff" />
-            <Text style={styles.stackPillText}>
-              {stack.indexOf(asset.id) + 1} of {stack.length}
-            </Text>
-          </View>
-        )}
+        <View style={styles.pills}>
+          {stack && asset && (
+            <View
+              style={styles.stackPill}
+              accessibilityLabel={`Photo ${stack.indexOf(asset.id) + 1} of ${stack.length} in a stack of lookalikes`}
+            >
+              <Ionicons name="layers-outline" size={14} color="#fff" />
+              <Text style={styles.stackPillText}>
+                {stack.indexOf(asset.id) + 1} of {stack.length}
+              </Text>
+            </View>
+          )}
+
+          {/* A photo with a clip in it says so; holding the photo plays it. */}
+          {asset?.type === 'image' && asset.motionPhoto && !isLocalOnly(asset) && (
+            <View style={styles.stackPill} accessibilityLabel="Motion photo. Press and hold the photo to play it.">
+              <Ionicons name="radio-button-on-outline" size={14} color="#fff" />
+              <Text style={styles.stackPillText}>Motion</Text>
+            </View>
+          )}
+        </View>
 
         {assets.length > 1 && (
           <Text style={styles.counter}>
@@ -1495,6 +1506,16 @@ const ViewerPage = memo(function ViewerPage({
   // The phone's own file when it has one: full quality, no download.
   const onPhone = !!item.local;
   const aspect = aspectOf(item.id, item.width, item.height);
+  // A motion photo's clip, played while the photo is held. Its player only
+  // ever exists on this page while it is the one being looked at.
+  const motion = useMotionPhoto({
+    uri:
+      item.type === 'image' && item.motionPhoto && !isLocalOnly(item)
+        ? mediaQueryUrl(auth, `/assets/${item.id}/motion`)
+        : null,
+    active,
+    frame: fitRect(aspect, width, height),
+  });
 
   return (
     <View style={{ width: width + PAGE_GAP, height }}>
@@ -1533,6 +1554,9 @@ const ViewerPage = memo(function ViewerPage({
           onLoad={onDrawn}
           dismiss={dismiss}
           info={info}
+          onHold={motion.onHold}
+          behind={motion.behind}
+          photoOpacity={motion.photoOpacity}
         />
       )}
     </View>
@@ -1716,6 +1740,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderColor: 'rgba(255,255,255,0.14)',
     },
     stackPillText: { color: '#fff', fontSize: fontSize.xs, fontWeight: '600' },
+    pills: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     stackStrip: {
       position: 'absolute',
       alignSelf: 'center',

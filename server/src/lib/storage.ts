@@ -12,6 +12,7 @@ import { config } from '../config.js';
  *   library/<userId>/<yyyy>/<MM>/<assetId><ext>   originals, never modified
  *   thumbs/<userId>/<assetId>/thumb.webp          320px  grid tile
  *   thumbs/<userId>/<assetId>/preview.webp        1600px lightbox
+ *   thumbs/<userId>/<assetId>/motion.mp4          a motion photo's clip
  *   tmp/<uuid>                                    in-flight uploads
  *
  * Originals are content-addressed by database checksum rather than by filename,

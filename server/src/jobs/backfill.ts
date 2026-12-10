@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { sql } from '../db/index.js';
+import { MOTION_PHOTO_MIME_TYPES } from '../services/media.js';
 import { enqueueMany } from './queue.js';
 
 /**
@@ -92,6 +93,22 @@ export async function queueMissingStoryboards(): Promise<number> {
   return enqueueMany('storyboard', missing.map((row) => row.id));
 }
 
+/**
+ * Stills of the kinds phones write that have never been looked at for a
+ * motion photo's clip: everything from before the server knew to look.
+ */
+export async function queueUnscannedMotionPhotos(): Promise<number> {
+  const unscanned = await sql<{ id: string }[]>`
+    SELECT id FROM assets
+    WHERE deleted_at IS NULL
+      AND type = 'image'
+      AND thumb_status = 'ready'
+      AND motion_scanned_at IS NULL
+      AND mime_type = ANY(${MOTION_PHOTO_MIME_TYPES}::text[])
+  `;
+  return enqueueMany('motion-photo', unscanned.map((row) => row.id));
+}
+
 /** At startup: catch up whichever features are on, and repair dates. */
 export async function backfillEnabledFeatures(log: (message: string) => void): Promise<void> {
   const redated = await queueImplausibleDates();
@@ -104,6 +121,8 @@ export async function backfillEnabledFeatures(log: (message: string) => void): P
   if (unhashed > 0) log(`Queued ${unhashed} photo(s) for blurred previews.`);
   const unboarded = await queueMissingStoryboards();
   if (unboarded > 0) log(`Queued ${unboarded} video(s) for scrubbing previews.`);
+  const unscanned = await queueUnscannedMotionPhotos();
+  if (unscanned > 0) log(`Queued ${unscanned} photo(s) to look for motion-photo clips.`);
   if (config.ENABLE_ML) {
     const queued = await queueMissingEmbeddings();
     if (queued > 0) log(`Queued ${queued} photo(s) for the search index.`);
