@@ -59,12 +59,22 @@ export async function queueMissingFingerprints(): Promise<number> {
   return enqueueMany('fingerprint', missing.map((row) => row.id));
 }
 
+/** Photos with a thumbnail but no dominant colour yet, for the phone viewer's tint. */
+export async function queueMissingDominantColors(): Promise<number> {
+  const missing = await sql<{ id: string }[]>`
+    SELECT id FROM assets WHERE deleted_at IS NULL AND thumb_status = 'ready' AND dominant_color IS NULL
+  `;
+  return enqueueMany('dominant-color', missing.map((row) => row.id));
+}
+
 /** At startup: catch up whichever features are on, and repair dates. */
 export async function backfillEnabledFeatures(log: (message: string) => void): Promise<void> {
   const redated = await queueImplausibleDates();
   if (redated > 0) log(`Queued ${redated} photo(s) dated 1970 to find their real date.`);
   const unprinted = await queueMissingFingerprints();
   if (unprinted > 0) log(`Queued ${unprinted} photo(s) for copy detection.`);
+  const uncoloured = await queueMissingDominantColors();
+  if (uncoloured > 0) log(`Queued ${uncoloured} photo(s) to find their main colour.`);
   if (config.ENABLE_ML) {
     const queued = await queueMissingEmbeddings();
     if (queued > 0) log(`Queued ${queued} photo(s) for the search index.`);

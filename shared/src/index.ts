@@ -145,6 +145,12 @@ export interface Asset {
   thumbStatus: DerivativeStatus;
   /** sha256 of the original bytes, hex. Clients use this to skip re-uploads. */
   checksum: string;
+  /**
+   * The colour the photo is mostly made of, '#rrggbb', from its thumbnail
+   * (greys included). Null until the thumbnail exists. The phone's viewer
+   * tints its background and accent with it.
+   */
+  dominantColor: string | null;
   exif: AssetExif | null;
   createdAt: IsoDate;
   updatedAt: IsoDate;
@@ -528,7 +534,8 @@ export type JobType =
   | 'file-purge'
   | 'sidecar'
   | 'sidecar-sweep'
-  | 'fingerprint';
+  | 'fingerprint'
+  | 'dominant-color';
 
 export interface JobStats {
   type: JobType;

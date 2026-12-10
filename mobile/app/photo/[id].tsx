@@ -83,6 +83,9 @@ import {
   type Rect,
 } from '../../src/lib/zoomTransition';
 import { FlyingPhoto, useFlightValues, type Flight } from '../../src/components/FlyingPhoto';
+import { AmbientBackdrop } from '../../src/components/AmbientBackdrop';
+import { ambientFor, DEFAULT_AMBIENT, type GlowPage } from '../../src/lib/ambient';
+import { useAmbientViewer } from '../../src/lib/ambientSetting';
 
 /** The camera's own wall clock, matching the web client. */
 function captureWallClock(takenAt: string, offset: string | null): Date {
@@ -831,6 +834,42 @@ export default function PhotoScreen() {
     [],
   );
 
+  /**
+   * The ambient look (lib/ambient): the backdrop's glow and the controls'
+   * accent take on the current photo's colour. The pager's offset is tracked
+   * natively, so the glow blends between two photos as a swipe moves them.
+   */
+  const ambientOn = useAmbientViewer();
+  const scrollX = useRef(new Animated.Value(index * pageWidth)).current;
+  const watchPagerRef = useRef(watchPager);
+  watchPagerRef.current = watchPager;
+  const onPagerScroll = useMemo(
+    () =>
+      Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], {
+        useNativeDriver: true,
+        listener: (event: NativeSyntheticEvent<NativeScrollEvent>) =>
+          watchPagerRef.current(event.nativeEvent.contentOffset.x),
+      }),
+    [scrollX],
+  );
+  // Before the pager is there to report its offset, and when the photos are
+  // replaced under it, the glow is told where it stands.
+  useEffect(() => {
+    scrollX.setValue(index * pageWidth);
+    // Not on every page change: a swipe's own scroll events already have it there.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollX, pagesMounted, assets.length, pageWidth]);
+  const glowPages = useMemo<GlowPage[]>(() => {
+    if (!ambientOn) return [];
+    const near: GlowPage[] = [];
+    for (let at = Math.max(0, index - 1); at <= Math.min(assets.length - 1, index + 1); at++) {
+      const item = assets[at]!;
+      near.push({ index: at, id: item.id, glow: ambientFor(item.dominantColor).glow });
+    }
+    return near;
+  }, [ambientOn, assets, index]);
+  const look = ambientOn && asset ? ambientFor(asset.dominantColor) : DEFAULT_AMBIENT;
+
   // The photos either side are fetched ahead, so a swipe lands on a sharp one.
   useEffect(() => {
     for (const offset of [1, -1, 2]) {
@@ -1103,7 +1142,9 @@ export default function PhotoScreen() {
         collapsable={false}
         onLayout={measureRoot}
       />
-      <Reanimated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} pointerEvents="none" />
+      <Reanimated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} pointerEvents="none">
+        {ambientOn && <AmbientBackdrop pages={glowPages} current={index} scrollX={scrollX} pageWidth={pageWidth} />}
+      </Reanimated.View>
 
       {/* ---- Media, edge to edge -------------------------------------- */}
       {/* A little wider than the screen: each page carries a strip of black
@@ -1111,7 +1152,7 @@ export default function PhotoScreen() {
           current page sits just off the right edge. */}
       <Reanimated.View style={liftStyle}>
         {pagesMounted && (
-        <FlatList
+        <Animated.FlatList
           ref={pagerRef}
           style={{ width: pageWidth, opacity: pagesShown ? 1 : 0 }}
           data={assets}
@@ -1133,8 +1174,9 @@ export default function PhotoScreen() {
           contentOffset={{ x: index * pageWidth, y: 0 }}
           getItemLayout={getItemLayout}
           onMomentumScrollEnd={onSettled}
-          onScroll={(event) => watchPager(event.nativeEvent.contentOffset.x)}
-          scrollEventThrottle={32}
+          onScroll={onPagerScroll}
+          // Every frame: the ambient glow follows the offset as the pages move.
+          scrollEventThrottle={16}
           onScrollBeginDrag={(event) => {
             pagerWatch.current.dragging = true;
             watchPager(event.nativeEvent.contentOffset.x);
@@ -1283,6 +1325,7 @@ export default function PhotoScreen() {
             player={videoControls}
             width={Math.min(width - spacing.md * 2, ACTION_BAR_MAX_WIDTH)}
             onActivity={onControlsActivity}
+            accent={look.accent}
           />
         </Animated.View>
       )}
@@ -1305,10 +1348,17 @@ export default function PhotoScreen() {
         )}
         <View style={[StyleSheet.absoluteFill, styles.barTint]} />
         {actions.bar.map(({ key, ...action }) => (
-          <Action key={key} {...action} palette={palette} />
+          <Action key={key} {...action} palette={palette} accent={look.accent} onAccent={look.onAccent} />
         ))}
         {actions.more.length > 0 && (
-          <Action icon="ellipsis-horizontal" label="More" onPress={() => setMoreOpen(true)} palette={palette} />
+          <Action
+            icon="ellipsis-horizontal"
+            label="More"
+            onPress={() => setMoreOpen(true)}
+            palette={palette}
+            accent={look.accent}
+            onAccent={look.onAccent}
+          />
         )}
       </Animated.View>
       {moreOpen && (
@@ -1535,9 +1585,17 @@ function Action({
   emoji,
   badge,
   active,
-}: Omit<ActionSpec, 'key'> & { palette: ReturnType<typeof useSession>['palette'] }) {
+  accent,
+  onAccent,
+}: Omit<ActionSpec, 'key'> & {
+  palette: ReturnType<typeof useSession>['palette'];
+  /** The ambient accent (lib/ambient), or the palette's. */
+  accent: string;
+  /** Text on the accent. */
+  onAccent: string;
+}) {
   const styles = stylesFor(palette);
-  const color = active ? viewerTint.accent : '#fff';
+  const color = active ? accent : '#fff';
   return (
     <PressableScale
       style={styles.action}
@@ -1549,8 +1607,8 @@ function Action({
       <View style={styles.actionIcon}>
         {emoji ? <Text style={styles.actionEmoji}>{emoji}</Text> : <Ionicons name={icon} size={22} color={color} />}
         {!!badge && (
-          <View style={styles.actionBadge}>
-            <Text style={styles.actionBadgeText}>{badge > 99 ? '99+' : badge}</Text>
+          <View style={[styles.actionBadge, { backgroundColor: accent }]}>
+            <Text style={[styles.actionBadgeText, { color: onAccent }]}>{badge > 99 ? '99+' : badge}</Text>
           </View>
         )}
       </View>

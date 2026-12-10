@@ -8,6 +8,8 @@ import { COPY_MAX_DISTANCE, distance, fingerprintFile, groupCopies, type Fingerp
 
 let dir: string;
 before(async () => {
+  // libvips keeps recently read files open, which Windows will not delete.
+  sharp.cache(false);
   dir = await mkdtemp(join(tmpdir(), 'fingerprint-'));
 });
 after(async () => {

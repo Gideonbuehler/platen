@@ -48,10 +48,13 @@ export function VideoControls({
   player,
   width,
   onActivity,
+  accent = dark.accent,
 }: {
   player: VideoPlayer;
   width: number;
   onActivity?: (held: boolean) => void;
+  /** The seek bar's fill and the strip's marker: the viewer's ambient accent (lib/ambient). */
+  accent?: string;
 }) {
   const [time, setTime] = useState(() => player.currentTime);
   const [duration, setDuration] = useState(() => player.duration);
@@ -228,7 +231,7 @@ export function VideoControls({
             }
           >
             <View style={[styles.track, scrubbing && styles.trackScrubbing]}>
-              <View style={[styles.trackFill, { width: `${progress * 100}%` }]} />
+              <View style={[styles.trackFill, { width: `${progress * 100}%`, backgroundColor: accent }]} />
             </View>
             <View
               pointerEvents="none"
@@ -290,7 +293,7 @@ export function VideoControls({
                 style={[styles.tick, tickStyles[kind], { left: stripWidth / 2 + offset * PX_PER_FRAME - 1 }]}
               />
             ))}
-            <View pointerEvents="none" style={[styles.marker, { left: stripWidth / 2 - 1.5 }]} />
+            <View pointerEvents="none" style={[styles.marker, { left: stripWidth / 2 - 1.5, backgroundColor: accent }]} />
           </View>
         </GestureDetector>
         <PressableScale

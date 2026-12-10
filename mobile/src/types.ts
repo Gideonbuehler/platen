@@ -76,6 +76,12 @@ export interface Asset {
   deletedAt: string | null;
   thumbStatus: DerivativeStatus;
   checksum: string;
+  /**
+   * The colour the photo is mostly made of, '#rrggbb', from its thumbnail.
+   * Null until the server has measured it; absent from older servers and from
+   * photos only on the phone. The viewer tints its background by it (lib/ambient).
+   */
+  dominantColor?: string | null;
   exif: AssetExif | null;
   createdAt: string;
   updatedAt: string;
