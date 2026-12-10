@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import { api } from '../src/lib/api';
+import { setAmbientViewer, useAmbientViewer } from '../src/lib/ambientSetting';
 import { unregisterBackgroundBackup } from '../src/lib/backgroundTask';
 import { COLUMN_CHOICES } from '../src/lib/gridColumns';
 import { setGridColumns, useGridColumns } from '../src/lib/gridSize';
@@ -27,6 +28,7 @@ export default function SettingsScreen() {
   const styles = makeStyles(palette);
   const columns = useGridColumns();
   const stacking = useStacking();
+  const ambientViewer = useAmbientViewer();
 
   const [stats, setStats] = useState<{ assets: number; usageBytes: number } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -161,6 +163,24 @@ export default function SettingsScreen() {
             onValueChange={setStacking}
             trackColor={{ true: palette.accent, false: palette.surfaceHover }}
             accessibilityLabel="Stack lookalikes"
+          />
+        </View>
+      </View>
+
+      <View style={styles.card}>
+        <View style={styles.switchRow}>
+          <View style={styles.switchText}>
+            <Text style={styles.linkTitle}>Photo colour in the viewer</Text>
+            <Text style={styles.linkSubtitle}>
+              The edges of the screen and the controls take on a faint tint of the photo you’re looking at. Off keeps
+              the viewer plain black.
+            </Text>
+          </View>
+          <Switch
+            value={ambientViewer}
+            onValueChange={setAmbientViewer}
+            trackColor={{ true: palette.accent, false: palette.surfaceHover }}
+            accessibilityLabel="Photo colour in the viewer"
           />
         </View>
       </View>

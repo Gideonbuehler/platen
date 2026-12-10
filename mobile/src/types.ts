@@ -59,6 +59,11 @@ export interface AssetExif {
   country: string | null;
 }
 
+export interface MotionPhoto {
+  /** The clip's length; null when its header does not say. */
+  durationMs: number | null;
+}
+
 export interface Asset {
   id: string;
   ownerId: string;
@@ -76,7 +81,31 @@ export interface Asset {
   deletedAt: string | null;
   thumbStatus: DerivativeStatus;
   checksum: string;
+  /**
+   * The colour the photo is mostly made of, '#rrggbb', from its thumbnail.
+   * Null until the server has measured it; absent from older servers and from
+   * photos only on the phone. The viewer tints its background by it (lib/ambient).
+   */
+  dominantColor?: string | null;
+  /**
+   * A ThumbHash of the photo, base64, from its thumbnail. Images draw it as a
+   * blurred placeholder while the real one loads. Null until the server has
+   * made it; absent from older servers and from photos only on the phone.
+   */
+  thumbhash?: string | null;
   exif: AssetExif | null;
+  /**
+   * A video's scrubbing previews, at `/assets/:id/storyboard`. Not there for
+   * stills, videos only on this phone, ones the server has not made one for
+   * yet, or from a server too old to make them.
+   */
+  storyboard?: VideoStoryboard | null;
+  /**
+   * A motion photo: a still with a short clip in the same file, as Samsung
+   * and Pixel cameras write. The clip is at `/assets/:id/motion`. Absent from
+   * servers too old to look, and from photos only on the phone.
+   */
+  motionPhoto?: MotionPhoto | null;
   createdAt: string;
   updatedAt: string;
   /**
@@ -86,6 +115,20 @@ export interface Asset {
   local?: LocalCopy;
   /** Only on a group's photos: how many of the group's people it shows. */
   groupPeople?: number;
+}
+
+/**
+ * How a storyboard image is laid out: `frameCount` frames in rows of
+ * `columns` from the top left, each `frameWidth` × `frameHeight` pixels.
+ * Frame i stands for the video from `i * intervalMs` to `(i + 1) * intervalMs`.
+ */
+export interface VideoStoryboard {
+  columns: number;
+  rows: number;
+  frameCount: number;
+  frameWidth: number;
+  frameHeight: number;
+  intervalMs: number;
 }
 
 export interface LocalCopy {
@@ -161,6 +204,8 @@ export interface Album {
   name: string;
   description: string | null;
   coverAssetId: string | null;
+  /** The cover photo's ThumbHash, for a blurred cover while it loads. Absent from older servers. */
+  coverThumbhash?: string | null;
   assetCount: number;
   sharedWith: AlbumMember[];
   ownerName: string;

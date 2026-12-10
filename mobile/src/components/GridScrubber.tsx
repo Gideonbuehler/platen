@@ -13,7 +13,7 @@ import Reanimated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { duration, easeOut } from '../lib/motion';
-import { handleOffset, scrollForTouch } from '../lib/scrubber';
+import { handleOffset, isCoasting, scrollForTouch } from '../lib/scrubber';
 import { useSession } from '../lib/session';
 import { fontSize, radius, spacing } from '../lib/theme';
 
@@ -48,6 +48,7 @@ export function GridScrubber({
   labelAt,
   listRef,
   onScrub,
+  commitScroll,
 }: {
   /** The grid's scroll position. */
   scrollY: SharedValue<number>;
@@ -65,6 +66,13 @@ export function GridScrubber({
    * lifts (`settled`): the grid fetches the photos there ahead of drawing them.
    */
   onScrub?: (offset: number, settled: boolean) => void;
+  /**
+   * Scrolls the grid through its own list rather than from the UI thread,
+   * which also stops a fling still under way. Without it, a fling the grid
+   * was still coasting on when the handle was grabbed carried on underneath
+   * the drag and pulled the grid back to where it was when the finger lifted.
+   */
+  commitScroll?: (offset: number) => void;
 }) {
   const { palette } = useSession();
   const styles = useMemo(() => makeStyles(palette), [palette]);
@@ -92,7 +100,19 @@ export function GridScrubber({
     },
     [labelAt, onScrub],
   );
-  const settle = useCallback((offset: number) => onScrub?.(offset, true), [onScrub]);
+  const settle = useCallback(
+    (offset: number) => {
+      // Where the finger let go, for good: a fling still running would take it back.
+      commitScroll?.(offset);
+      onScrub?.(offset, true);
+    },
+    [onScrub, commitScroll],
+  );
+  // Grabbed while the grid was still coasting: stop the coast, at wherever the
+  // handle has got to by now (the offset is read as this runs, not as it was asked for).
+  const stopCoasting = useCallback(() => commitScroll?.(dragOffset.value), [commitScroll, dragOffset]);
+  // When the grid last moved by itself: a finger, or a fling coasting on.
+  const lastListMove = useSharedValue(0);
 
   // The date at the top of the grid, in a pill while it scrolls.
   const [pill, setPill] = useState('');
@@ -104,6 +124,7 @@ export function GridScrubber({
     () => scrollY.value,
     (now, before) => {
       if (before === null || now === before || dragging.value) return;
+      lastListMove.value = Date.now();
       if (!touchable.value) {
         touchable.value = 1;
         runOnJS(setInteractive)(true);
@@ -148,10 +169,15 @@ export function GridScrubber({
         // handle should not scroll the grid underneath first.
         .minDistance(0)
         .onBegin((event) => {
+          const coasting = isCoasting(lastListMove.value, Date.now());
           dragging.value = 1;
           shown.value = withTiming(1, { duration: 120 });
           lastLabel.value = 0;
           scrub(event.y);
+          // Scrolling from here does not stop a fling (React Native's own
+          // scroll does), and a fling keeps setting the grid's position
+          // every frame, undoing each step of the drag.
+          if (coasting) runOnJS(stopCoasting)();
         })
         .onUpdate((event) => scrub(event.y))
         .onFinalize(() => {
@@ -169,7 +195,7 @@ export function GridScrubber({
           );
         })
     );
-  }, [dragOffset, dragging, lastLabel, listRef, max, shown, touchable, trackHeight, updateLabel, settle]);
+  }, [dragOffset, dragging, lastLabel, lastListMove, listRef, max, shown, touchable, trackHeight, updateLabel, settle, stopCoasting]);
 
   const trackStyle = useAnimatedStyle(() => ({ opacity: shown.value }));
   // Every shared value is read right here, not in a helper: that is how

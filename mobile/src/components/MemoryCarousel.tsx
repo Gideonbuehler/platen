@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { retryMediaAuth, useMediaAuth } from '../lib/mediaAuth';
 import { mediaSource } from '../lib/mediaSource';
+import { thumbhashSource } from '../lib/thumbhash';
 import { setStory } from '../lib/memoryStory';
 import { useSession } from '../lib/session';
 import { fontSize, radius, spacing } from '../lib/theme';
@@ -64,6 +65,13 @@ export function MemoryCarousel({ memories }: { memories: Memory[] }) {
               onPress={() => open(index)}
               accessibilityLabel={`${memory.yearsAgo} years ago today, ${memory.assetCount} photos. Plays as a story.`}
             >
+              {/* Its colours at once, under the thumbnail and then the preview. */}
+              <Image
+                source={thumbhashSource(cover.thumbhash)}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                cachePolicy="memory"
+              />
               <Image
                 source={mediaSource(auth, `/assets/${cover.id}/preview`, cover.updatedAt)}
                 placeholder={mediaSource(auth, `/assets/${cover.id}/thumbnail`, cover.updatedAt)}
@@ -93,8 +101,11 @@ export function MemoryCarousel({ memories }: { memories: Memory[] }) {
                       <Image
                         key={asset.id}
                         source={mediaSource(auth, `/assets/${asset.id}/thumbnail`, asset.updatedAt)}
+                        placeholder={thumbhashSource(asset.thumbhash)}
+                        placeholderContentFit="cover"
                         style={styles.stripImage}
                         contentFit="cover"
+                        transition={120}
                         cachePolicy="memory-disk"
                       />
                     ))}

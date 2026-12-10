@@ -7,6 +7,7 @@ import { isShared } from '../lib/invite';
 import { showError } from '../lib/dialog';
 import { useMediaAuth } from '../lib/mediaAuth';
 import { mediaSource } from '../lib/mediaSource';
+import { thumbhashSource } from '../lib/thumbhash';
 import { useSession } from '../lib/session';
 import { fontSize, radius, spacing } from '../lib/theme';
 import type { Album } from '../types';
@@ -156,6 +157,8 @@ export function AlbumPicker({
                         {item.coverAssetId && auth ? (
                           <Image
                             source={mediaSource(auth, `/assets/${item.coverAssetId}/thumbnail`)}
+                            placeholder={thumbhashSource(item.coverThumbhash)}
+                            placeholderContentFit="cover"
                             style={styles.coverImage}
                             contentFit="cover"
                             transition={150}

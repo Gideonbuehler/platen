@@ -3,6 +3,8 @@ import type { JobType } from '@platen/shared';
 import { config } from '../config.js';
 import { dateFromFilename, plausibleOrNull } from '../lib/capture-time.js';
 import { fingerprintFile } from '../lib/fingerprint.js';
+import { dominantColorFile } from '../lib/dominant-color.js';
+import { thumbHashFile } from '../lib/thumbhash.js';
 import { sql } from '../db/index.js';
 import {
   buildStoragePath,
@@ -17,8 +19,11 @@ import {
   thumbsPath,
 } from '../lib/storage.js';
 import {
+  extractMotionClip,
   generateImageDerivatives,
   generateVideoDerivatives,
+  generateVideoStoryboard,
+  MOTION_PHOTO_MIME_TYPES,
   readImageMetadata,
   readVideoMetadata,
 } from '../services/media.js';
@@ -34,6 +39,7 @@ interface AssetRow {
   id: string;
   owner_id: string;
   type: 'image' | 'video';
+  mime_type: string;
   storage_path: string;
   original_filename: string;
   duration_ms: number | null;
@@ -59,7 +65,7 @@ function resolveOriginal(asset: AssetRow): string {
 
 async function loadAsset(assetId: string): Promise<AssetRow | null> {
   const rows = await sql<AssetRow[]>`
-    SELECT a.id, a.owner_id, a.type, a.storage_path, a.original_filename,
+    SELECT a.id, a.owner_id, a.type, a.mime_type, a.storage_path, a.original_filename,
            a.duration_ms, a.taken_at, a.created_at, a.library_id, l.path AS library_root
     FROM assets a
     LEFT JOIN external_libraries l ON l.id = a.library_id
@@ -214,6 +220,12 @@ async function handleThumbnail(assetId: string): Promise<void> {
     await invalidateAsset(assetId);
 
     await storeFingerprint(assetId, outDir);
+    await storeDominantColor(assetId, outDir);
+    await storeThumbHash(assetId, outDir);
+
+    // Not worth failing the thumbnail over: the still is what matters, and a
+    // photo left unmarked is looked at again by the startup catch-up.
+    await scanMotionPhoto(asset, absolute, outDir).catch(() => {});
   } catch (err) {
     // Mark failed so the UI can show a placeholder instead of a spinner
     // forever, then rethrow so the queue applies its retry policy.
@@ -221,12 +233,35 @@ async function handleThumbnail(assetId: string): Promise<void> {
     throw err;
   }
 
+  if (asset.type === 'video') {
+    await enqueue('storyboard', { assetId }, `storyboard:${assetId}`);
+  }
   if (config.ENABLE_ML) {
     await enqueue('embedding', { assetId }, `embedding:${assetId}`);
   }
   if (config.ENABLE_FACES) {
     await enqueue('face-detect', { assetId }, `face-detect:${assetId}`);
   }
+}
+
+/**
+ * Makes a video's scrubbing previews. A job of its own, after the thumbnail,
+ * so a long video's grid tile is not held up by them and a video ffmpeg can
+ * seek but not read through still gets its tile.
+ */
+async function handleStoryboard(assetId: string): Promise<void> {
+  const asset = await loadAsset(assetId);
+  if (!asset || asset.type !== 'video') return;
+
+  const outDir = thumbsPath(thumbDir(asset.owner_id, asset.id));
+  const storyboard = await generateVideoStoryboard(resolveOriginal(asset), outDir, asset.duration_ms);
+  if (!storyboard) return; // length unknown: the phone keeps its plain seek bar
+
+  await sql`
+    UPDATE assets SET storyboard = ${sql.json(storyboard as unknown as Record<string, never>)}
+    WHERE id = ${assetId}
+  `;
+  await invalidateAsset(assetId);
 }
 
 /**
@@ -243,6 +278,31 @@ async function storeFingerprint(assetId: string, thumbDirectory: string): Promis
   }
 }
 
+/**
+ * Copies a motion photo's clip out beside its previews, and records on the
+ * asset whether it has one. Only stills of the kinds phones write are read;
+ * everything else is marked as looked at and left alone.
+ */
+async function scanMotionPhoto(asset: AssetRow, original: string, outDir: string): Promise<void> {
+  if (asset.type !== 'image') return;
+  const clip = MOTION_PHOTO_MIME_TYPES.includes(asset.mime_type)
+    ? await extractMotionClip(original, outDir)
+    : null;
+  await sql`
+    UPDATE assets SET
+      motion_ms = ${clip ? (clip.durationMs ?? 0) : null},
+      motion_scanned_at = now()
+    WHERE id = ${asset.id}
+  `;
+}
+
+/** For photos whose thumbnail was made before motion photos were looked for. */
+async function handleMotionPhoto(assetId: string): Promise<void> {
+  const asset = await loadAsset(assetId);
+  if (!asset) return;
+  await scanMotionPhoto(asset, resolveOriginal(asset), thumbsPath(thumbDir(asset.owner_id, asset.id)));
+}
+
 /** For photos whose thumbnail was made before fingerprints existed. */
 async function handleFingerprint(assetId: string): Promise<void> {
   const asset = await loadAsset(assetId);
@@ -250,6 +310,52 @@ async function handleFingerprint(assetId: string): Promise<void> {
   const thumb = join(thumbsPath(thumbDir(asset.owner_id, asset.id)), 'thumb.webp');
   if (!(await fileExists(thumb))) return;
   await sql`UPDATE assets SET fingerprint = ${await fingerprintFile(thumb)} WHERE id = ${assetId}`;
+}
+
+/**
+ * Records the colour the phone's viewer tints its background by, from the
+ * thumbnail just made. Like the fingerprint, not worth failing the thumbnail
+ * over: without one the viewer stays black.
+ */
+async function storeDominantColor(assetId: string, thumbDirectory: string): Promise<void> {
+  try {
+    const color = await dominantColorFile(join(thumbDirectory, 'thumb.webp'));
+    await sql`UPDATE assets SET dominant_color = ${color} WHERE id = ${assetId}`;
+  } catch {
+    // Left empty; the startup catch-up tries again.
+  }
+}
+
+/** For photos whose thumbnail was made before dominant colours existed. */
+async function handleDominantColor(assetId: string): Promise<void> {
+  const asset = await loadAsset(assetId);
+  if (!asset) return;
+  const thumb = join(thumbsPath(thumbDir(asset.owner_id, asset.id)), 'thumb.webp');
+  if (!(await fileExists(thumb))) return;
+  await sql`UPDATE assets SET dominant_color = ${await dominantColorFile(thumb)} WHERE id = ${assetId}`;
+}
+
+/**
+ * Records the ThumbHash the apps draw a blurred preview from while the real
+ * thumbnail loads. Like the dominant colour, not worth failing the thumbnail
+ * over: without one the tile is plain until the image arrives.
+ */
+async function storeThumbHash(assetId: string, thumbDirectory: string): Promise<void> {
+  try {
+    const hash = await thumbHashFile(join(thumbDirectory, 'thumb.webp'));
+    await sql`UPDATE assets SET thumbhash = ${hash} WHERE id = ${assetId}`;
+  } catch {
+    // Left empty; the startup catch-up tries again.
+  }
+}
+
+/** For photos whose thumbnail was made before ThumbHashes existed. */
+async function handleThumbHash(assetId: string): Promise<void> {
+  const asset = await loadAsset(assetId);
+  if (!asset) return;
+  const thumb = join(thumbsPath(thumbDir(asset.owner_id, asset.id)), 'thumb.webp');
+  if (!(await fileExists(thumb))) return;
+  await sql`UPDATE assets SET thumbhash = ${await thumbHashFile(thumb)} WHERE id = ${assetId}`;
 }
 
 /**
@@ -491,6 +597,18 @@ export async function runJob(type: JobType, payload: Record<string, unknown>): P
     case 'fingerprint':
       if (!assetId) throw new Error('fingerprint job requires assetId');
       return handleFingerprint(assetId);
+    case 'dominant-color':
+      if (!assetId) throw new Error('dominant-color job requires assetId');
+      return handleDominantColor(assetId);
+    case 'thumbhash':
+      if (!assetId) throw new Error('thumbhash job requires assetId');
+      return handleThumbHash(assetId);
+    case 'storyboard':
+      if (!assetId) throw new Error('storyboard job requires assetId');
+      return handleStoryboard(assetId);
+    case 'motion-photo':
+      if (!assetId) throw new Error('motion-photo job requires assetId');
+      return handleMotionPhoto(assetId);
     default:
       throw new Error(`Unknown job type: ${type}`);
   }

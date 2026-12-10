@@ -1,14 +1,26 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
-import { mkdir, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import exifr from 'exifr';
 import sharp from 'sharp';
+import type { VideoStoryboard } from '@platen/shared';
 import { PREVIEW_SIZE, THUMB_SIZE } from '../config.js';
 import { plausibleOrNull } from '../lib/capture-time.js';
 import { exifDateToUtc } from '../lib/exif-time.js';
+import {
+  STORYBOARD_FRAME_EDGE,
+  fillMissingFrames,
+  planStoryboard,
+  storyboardFps,
+  storyboardFrameSeconds,
+  storyboardLayout,
+  storyboardTile,
+  type StoryboardPlan,
+} from '../lib/storyboard.js';
+import { findMotionClip, type MotionClip } from '../lib/motion-photo.js';
 
 // Concurrency is governed by the job worker; sharp's own pool would otherwise
 // spawn one thread per core per image and thrash a NAS CPU.
@@ -534,6 +546,140 @@ export async function generateVideoDerivatives(
   }
 }
 
+/**
+ * Scales every frame to fit a 160 px box, as shown: `iw*sar` first undoes
+ * non-square pixels, and ffmpeg has already turned a portrait phone video
+ * upright before any of this runs.
+ */
+const STORYBOARD_SCALE =
+  `scale=iw*sar:ih,setsar=1,` +
+  `scale=${STORYBOARD_FRAME_EDGE}:${STORYBOARD_FRAME_EDGE}:force_original_aspect_ratio=decrease`;
+
+/**
+ * Writes `storyboard.webp`: the scrubbing previews of a video, small frames
+ * evenly spaced through it and tiled in rows (see src/lib/storyboard.ts).
+ * Returns how they are laid out, or null when the video's length is unknown.
+ */
+export async function generateVideoStoryboard(
+  sourcePath: string,
+  outputDir: string,
+  durationMs: number | null,
+): Promise<VideoStoryboard | null> {
+  const plan = planStoryboard(durationMs);
+  if (!plan) return null;
+
+  await mkdir(outputDir, { recursive: true });
+  const workDir = await mkdtemp(join(tmpdir(), 'platen-storyboard-'));
+
+  try {
+    const frames =
+      plan.mode === 'seek'
+        ? await seekStoryboardFrames(sourcePath, workDir, plan)
+        : await decodeStoryboardFrames(sourcePath, workDir, plan);
+    if (frames.length === 0) throw new Error('ffmpeg wrote no storyboard frames');
+
+    // Every tile must be the same size to sit in the grid; ffmpeg gives them
+    // all the first one's, unless the video changes size part way.
+    const first = await sharp(frames[0]).metadata();
+    if (!first.width || !first.height) throw new Error('Could not read a storyboard frame');
+    const layout = storyboardLayout(frames.length, first.width, first.height, plan.intervalMs);
+
+    const tiles = await Promise.all(
+      frames.map(async (frame, index) => ({
+        input: await sharp(frame)
+          .resize(layout.frameWidth, layout.frameHeight, { fit: 'fill' })
+          .toBuffer(),
+        ...storyboardTile(index, layout),
+      })),
+    );
+
+    await sharp({
+      create: {
+        width: layout.columns * layout.frameWidth,
+        height: layout.rows * layout.frameHeight,
+        channels: 3,
+        background: { r: 0, g: 0, b: 0 },
+      },
+    })
+      .composite(tiles)
+      .webp({ quality: 70, effort: 4 })
+      .toFile(join(outputDir, 'storyboard.webp'));
+
+    return layout;
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Short videos: one pass through, keeping a frame per interval, the first half
+ * an interval in. Frames ffmpeg's rounding leaves off the end are simply not
+ * there; the phone shows the last one for the time they would have covered.
+ */
+async function decodeStoryboardFrames(
+  sourcePath: string,
+  workDir: string,
+  plan: StoryboardPlan,
+): Promise<string[]> {
+  const pattern = join(workDir, 'frame-%04d.png');
+  await run(
+    'ffmpeg',
+    [
+      '-v', 'error',
+      '-ss', storyboardFrameSeconds(0, plan.intervalMs).toFixed(3),
+      '-i', sourcePath,
+      '-an',
+      '-vf', `fps=${storyboardFps(plan.intervalMs).toFixed(6)},${STORYBOARD_SCALE}`,
+      '-frames:v', String(plan.frameCount),
+      '-y', pattern,
+    ],
+    600_000,
+  );
+
+  let written = (await readdir(workDir)).filter((name) => name.startsWith('frame-')).sort();
+  if (written.length === 0) {
+    // Half an interval into a clip of a frame or two can already be past its end.
+    await run('ffmpeg', [
+      '-v', 'error', '-i', sourcePath, '-an', '-vf', STORYBOARD_SCALE, '-frames:v', '1', '-y',
+      join(workDir, 'frame-0001.png'),
+    ]);
+    written = (await readdir(workDir)).filter((name) => name.startsWith('frame-'));
+  }
+  return written.map((name) => join(workDir, name));
+}
+
+/**
+ * Long videos: a seek to each frame's time, so only the stretch from the
+ * keyframe before it is decoded rather than the whole video.
+ */
+async function seekStoryboardFrames(
+  sourcePath: string,
+  workDir: string,
+  plan: StoryboardPlan,
+): Promise<string[]> {
+  const frames: (string | null)[] = [];
+  for (let index = 0; index < plan.frameCount; index++) {
+    const out = join(workDir, `frame-${String(index).padStart(4, '0')}.png`);
+    try {
+      await run(
+        'ffmpeg',
+        [
+          '-v', 'error',
+          '-ss', storyboardFrameSeconds(index, plan.intervalMs).toFixed(3),
+          '-i', sourcePath,
+          '-an', '-vf', STORYBOARD_SCALE, '-frames:v', '1', '-y', out,
+        ],
+        60_000,
+      );
+      const info = await stat(out).catch(() => null);
+      frames.push(info && info.size > 0 ? out : null);
+    } catch {
+      frames.push(null);
+    }
+  }
+  return fillMissingFrames(frames) ?? [];
+}
+
 export async function hasFfmpeg(): Promise<boolean> {
   try {
     await run('ffprobe', ['-version'], 10_000);
@@ -541,4 +687,43 @@ export async function hasFfmpeg(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Stills that can carry a motion photo's clip. */
+export const MOTION_PHOTO_MIME_TYPES = ['image/jpeg', 'image/heic', 'image/heif'];
+
+/**
+ * Past this a file is read as not a motion photo. Phones write a few
+ * megabytes of picture and a few of clip; reading a 200 MB panorama whole to
+ * find nothing is not worth it.
+ */
+const MOTION_SCAN_MAX_BYTES = 80 * 1024 * 1024;
+
+/**
+ * Copies a motion photo's clip to `motion.mp4` beside the asset's previews,
+ * or removes a stale one when the file has none. Returns the clip found.
+ *
+ * Written to a temporary name and renamed into place, so a phone playing the
+ * clip while it is regenerated never reads half a file.
+ */
+export async function extractMotionClip(sourcePath: string, outputDir: string): Promise<MotionClip | null> {
+  const target = join(outputDir, 'motion.mp4');
+  const info = await stat(sourcePath);
+  const bytes = info.size <= MOTION_SCAN_MAX_BYTES ? await readFile(sourcePath) : null;
+  const clip = bytes ? findMotionClip(bytes) : null;
+  if (!bytes || !clip) {
+    await rm(target, { force: true });
+    return null;
+  }
+
+  await mkdir(outputDir, { recursive: true });
+  const staging = join(outputDir, `motion.${randomUUID()}.tmp`);
+  try {
+    await writeFile(staging, bytes.subarray(clip.offset, clip.offset + clip.length));
+    await rename(staging, target);
+  } catch (err) {
+    await rm(staging, { force: true });
+    throw err;
+  }
+  return clip;
 }

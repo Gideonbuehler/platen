@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { sql } from '../db/index.js';
+import { MOTION_PHOTO_MIME_TYPES } from '../services/media.js';
 import { enqueueMany } from './queue.js';
 
 /**
@@ -59,12 +60,69 @@ export async function queueMissingFingerprints(): Promise<number> {
   return enqueueMany('fingerprint', missing.map((row) => row.id));
 }
 
+/** Photos with a thumbnail but no dominant colour yet, for the phone viewer's tint. */
+export async function queueMissingDominantColors(): Promise<number> {
+  const missing = await sql<{ id: string }[]>`
+    SELECT id FROM assets WHERE deleted_at IS NULL AND thumb_status = 'ready' AND dominant_color IS NULL
+  `;
+  return enqueueMany('dominant-color', missing.map((row) => row.id));
+}
+
+/** Photos with a thumbnail but no ThumbHash yet, for the apps' blurred previews. */
+export async function queueMissingThumbHashes(): Promise<number> {
+  const missing = await sql<{ id: string }[]>`
+    SELECT id FROM assets WHERE deleted_at IS NULL AND thumb_status = 'ready' AND thumbhash IS NULL
+  `;
+  return enqueueMany('thumbhash', missing.map((row) => row.id));
+}
+
+/**
+ * Videos with a thumbnail but no scrubbing previews yet, from before the
+ * server made them. One whose storyboard failed keeps its failed job, which
+ * holds its key, so it is not tried again on every start.
+ */
+export async function queueMissingStoryboards(): Promise<number> {
+  const missing = await sql<{ id: string }[]>`
+    SELECT id FROM assets
+    WHERE deleted_at IS NULL
+      AND type = 'video'
+      AND thumb_status = 'ready'
+      AND duration_ms > 0
+      AND storyboard IS NULL
+  `;
+  return enqueueMany('storyboard', missing.map((row) => row.id));
+}
+
+/**
+ * Stills of the kinds phones write that have never been looked at for a
+ * motion photo's clip: everything from before the server knew to look.
+ */
+export async function queueUnscannedMotionPhotos(): Promise<number> {
+  const unscanned = await sql<{ id: string }[]>`
+    SELECT id FROM assets
+    WHERE deleted_at IS NULL
+      AND type = 'image'
+      AND thumb_status = 'ready'
+      AND motion_scanned_at IS NULL
+      AND mime_type = ANY(${MOTION_PHOTO_MIME_TYPES}::text[])
+  `;
+  return enqueueMany('motion-photo', unscanned.map((row) => row.id));
+}
+
 /** At startup: catch up whichever features are on, and repair dates. */
 export async function backfillEnabledFeatures(log: (message: string) => void): Promise<void> {
   const redated = await queueImplausibleDates();
   if (redated > 0) log(`Queued ${redated} photo(s) dated 1970 to find their real date.`);
   const unprinted = await queueMissingFingerprints();
   if (unprinted > 0) log(`Queued ${unprinted} photo(s) for copy detection.`);
+  const uncoloured = await queueMissingDominantColors();
+  if (uncoloured > 0) log(`Queued ${uncoloured} photo(s) to find their main colour.`);
+  const unhashed = await queueMissingThumbHashes();
+  if (unhashed > 0) log(`Queued ${unhashed} photo(s) for blurred previews.`);
+  const unboarded = await queueMissingStoryboards();
+  if (unboarded > 0) log(`Queued ${unboarded} video(s) for scrubbing previews.`);
+  const unscanned = await queueUnscannedMotionPhotos();
+  if (unscanned > 0) log(`Queued ${unscanned} photo(s) to look for motion-photo clips.`);
   if (config.ENABLE_ML) {
     const queued = await queueMissingEmbeddings();
     if (queued > 0) log(`Queued ${queued} photo(s) for the search index.`);

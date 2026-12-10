@@ -145,9 +145,51 @@ export interface Asset {
   thumbStatus: DerivativeStatus;
   /** sha256 of the original bytes, hex. Clients use this to skip re-uploads. */
   checksum: string;
+  /**
+   * The colour the photo is mostly made of, '#rrggbb', from its thumbnail
+   * (greys included). Null until the thumbnail exists. The phone's viewer
+   * tints its background and accent with it.
+   */
+  dominantColor: string | null;
+  /**
+   * A ThumbHash of the photo, base64, from its thumbnail: the apps decode it
+   * into a blurred preview shown while the real image loads. Null until the
+   * thumbnail exists.
+   */
+  thumbhash: string | null;
   exif: AssetExif | null;
+  /**
+   * A video's scrubbing previews, served at `/assets/:id/storyboard`; null for
+   * stills and for videos the server has not made one for yet.
+   */
+  storyboard: VideoStoryboard | null;
+  /**
+   * Set on a motion photo: a still with a short clip in the same file, as
+   * Samsung and Pixel cameras write. The clip is at `/assets/:id/motion`.
+   */
+  motionPhoto: MotionPhoto | null;
   createdAt: IsoDate;
   updatedAt: IsoDate;
+}
+
+/**
+ * How a video's storyboard image is laid out: `frameCount` small frames, in
+ * rows of `columns` from the top left, each `frameWidth` × `frameHeight`
+ * pixels. Frame i stands for the stretch of video from `i * intervalMs` to
+ * `(i + 1) * intervalMs` and was taken from its middle.
+ */
+export interface VideoStoryboard {
+  columns: number;
+  rows: number;
+  frameCount: number;
+  frameWidth: number;
+  frameHeight: number;
+  intervalMs: number;
+}
+
+export interface MotionPhoto {
+  /** The clip's length; null when its header does not say. */
+  durationMs: number | null;
 }
 
 /** A day-bucketed slice of the timeline. The web grid asks for buckets lazily
@@ -206,6 +248,8 @@ export interface Album {
   name: string;
   description: string | null;
   coverAssetId: string | null;
+  /** The cover photo's ThumbHash (see Asset.thumbhash), for a blurred cover while it loads. */
+  coverThumbhash: string | null;
   assetCount: number;
   /** Users this album has been shared with in-app (not public links). */
   sharedWith: AlbumMember[];
@@ -528,7 +572,11 @@ export type JobType =
   | 'file-purge'
   | 'sidecar'
   | 'sidecar-sweep'
-  | 'fingerprint';
+  | 'fingerprint'
+  | 'dominant-color'
+  | 'thumbhash'
+  | 'storyboard'
+  | 'motion-photo';
 
 export interface JobStats {
   type: JobType;

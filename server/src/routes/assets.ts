@@ -36,7 +36,7 @@ import {
   thumbsPath,
 } from '../lib/storage.js';
 import { auth, MEDIA_ROUTE, requireAuth } from '../middleware/auth.js';
-import { getCached, previewKey, setCached, thumbKey } from '../services/cache.js';
+import { getCached, previewKey, setCached, storyboardKey, thumbKey } from '../services/cache.js';
 import { enqueue } from '../jobs/queue.js';
 import { config } from '../config.js';
 
@@ -807,7 +807,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
   const sendDerivative = async (
     reply: FastifyReply,
     row: { id: string; owner_id: string },
-    file: 'thumb.webp' | 'preview.webp',
+    file: 'thumb.webp' | 'preview.webp' | 'storyboard.webp',
     key: string,
   ): Promise<FastifyReply> => {
     const cached = await getCached(key);
@@ -850,6 +850,29 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const row = await loadMediaAsset(id, userId);
     return sendDerivative(reply, row, 'preview.webp', previewKey(row.id));
+  });
+
+  /** A video's scrubbing previews, tiled; how they are laid out is the asset's `storyboard`. */
+  app.get('/:id/storyboard', MEDIA_ROUTE, async (request, reply) => {
+    const { userId } = auth(request);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const row = await loadMediaAsset(id, userId);
+    return sendDerivative(reply, row, 'storyboard.webp', storyboardKey(row.id));
+  });
+
+  /**
+   * A motion photo's clip, copied out of the original when its thumbnail was
+   * made. Not cached like the previews: players ask for ranges of it, and it
+   * is fetched once per hold rather than once per tile.
+   */
+  app.get('/:id/motion', MEDIA_ROUTE, async (request, reply) => {
+    const { userId } = auth(request);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const row = await loadMediaAsset(id, userId);
+    return sendFile(reply, join(thumbsPath(thumbDir(row.owner_id, row.id)), 'motion.mp4'), 'video/mp4', {
+      rangeHeader: request.headers.range,
+      cacheControl: IMMUTABLE_PRIVATE,
+    });
   });
 
   app.get('/:id/original', MEDIA_ROUTE, async (request, reply) => {
@@ -939,7 +962,10 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     await loadOwnedAsset(id, userId);
     await sql`UPDATE assets SET thumb_status = 'pending' WHERE id = ${id}`;
-    await sql`DELETE FROM jobs WHERE dedupe_key IN (${`metadata:${id}`}, ${`thumbnail:${id}`})`;
+    await sql`
+      DELETE FROM jobs
+      WHERE dedupe_key IN (${`metadata:${id}`}, ${`thumbnail:${id}`}, ${`storyboard:${id}`})
+    `;
     await enqueue('metadata', { assetId: id }, `metadata:${id}`);
     return reply.code(202).send({ queued: true });
   });
