@@ -151,6 +151,12 @@ export interface Asset {
    * tints its background and accent with it.
    */
   dominantColor: string | null;
+  /**
+   * A ThumbHash of the photo, base64, from its thumbnail: the apps decode it
+   * into a blurred preview shown while the real image loads. Null until the
+   * thumbnail exists.
+   */
+  thumbhash: string | null;
   exif: AssetExif | null;
   createdAt: IsoDate;
   updatedAt: IsoDate;
@@ -212,6 +218,8 @@ export interface Album {
   name: string;
   description: string | null;
   coverAssetId: string | null;
+  /** The cover photo's ThumbHash (see Asset.thumbhash), for a blurred cover while it loads. */
+  coverThumbhash: string | null;
   assetCount: number;
   /** Users this album has been shared with in-app (not public links). */
   sharedWith: AlbumMember[];
@@ -535,7 +543,8 @@ export type JobType =
   | 'sidecar'
   | 'sidecar-sweep'
   | 'fingerprint'
-  | 'dominant-color';
+  | 'dominant-color'
+  | 'thumbhash';
 
 export interface JobStats {
   type: JobType;

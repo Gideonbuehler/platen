@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { dateFromFilename, plausibleOrNull } from '../lib/capture-time.js';
 import { fingerprintFile } from '../lib/fingerprint.js';
 import { dominantColorFile } from '../lib/dominant-color.js';
+import { thumbHashFile } from '../lib/thumbhash.js';
 import { sql } from '../db/index.js';
 import {
   buildStoragePath,
@@ -216,6 +217,7 @@ async function handleThumbnail(assetId: string): Promise<void> {
 
     await storeFingerprint(assetId, outDir);
     await storeDominantColor(assetId, outDir);
+    await storeThumbHash(assetId, outDir);
   } catch (err) {
     // Mark failed so the UI can show a placeholder instead of a spinner
     // forever, then rethrow so the queue applies its retry policy.
@@ -275,6 +277,29 @@ async function handleDominantColor(assetId: string): Promise<void> {
   const thumb = join(thumbsPath(thumbDir(asset.owner_id, asset.id)), 'thumb.webp');
   if (!(await fileExists(thumb))) return;
   await sql`UPDATE assets SET dominant_color = ${await dominantColorFile(thumb)} WHERE id = ${assetId}`;
+}
+
+/**
+ * Records the ThumbHash the apps draw a blurred preview from while the real
+ * thumbnail loads. Like the dominant colour, not worth failing the thumbnail
+ * over: without one the tile is plain until the image arrives.
+ */
+async function storeThumbHash(assetId: string, thumbDirectory: string): Promise<void> {
+  try {
+    const hash = await thumbHashFile(join(thumbDirectory, 'thumb.webp'));
+    await sql`UPDATE assets SET thumbhash = ${hash} WHERE id = ${assetId}`;
+  } catch {
+    // Left empty; the startup catch-up tries again.
+  }
+}
+
+/** For photos whose thumbnail was made before ThumbHashes existed. */
+async function handleThumbHash(assetId: string): Promise<void> {
+  const asset = await loadAsset(assetId);
+  if (!asset) return;
+  const thumb = join(thumbsPath(thumbDir(asset.owner_id, asset.id)), 'thumb.webp');
+  if (!(await fileExists(thumb))) return;
+  await sql`UPDATE assets SET thumbhash = ${await thumbHashFile(thumb)} WHERE id = ${assetId}`;
 }
 
 /**
@@ -519,6 +544,9 @@ export async function runJob(type: JobType, payload: Record<string, unknown>): P
     case 'dominant-color':
       if (!assetId) throw new Error('dominant-color job requires assetId');
       return handleDominantColor(assetId);
+    case 'thumbhash':
+      if (!assetId) throw new Error('thumbhash job requires assetId');
+      return handleThumbHash(assetId);
     default:
       throw new Error(`Unknown job type: ${type}`);
   }

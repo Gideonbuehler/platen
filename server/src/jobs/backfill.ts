@@ -67,6 +67,14 @@ export async function queueMissingDominantColors(): Promise<number> {
   return enqueueMany('dominant-color', missing.map((row) => row.id));
 }
 
+/** Photos with a thumbnail but no ThumbHash yet, for the apps' blurred previews. */
+export async function queueMissingThumbHashes(): Promise<number> {
+  const missing = await sql<{ id: string }[]>`
+    SELECT id FROM assets WHERE deleted_at IS NULL AND thumb_status = 'ready' AND thumbhash IS NULL
+  `;
+  return enqueueMany('thumbhash', missing.map((row) => row.id));
+}
+
 /** At startup: catch up whichever features are on, and repair dates. */
 export async function backfillEnabledFeatures(log: (message: string) => void): Promise<void> {
   const redated = await queueImplausibleDates();
@@ -75,6 +83,8 @@ export async function backfillEnabledFeatures(log: (message: string) => void): P
   if (unprinted > 0) log(`Queued ${unprinted} photo(s) for copy detection.`);
   const uncoloured = await queueMissingDominantColors();
   if (uncoloured > 0) log(`Queued ${uncoloured} photo(s) to find their main colour.`);
+  const unhashed = await queueMissingThumbHashes();
+  if (unhashed > 0) log(`Queued ${unhashed} photo(s) for blurred previews.`);
   if (config.ENABLE_ML) {
     const queued = await queueMissingEmbeddings();
     if (queued > 0) log(`Queued ${queued} photo(s) for the search index.`);
