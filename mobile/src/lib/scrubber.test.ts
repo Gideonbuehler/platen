@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
-import { handleOffset, scrollForTouch } from './scrubber';
+import { COASTING_MS, handleOffset, isCoasting, scrollForTouch } from './scrubber';
 
 describe('the grid scrollbar', () => {
   it('moves its handle down the track as the grid scrolls', () => {
@@ -21,5 +21,11 @@ describe('the grid scrollbar', () => {
     assert.equal(scroll, 5_000);
     // The handle's centre is then at the finger.
     assert.equal(handleOffset(600, 40, scroll, 10_000) + 20, 300);
+  });
+
+  it('takes the grid as still coasting only if it moved a moment ago', () => {
+    assert.equal(isCoasting(10_000, 10_016), true, 'moved last frame: a fling is running');
+    assert.equal(isCoasting(10_000, 10_000 + COASTING_MS), false, 'still for a while');
+    assert.equal(isCoasting(0, 50), false, 'never moved');
   });
 });

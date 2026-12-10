@@ -21,3 +21,15 @@ export function scrollForTouch(y: number, trackHeight: number, handleHeight: num
   const fraction = Math.min(1, Math.max(0, (y - handleHeight / 2) / travel));
   return fraction * maxScroll;
 }
+
+/** How recently the grid must have moved by itself to be taken as still moving. */
+export const COASTING_MS = 120;
+
+/**
+ * Whether the grid is still moving by itself (a fling coasting on) when the
+ * handle is grabbed: it moved within the last few frames.
+ */
+export function isCoasting(lastMovedAt: number, now: number): boolean {
+  'worklet';
+  return lastMovedAt > 0 && now - lastMovedAt < COASTING_MS;
+}

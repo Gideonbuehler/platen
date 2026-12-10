@@ -24,12 +24,8 @@ export const OPEN_EASING = Easing.bezier(0.3, 0, 0, 1);
 export const CLOSE_MS = 260;
 export const CLOSE_EASING = Easing.bezier(0.2, 0, 0, 1);
 
-export interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export { fitRect, type Rect } from './flightMath';
+import type { Rect } from './flightMath';
 
 // --- a photo being opened from its tile -------------------------------------------
 
@@ -159,11 +155,4 @@ export function rememberAspect(id: string, width: number, height: number): void 
 
 export function aspectOf(id: string, fallbackWidth?: number | null, fallbackHeight?: number | null): number {
   return aspects.get(id) ?? (fallbackWidth && fallbackHeight ? fallbackWidth / fallbackHeight : 1);
-}
-
-/** Where a photo of this shape sits when it fills a screen this size. */
-export function fitRect(aspect: number, screenWidth: number, screenHeight: number): Rect {
-  const width = Math.min(screenWidth, screenHeight * aspect);
-  const height = width / aspect;
-  return { x: (screenWidth - width) / 2, y: (screenHeight - height) / 2, width, height };
 }

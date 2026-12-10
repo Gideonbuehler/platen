@@ -1095,6 +1095,14 @@ export function PhotoGrid({
     [rows, layout, listHeaderHeight, rowHeight, viewportHeight, fromPhoneFor, auth, derivative],
   );
 
+  // The scrollbar's position, set through the list itself: React Native's own
+  // scroll stops a fling still coasting, which would otherwise carry on under
+  // the scrollbar and pull the grid back once it was let go (GridScrubber).
+  const commitScroll = useCallback(
+    (offset: number) => listRef.current?.scrollToOffset({ offset, animated: false }),
+    [listRef],
+  );
+
   // As tall as the whole timeline will be, while it is still loading.
   const expectedTotal = useMemo(
     () => (expectedDays && groupByDate ? expectedHeight(expectedDays, columns, HEADER_HEIGHT, rowHeight) : 0),
@@ -1205,6 +1213,7 @@ export function PhotoGrid({
           labelAt={labelAt}
           listRef={scrollRef}
           onScrub={onScrub}
+          commitScroll={commitScroll}
         />
       )}
 

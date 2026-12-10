@@ -5,6 +5,7 @@ import {
   BackHandler,
   Dimensions,
   FlatList,
+  Platform,
   Pressable,
   type GestureResponderEvent,
   type NativeScrollEvent,
@@ -15,7 +16,8 @@ import {
   View,
 } from 'react-native';
 import { Image, type ImageSource } from 'expo-image';
-import { useVideoPlayer, VideoView } from 'expo-video';
+import { BlurView } from 'expo-blur';
+import { useVideoPlayer, VideoView, type VideoPlayer } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,12 +30,13 @@ import { confirmAndDelete, type DeleteOutcome } from '../../src/lib/deleteMedia'
 import { announceChange } from '../../src/lib/galleryChanges';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaQueryUrl, mediaSource } from '../../src/lib/mediaSource';
+import { ZoomableImage } from '../../src/components/ZoomableImage';
 import {
   INFO_SPRING,
-  ZoomableImage,
+  useViewerSwipe,
   type DismissHandlers,
   type InfoHandlers,
-} from '../../src/components/ZoomableImage';
+} from '../../src/components/viewerSwipe';
 import { announceStacksChanged } from '../../src/lib/stacking';
 import { getViewerAlbum, getViewerAssets, indexOfAsset, stackOf } from '../../src/lib/viewer';
 import { markSaved, saveToPhone } from '../../src/lib/sharedSave';
@@ -42,7 +45,7 @@ import { PhotoSocialSheet } from '../../src/components/PhotoSocialSheet';
 import { Avatar } from '../../src/components/Avatar';
 import { Scrim } from '../../src/components/Scrim';
 import { useSession } from '../../src/lib/session';
-import { fontSize, radius, spacing } from '../../src/lib/theme';
+import { dark as darkPalette, fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Asset, PhotoSocial } from '../../src/types';
 import { showError, showToast } from '../../src/lib/dialog';
 import { ensureInPlaten } from '../../src/lib/platenCopies';
@@ -57,6 +60,11 @@ import Reanimated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { MenuSheet, type MenuItem } from '../../src/components/MenuSheet';
+import { VideoControls, VIDEO_CONTROLS_HEIGHT } from '../../src/components/VideoControls';
+import { splitActions, viewerActions, type ViewerActionKey } from '../../src/lib/viewerActions';
+import { pagerCheck, PAGER_REST_MS, settlePage } from '../../src/lib/pager';
+import { autoHideControls, CONTROLS_HIDE_MS } from '../../src/lib/videoChrome';
 import {
   aspectOf,
   CLOSE_EASING,
@@ -99,11 +107,16 @@ function formatBytes(bytes: number): string {
 }
 
 /**
- * One video page.
+ * One video page, filling the screen like a photo, with the viewer's own
+ * controls over its bottom (VideoControls) in place of the player's.
  *
- * Its own component so the player hook is scoped to a single asset — a hook
- * cannot be called per item inside a list render. Playback follows visibility,
- * or every video in the mounted window would play at once.
+ * A tap shows or hides the viewer's controls; a swipe down closes and a swipe
+ * up shows the info, like a photo (useViewerSwipe).
+ *
+ * Only the page being looked at has a player (ActiveVideo); the pages either
+ * side show the poster. A player is built and torn down on the UI thread,
+ * and building one for the page coming into view stalled the swipe part way,
+ * with half of each page showing.
  */
 function VideoPage({
   uri,
@@ -111,49 +124,104 @@ function VideoPage({
   isActive,
   width,
   height,
+  aspect,
+  onTap,
   onReady,
+  onPlayer,
+  dismiss,
+  info,
 }: {
   uri: string;
   poster: ImageSource | undefined;
   isActive: boolean;
   width: number;
   height: number;
+  /** Width over height of the video, to know where it sits mid-swipe. */
+  aspect: number;
+  onTap: () => void;
   /** The poster frame has drawn. */
   onReady?: () => void;
+  /** The player, as it comes (`here`) and goes. */
+  onPlayer?: (player: VideoPlayer, here: boolean) => void;
+  dismiss?: DismissHandlers;
+  info?: InfoHandlers;
+}) {
+  const swipe = useViewerSwipe({ width, height, rest: fitRect(aspect, width, height), enabled: true, dismiss, info });
+  const tap = useMemo(
+    () =>
+      Gesture.Tap()
+        .runOnJS(true)
+        .maxDistance(10)
+        .onEnd((_event, success) => {
+          if (success) onTap();
+        }),
+    [onTap],
+  );
+  const gesture = useMemo(() => Gesture.Race(swipe.gesture, tap), [swipe.gesture, tap]);
+
+  return (
+    <GestureDetector gesture={gesture}>
+      <Reanimated.View style={[{ width, height }, swipe.style]} collapsable={false}>
+        {/* Behind the player so the frame is filled while the stream buffers,
+            instead of a black rectangle. */}
+        <Image
+          source={poster}
+          style={StyleSheet.absoluteFill}
+          contentFit="contain"
+          cachePolicy="memory-disk"
+          onLoad={onReady}
+        />
+        {isActive && <ActiveVideo uri={uri} width={width} height={height} onPlayer={onPlayer} />}
+      </Reanimated.View>
+    </GestureDetector>
+  );
+}
+
+/** The player of the video being looked at: plays as it appears, and is let go as it is paged away from. */
+function ActiveVideo({
+  uri,
+  width,
+  height,
+  onPlayer,
+}: {
+  uri: string;
+  width: number;
+  height: number;
+  onPlayer?: (player: VideoPlayer, here: boolean) => void;
 }) {
   // The address it started with, so a token refresh mid-video does not hand
   // the player a new source and restart playback from the beginning.
   const [source] = useState(uri);
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = false;
+    // For the controls' time and seek bar.
+    instance.timeUpdateEventInterval = 0.1;
+    instance.play();
   });
 
   useEffect(() => {
-    if (isActive) player.play();
-    else player.pause();
-  }, [isActive, player]);
+    onPlayer?.(player, true);
+    return () => onPlayer?.(player, false);
+  }, [player, onPlayer]);
 
+  // No touches: taps and swipes go to the page around it.
   return (
-    <View style={{ width, height }}>
-      {/* Behind the player so the frame is filled while the stream buffers,
-          instead of a black rectangle. */}
-      <Image
-        source={poster}
-        style={StyleSheet.absoluteFill}
-        contentFit="contain"
-        cachePolicy="memory-disk"
-        onLoad={onReady}
-      />
-      <VideoView
-        player={player}
-        style={{ width, height }}
-        contentFit="contain"
-        nativeControls
-        allowsFullscreen
-        allowsPictureInPicture
-      />
+    <View style={{ width, height }} pointerEvents="none">
+      <VideoView player={player} style={{ width, height }} contentFit="contain" nativeControls={false} />
     </View>
   );
+}
+
+/**
+ * What a page draws, and so what a closing photo shrinks from: the same
+ * image, so it comes straight from memory. A photo prefers the phone's own
+ * file; a video's poster prefers Platen's preview, since the phone's copy is
+ * the video itself.
+ */
+function pageImage(item: Asset, auth: ReturnType<typeof useMediaAuth>): ImageSource | undefined {
+  const onPhone = item.local ? { uri: item.local.uri } : undefined;
+  const serverPreview = isLocalOnly(item) ? undefined : mediaSource(auth, `/assets/${item.id}/preview`, item.updatedAt);
+  return item.type === 'video' ? (serverPreview ?? onPhone) : (onPhone ?? serverPreview);
 }
 
 /** The photo growing out of its tile to fill the screen. */
@@ -166,12 +234,14 @@ function openFlight(
 ): Flight {
   const current = list.find((item) => item.id === opening.id);
   const screen = Dimensions.get('window');
+  const aspect = aspectOf(opening.id, current?.width, current?.height);
   return {
     key,
     source: opening.source,
     placeholder: opening.placeholder,
+    aspect,
     from: relativeTo(opening.tile, origin),
-    to: fitRect(aspectOf(opening.id, current?.width, current?.height), screen.width, screen.height),
+    to: fitRect(aspect, screen.width, screen.height),
     duration: OPEN_MS,
     easing: OPEN_EASING,
     onStart: () => handlers.current.start(),
@@ -190,6 +260,8 @@ export default function PhotoScreen() {
   const styles = stylesFor(palette);
 
   const { width, height } = Dimensions.get('window');
+  // The action bar's distance from the bottom of the screen.
+  const barBottom = Math.max(insets.bottom, spacing.lg) + spacing.md;
 
   const [assets, setAssets] = useState<Asset[]>(() =>
     indexOfAsset(id) >= 0 ? getViewerAssets() : [],
@@ -535,19 +607,18 @@ export default function PhotoScreen() {
       return;
     }
     const screen = Dimensions.get('window');
-    const from =
-      dragged ?? fitRect(aspectOf(current.id, current.width, current.height), screen.width, screen.height);
+    const aspect = aspectOf(current.id, current.width, current.height);
+    const from = dragged ?? fitRect(aspect, screen.width, screen.height);
     const tile = await locateTile(current.id);
     const to = tile ? relativeTo(tile, origin.current) : null;
-    const source = current.local
-      ? { uri: current.local.uri }
-      : mediaSource(auth, `/assets/${current.id}/preview`, current.updatedAt);
+    const source = pageImage(current, auth);
     // Tapped through to the grid while the tile was being found: gone already.
     if (left.current) return;
     setChromeVisible(false);
     setFlight({
       key: ++flightKey.current,
       source: source ?? { uri: '' },
+      aspect,
       from,
       to,
       duration: CLOSE_MS,
@@ -599,14 +670,13 @@ export default function PhotoScreen() {
       const target = tile ? relativeTo(tile, origin.current) : null;
       closeTarget.value = target;
       const screen = Dimensions.get('window');
-      const source = current.local
-        ? { uri: current.local.uri }
-        : mediaSource(auth, `/assets/${current.id}/preview`, current.updatedAt);
+      const aspect = aspectOf(current.id, current.width, current.height);
       armedKey.current = ++flightKey.current;
       setFlight({
         key: armedKey.current,
-        source: source ?? { uri: '' },
-        from: fitRect(aspectOf(current.id, current.width, current.height), screen.width, screen.height),
+        source: pageImage(current, auth) ?? { uri: '' },
+        aspect,
+        from: fitRect(aspect, screen.width, screen.height),
         to: target,
         duration: CLOSE_MS,
         easing: CLOSE_EASING,
@@ -716,12 +786,49 @@ export default function PhotoScreen() {
     [positionOf, pageWidth],
   );
 
-  const onSettled = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const next = Math.round(event.nativeEvent.contentOffset.x / pageWidth);
-      setIndex((current) => (next === current ? current : Math.max(0, Math.min(next, assets.length - 1))));
+  // Wherever the strip comes to rest, it is lined up on a page: Android snaps
+  // once as the finger lifts, and a snap cut short was never tried again,
+  // leaving part of two pages showing (see lib/pager).
+  const settleAt = useCallback(
+    (offset: number) => {
+      const { index: next, aligned } = settlePage(offset, pageWidth, assets.length);
+      if (!aligned) pagerRef.current?.scrollToOffset({ offset: next * pageWidth, animated: true });
+      setIndex((current) => (next === current ? current : next));
     },
     [pageWidth, assets.length],
+  );
+  const onSettled = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => settleAt(event.nativeEvent.contentOffset.x),
+    [settleAt],
+  );
+  // And in case no end-of-scroll event comes at all (a lost finger lift, a
+  // fling stopped by a stall): a moment after the strip stops, it is checked.
+  const pagerWatch = useRef({ offset: 0, movedAt: 0, dragging: false, timer: null as ReturnType<typeof setTimeout> | null });
+  const checkPager = useCallback(() => {
+    const watch = pagerWatch.current;
+    watch.timer = null;
+    if (pagerCheck(watch.dragging, Date.now() - watch.movedAt) === 'wait') {
+      watch.timer = setTimeout(checkPager, PAGER_REST_MS);
+      return;
+    }
+    watch.dragging = false;
+    settleAt(watch.offset);
+  }, [settleAt]);
+  const watchPager = useCallback(
+    (offset: number) => {
+      const watch = pagerWatch.current;
+      watch.offset = offset;
+      watch.movedAt = Date.now();
+      if (watch.timer) clearTimeout(watch.timer);
+      watch.timer = setTimeout(checkPager, PAGER_REST_MS);
+    },
+    [checkPager],
+  );
+  useEffect(
+    () => () => {
+      if (pagerWatch.current.timer) clearTimeout(pagerWatch.current.timer);
+    },
+    [],
   );
 
   // The photos either side are fetched ahead, so a swipe lands on a sharp one.
@@ -826,6 +933,13 @@ export default function PhotoScreen() {
     [pageWidth],
   );
 
+  // The player of the video being looked at, for its controls.
+  const [activePlayer, setActivePlayer] = useState<VideoPlayer | null>(null);
+  const onPlayer = useCallback(
+    (player: VideoPlayer, here: boolean) => setActivePlayer((current) => (here ? player : current === player ? null : current)),
+    [],
+  );
+
   const renderPage = useCallback(
     ({ item, index: itemIndex }: { item: Asset; index: number }) => (
       <ViewerPage
@@ -839,11 +953,129 @@ export default function PhotoScreen() {
         dismiss={itemIndex === index ? dismiss : undefined}
         info={itemIndex === index ? info : undefined}
         onDrawn={itemIndex === index ? onActiveDrawn : undefined}
+        onPlayer={onPlayer}
       />
     ),
-    [index, width, height, auth, onTapPhoto, dismiss, info, onActiveDrawn],
+    [index, width, height, auth, onTapPhoto, dismiss, info, onActiveDrawn, onPlayer],
   );
 
+
+
+  // --- the action bar ----------------------------------------------------------
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => setMoreOpen(false), [index]);
+  const videoControls = asset?.type === 'video' ? activePlayer : null;
+  // Where things over the bar start: above the video's controls, over a video.
+  const aboveBar = barBottom + ACTION_BAR_HEIGHT + spacing.sm + (videoControls ? VIDEO_CONTROLS_HEIGHT + spacing.sm : 0);
+
+  // While a video plays, the controls step aside after a few seconds
+  // untouched; a tap on the video brings them back, and so does its end.
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const [controlsHeld, setControlsHeld] = useState(false);
+  const [controlsTouchedAt, setControlsTouchedAt] = useState(0);
+  const onControlsActivity = useCallback((held: boolean) => {
+    setControlsHeld(held);
+    setControlsTouchedAt(Date.now());
+  }, []);
+  useEffect(() => {
+    setControlsHeld(false);
+    if (!videoControls) {
+      setVideoPlaying(false);
+      return;
+    }
+    setVideoPlaying(videoControls.playing);
+    const playing = videoControls.addListener('playingChange', ({ isPlaying }) => setVideoPlaying(isPlaying));
+    const ended = videoControls.addListener('playToEnd', () => setChromeVisible(true));
+    return () => {
+      playing.remove();
+      ended.remove();
+    };
+  }, [videoControls]);
+  const hideControls = autoHideControls({
+    playing: videoPlaying,
+    shown: chromeVisible,
+    held: controlsHeld,
+    busy: moreOpen || reacting || infoOpen || socialOpen || swiping,
+  });
+  useEffect(() => {
+    if (!hideControls) return;
+    const timer = setTimeout(() => setChromeVisible(false), CONTROLS_HIDE_MS);
+    return () => clearTimeout(timer);
+  }, [hideControls, controlsTouchedAt]);
+  const describeAction = (key: ViewerActionKey, item: Asset): ActionSpec => {
+    switch (key) {
+      case 'react': {
+        const mine = social?.reactions.find((reaction) => reaction.mine)?.emoji;
+        return {
+          key,
+          icon: 'heart-outline',
+          emoji: mine,
+          badge: social?.reactions.reduce((sum, reaction) => sum + reaction.count, 0),
+          label: 'React',
+          onPress: () => setReacting((open) => !open),
+        };
+      }
+      case 'comments':
+        return {
+          key,
+          icon: 'chatbubble-outline',
+          badge: social?.comments.length,
+          label: 'Comments',
+          onPress: () => setSocialOpen(true),
+        };
+      case 'favourite':
+        return isLocalOnly(item)
+          ? { key, icon: favouriting ? 'hourglass-outline' : 'heart-outline', label: 'Favourite', onPress: toggleFavourite }
+          : {
+              key,
+              icon: item.isFavorite ? 'heart' : 'heart-outline',
+              label: 'Favourite',
+              menuLabel: item.isFavorite ? 'Remove from favourites' : 'Add to favourites',
+              active: item.isFavorite,
+              onPress: toggleFavourite,
+            };
+      case 'share':
+        return { key, icon: sharing ? 'hourglass-outline' : 'share-outline', label: 'Share', onPress: share };
+      case 'save':
+        return {
+          key,
+          icon: savingToPhone ? 'hourglass-outline' : 'download-outline',
+          label: 'Save',
+          menuLabel: 'Save to this phone',
+          onPress: () => void savePhoto(),
+        };
+      case 'edit':
+        return item.type === 'video'
+          ? { key, icon: 'cut-outline', label: 'Trim', onPress: () => router.push(`/trim/${item.id}`) }
+          : { key, icon: 'crop-outline', label: 'Edit', onPress: () => router.push(`/edit/${item.id}`) };
+      case 'info':
+        return { key, icon: 'information-circle-outline', label: 'Info', onPress: openInfo };
+      case 'backup':
+        return item.local?.backedUp
+          ? { key, icon: 'cloud-done-outline', label: 'Backed up', onPress: () => router.push('/backup') }
+          : {
+              key,
+              icon: 'cloud-offline-outline',
+              label: 'Back up',
+              menuLabel: 'Not backed up yet',
+              onPress: () => router.push('/backup'),
+            };
+      case 'delete':
+        return { key, icon: 'trash-outline', label: 'Delete', destructive: true, onPress: confirmDelete };
+    }
+  };
+  const actions = asset
+    ? splitActions(
+        viewerActions({
+          localOnly: isLocalOnly(asset),
+          inAlbum,
+          ownPhoto,
+          onPhone: !!asset.local,
+          video: asset.type === 'video',
+          canTrim: canTrimVideo(),
+        }).map((key) => describeAction(key, asset)),
+      )
+    : { bar: [], more: [] };
 
   if (error) {
     return (
@@ -901,8 +1133,16 @@ export default function PhotoScreen() {
           contentOffset={{ x: index * pageWidth, y: 0 }}
           getItemLayout={getItemLayout}
           onMomentumScrollEnd={onSettled}
+          onScroll={(event) => watchPager(event.nativeEvent.contentOffset.x)}
+          scrollEventThrottle={32}
+          onScrollBeginDrag={(event) => {
+            pagerWatch.current.dragging = true;
+            watchPager(event.nativeEvent.contentOffset.x);
+          }}
           // Let go exactly on a page, nothing moves on and no momentum ends.
           onScrollEndDrag={(event) => {
+            pagerWatch.current.dragging = false;
+            watchPager(event.nativeEvent.contentOffset.x);
             if (Math.abs(event.nativeEvent.velocity?.x ?? 1) < 0.01) onSettled(event);
           }}
           extraData={index}
@@ -970,7 +1210,7 @@ export default function PhotoScreen() {
         </Animated.View>
       )}
       {inAlbum && reacting && (
-        <View style={[styles.tray, { bottom: Math.max(insets.bottom, spacing.lg) + spacing.md + 56 }]}>
+        <View style={[styles.tray, { bottom: aboveBar }]}>
           {REACTIONS.map((emoji) => (
             <PressableScale
               key={emoji}
@@ -990,7 +1230,7 @@ export default function PhotoScreen() {
         <Animated.View
           style={[
             styles.stackStrip,
-            { opacity: chrome, maxWidth: width - spacing.md * 2, bottom: Math.max(insets.bottom, spacing.lg) + spacing.md + 56 },
+            { opacity: chrome, maxWidth: width - spacing.md * 2, bottom: aboveBar },
           ]}
           pointerEvents={chromeVisible ? 'auto' : 'none'}
         >
@@ -1032,109 +1272,58 @@ export default function PhotoScreen() {
         </Animated.View>
       )}
 
+      {/* ---- A video's controls, over its bottom ------------------------ */}
+      {videoControls && asset && (
+        <Animated.View
+          style={[styles.videoControls, { opacity: chrome, bottom: barBottom + ACTION_BAR_HEIGHT + spacing.sm }]}
+          pointerEvents={chromeVisible ? 'box-none' : 'none'}
+        >
+          <VideoControls
+            key={asset.id}
+            player={videoControls}
+            width={Math.min(width - spacing.md * 2, ACTION_BAR_MAX_WIDTH)}
+            onActivity={onControlsActivity}
+          />
+        </Animated.View>
+      )}
+
       {/* ---- Bottom actions -------------------------------------------- */}
+      {/* Frosted glass like the tab bar, every action labelled; past five,
+          the rest are under More, in a sheet. */}
       <Animated.View
-        style={[styles.bottomBar, { opacity: chrome, bottom: Math.max(insets.bottom, spacing.lg) + spacing.md }]}
+        style={[
+          styles.bottomBar,
+          { opacity: chrome, bottom: barBottom, width: Math.min(width - spacing.md * 2, ACTION_BAR_MAX_WIDTH) },
+        ]}
         pointerEvents={chromeVisible ? 'auto' : 'none'}
       >
-        {isLocalOnly(asset) ? (
-          <>
-            <Action
-              icon={asset.local?.backedUp ? 'cloud-done-outline' : 'cloud-offline-outline'}
-              label={asset.local?.backedUp ? 'Backed up' : 'Not backed up'}
-              onPress={() => router.push('/backup')}
-              palette={palette}
-            />
-            <Action
-              icon={favouriting ? 'hourglass-outline' : 'heart-outline'}
-              label="Favourite"
-              onPress={toggleFavourite}
-              palette={palette}
-            />
-            <Action
-              icon={sharing ? 'hourglass-outline' : 'share-outline'}
-              label="Share"
-              onPress={share}
-              palette={palette}
-            />
-            {(asset.type === 'image' || canTrimVideo()) && (
-              <Action
-                icon={asset.type === 'video' ? 'cut-outline' : 'crop-outline'}
-                label={asset.type === 'video' ? 'Trim' : 'Edit'}
-                onPress={() => router.push(asset.type === 'video' ? `/trim/${asset.id}` : `/edit/${asset.id}`)}
-                palette={palette}
-              />
-            )}
-            <Action icon="trash-outline" label="Delete" onPress={confirmDelete} palette={palette} />
-          </>
-        ) : inAlbum ? (
-          <>
-            {/* A shared album's photo: what people say about it comes first. */}
-            <Action
-              icon="heart-outline"
-              emoji={social?.reactions.find((reaction) => reaction.mine)?.emoji}
-              badge={social?.reactions.reduce((sum, reaction) => sum + reaction.count, 0)}
-              label="React"
-              onPress={() => setReacting((open) => !open)}
-              palette={palette}
-            />
-            <Action
-              icon="chatbubble-outline"
-              badge={social?.comments.length}
-              label="Comments"
-              onPress={() => setSocialOpen(true)}
-              palette={palette}
-            />
-            <Action
-              icon={sharing ? 'hourglass-outline' : 'share-outline'}
-              label="Share"
-              onPress={share}
-              palette={palette}
-            />
-            {!asset.local && (
-              <Action
-                icon={savingToPhone ? 'hourglass-outline' : 'download-outline'}
-                label="Save to this phone"
-                onPress={() => void savePhoto()}
-                palette={palette}
-              />
-            )}
-            <Action icon="information-circle-outline" label="Info" onPress={openInfo} palette={palette} />
-            {ownPhoto && <Action icon="trash-outline" label="Delete" onPress={confirmDelete} palette={palette} />}
-          </>
+        {Platform.OS === 'ios' ? (
+          <BlurView style={StyleSheet.absoluteFill} intensity={40} tint="dark" />
         ) : (
-          <>
-            <Action
-              icon={asset.isFavorite ? 'heart' : 'heart-outline'}
-              label="Favourite"
-              tint={asset.isFavorite ? palette.accent : '#fff'}
-              onPress={toggleFavourite}
-              palette={palette}
-            />
-            <Action
-              icon={sharing ? 'hourglass-outline' : 'share-outline'}
-              label="Share"
-              onPress={share}
-              palette={palette}
-            />
-            {(asset.type === 'image' || canTrimVideo()) && (
-              <Action
-                icon={asset.type === 'video' ? 'cut-outline' : 'crop-outline'}
-                label={asset.type === 'video' ? 'Trim' : 'Edit'}
-                onPress={() => router.push(asset.type === 'video' ? `/trim/${asset.id}` : `/edit/${asset.id}`)}
-                palette={palette}
-              />
-            )}
-            <Action
-              icon="information-circle-outline"
-              label="Info"
-              onPress={openInfo}
-              palette={palette}
-            />
-            <Action icon="trash-outline" label="Delete" onPress={confirmDelete} palette={palette} />
-          </>
+          // Android's blur is still experimental: a deeper tint and a light top edge instead.
+          <View style={[StyleSheet.absoluteFill, styles.barSheen]} />
+        )}
+        <View style={[StyleSheet.absoluteFill, styles.barTint]} />
+        {actions.bar.map(({ key, ...action }) => (
+          <Action key={key} {...action} palette={palette} />
+        ))}
+        {actions.more.length > 0 && (
+          <Action icon="ellipsis-horizontal" label="More" onPress={() => setMoreOpen(true)} palette={palette} />
         )}
       </Animated.View>
+      {moreOpen && (
+        <MenuSheet
+          items={actions.more.map(
+            (action): MenuItem => ({
+              icon: action.icon,
+              label: action.menuLabel ?? action.label,
+              onPress: action.onPress,
+              destructive: action.destructive,
+            }),
+          )}
+          onClose={() => setMoreOpen(false)}
+        />
+      )}
 
       {/* ---- Info panel ------------------------------------------------ */}
       <Reanimated.View style={[styles.scrim, scrimStyle]} pointerEvents={infoOpen ? 'auto' : 'none'}>
@@ -1174,6 +1363,29 @@ export default function PhotoScreen() {
 
 /** Room left black between two photos while swiping. */
 const PAGE_GAP = 20;
+/** The action bar along the bottom: as tall as the tab bar's, and no wider than this on a tablet. */
+const ACTION_BAR_HEIGHT = 60;
+const ACTION_BAR_MAX_WIDTH = 520;
+/** The viewer is always dark, whatever the app's theme: its colours come from the dark palette. */
+const viewerTint = darkPalette;
+
+/** One action on the bar, or under More. */
+interface ActionSpec {
+  key: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  /** Under the icon: a word or two. */
+  label: string;
+  /** In the More sheet, where there is room to say more. */
+  menuLabel?: string;
+  onPress: () => void;
+  /** Shown instead of the icon: your reaction to the photo. */
+  emoji?: string;
+  /** A small count in the corner, from 1. */
+  badge?: number;
+  /** On, like a favourite: drawn in the accent colour. */
+  active?: boolean;
+  destructive?: boolean;
+}
 
 
 /**
@@ -1191,12 +1403,15 @@ const ViewerPage = memo(function ViewerPage({
   dismiss,
   info,
   onDrawn,
+  onPlayer,
 }: {
   item: Asset;
   active: boolean;
   width: number;
   height: number;
   auth: ReturnType<typeof useMediaAuth>;
+  /** The current video's player, as it comes and goes. */
+  onPlayer: (player: VideoPlayer, here: boolean) => void;
   onTap: () => void;
   onZoomedChange: (zoomed: boolean) => void;
   dismiss: DismissHandlers | undefined;
@@ -1205,27 +1420,32 @@ const ViewerPage = memo(function ViewerPage({
   onDrawn: (() => void) | undefined;
 }) {
   // The phone's own file when it has one: full quality, no download.
-  const onPhone = item.local ? { uri: item.local.uri } : undefined;
-  const serverPreview = isLocalOnly(item) ? undefined : mediaSource(auth, `/assets/${item.id}/preview`, item.updatedAt);
+  const onPhone = !!item.local;
+  const aspect = aspectOf(item.id, item.width, item.height);
 
   return (
     <View style={{ width: width + PAGE_GAP, height }}>
       {item.type === 'video' ? (
         <VideoPage
           uri={item.local?.uri ?? mediaQueryUrl(auth, `/assets/${item.id}/original`) ?? ''}
-          poster={serverPreview ?? onPhone}
+          poster={pageImage(item, auth)}
           isActive={active}
           width={width}
           height={height}
+          aspect={aspect}
+          onTap={onTap}
           onReady={onDrawn}
+          onPlayer={onPlayer}
+          dismiss={dismiss}
+          info={info}
         />
       ) : (
         <ZoomableImage
-          source={onPhone ?? serverPreview}
+          source={pageImage(item, auth)}
           // The grid's thumbnail, already in memory: a photo paged to is
           // never a blank frame while its full-size version loads.
           placeholder={onPhone ? undefined : mediaSource(auth, `/assets/${item.id}/thumbnail`, item.updatedAt)}
-          aspect={aspectOf(item.id, item.width, item.height)}
+          aspect={aspect}
           width={width}
           height={height}
           active={active}
@@ -1310,31 +1530,33 @@ const InfoContent = memo(function InfoContent({
 function Action({
   icon,
   label,
-  tint = '#fff',
   onPress,
   palette,
   emoji,
   badge,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  label: string;
-  tint?: string;
-  onPress: () => void;
-  palette: ReturnType<typeof useSession>['palette'];
-  /** Shown instead of the icon: your reaction to the photo. */
-  emoji?: string;
-  /** A small count in the corner, from 1. */
-  badge?: number;
-}) {
+  active,
+}: Omit<ActionSpec, 'key'> & { palette: ReturnType<typeof useSession>['palette'] }) {
   const styles = stylesFor(palette);
+  const color = active ? viewerTint.accent : '#fff';
   return (
-    <PressableScale style={styles.action} onPress={onPress} hitSlop={6} accessibilityLabel={label}>
-      {emoji ? <Text style={styles.actionEmoji}>{emoji}</Text> : <Ionicons name={icon} size={22} color={tint} />}
-      {!!badge && (
-        <View style={styles.actionBadge}>
-          <Text style={styles.actionBadgeText}>{badge > 99 ? '99+' : badge}</Text>
-        </View>
-      )}
+    <PressableScale
+      style={styles.action}
+      scaleTo={0.9}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      <View style={styles.actionIcon}>
+        {emoji ? <Text style={styles.actionEmoji}>{emoji}</Text> : <Ionicons name={icon} size={22} color={color} />}
+        {!!badge && (
+          <View style={styles.actionBadge}>
+            <Text style={styles.actionBadgeText}>{badge > 99 ? '99+' : badge}</Text>
+          </View>
+        )}
+      </View>
+      <Text style={[styles.actionLabel, active && { color }]} numberOfLines={1}>
+        {label}
+      </Text>
     </PressableScale>
   );
 }
@@ -1444,34 +1666,56 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       paddingRight: spacing.md,
     },
 
-    // A small floating pill, not a slab across the photo: icons only, on a
-    // dark translucent backing with a hairline edge to lift it off bright photos.
+    // Frosted glass, as the tab bar is, with every action labelled. Over a
+    // photo on black whatever the theme, so dark glass and white text.
     bottomBar: {
       position: 'absolute',
       alignSelf: 'center',
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 2,
+      height: ACTION_BAR_HEIGHT,
       paddingHorizontal: spacing.xs,
-      height: 48,
-      borderRadius: 24,
-      backgroundColor: 'rgba(22,22,26,0.78)',
-      borderWidth: StyleSheet.hairlineWidth,
+      borderRadius: ACTION_BAR_HEIGHT / 2,
+      overflow: 'hidden',
+      borderWidth: StyleSheet.hairlineWidth * 2,
       borderColor: 'rgba(255,255,255,0.14)',
+      elevation: 12,
     },
-    action: { width: 44, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
-    actionEmoji: { fontSize: 20 },
+    videoControls: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+    barTint: { backgroundColor: Platform.OS === 'ios' ? 'rgba(20,20,24,0.5)' : 'rgba(24,24,30,0.88)' },
+    barSheen: {
+      borderTopWidth: 1,
+      borderTopColor: 'rgba(255,255,255,0.10)',
+      borderRadius: ACTION_BAR_HEIGHT / 2,
+    },
+    action: {
+      flex: 1,
+      height: ACTION_BAR_HEIGHT,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 3,
+    },
+    actionIcon: { width: 32, height: 24, alignItems: 'center', justifyContent: 'center' },
+    actionLabel: {
+      fontSize: 10,
+      fontWeight: '600',
+      letterSpacing: 0.2,
+      color: 'rgba(255,255,255,0.88)',
+    },
+    actionEmoji: { fontSize: 19 },
     actionBadge: {
       position: 'absolute',
-      top: 2,
-      right: 2,
+      top: -4,
+      right: -4,
       minWidth: 16,
       height: 16,
       paddingHorizontal: 3,
       borderRadius: 8,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: p.accent,
+      backgroundColor: viewerTint.accent,
+      borderWidth: 1.5,
+      borderColor: 'rgba(24,24,30,1)',
     },
     actionBadgeText: { color: '#fff', fontSize: 9, fontWeight: '700' },
     caption: {

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, useWindowDimensions } from 'react-native';
 import { Image, type ImageSource } from 'expo-image';
 import Reanimated, {
   runOnJS,
@@ -9,15 +9,21 @@ import Reanimated, {
   type SharedValue,
   type WithTimingConfig,
 } from 'react-native-reanimated';
-import type { Rect } from '../lib/zoomTransition';
+import { coverScale, fitRect, frameOnto, layerScale, type Rect } from '../lib/flightMath';
 
 /** One move of a photo between its tile and the full screen. */
 export interface Flight {
   /** A new key is a new flight. */
   key: number;
   source: ImageSource;
-  /** Drawn under `source` until it loads: the tile's thumbnail, already in memory. */
+  /**
+   * Drawn under `source` until it loads: the tile's thumbnail, already in
+   * memory. Only for a flight that starts at its tile: it is first drawn as
+   * the tile drew it, at `from`'s size, which is how it comes from memory.
+   */
   placeholder?: ImageSource;
+  /** Width over height of the photo: where it sits when it fills the screen. */
+  aspect: number;
   from: Rect;
   /** Where it lands; null fades it out where it is. */
   to: Rect | null;
@@ -66,12 +72,26 @@ export function useFlightValues(): FlightValues {
  * first frame or two; what it stands in for is hidden a frame or two later
  * anyway, by the same thread.
  *
+ * It moves by opacity and transforms alone, never by resizing (see
+ * src/lib/flightMath.ts): those reach the screen together, in the frame they
+ * are set, so a swipe that lets go hands over to it without a jump. Each
+ * image is laid out once, at the size it was last drawn at (the tile's
+ * thumbnail at the tile's size, the page's photo at the screen's), which is
+ * also what lets it come straight from memory.
+ *
  * Always mounted, so its position is never a stale one for a frame.
  */
 export function FlyingPhoto({ flight, values }: { flight: Flight | null; values: FlightValues }) {
   const { x, y, width, height, opacity } = values;
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const flightRef = useRef(flight);
   flightRef.current = flight;
+  // The photo's own rectangle when it fills the screen, and the tile's size:
+  // set with the rest as a flight starts, so they reach the screen with it.
+  const photoWidth = useSharedValue(screenWidth);
+  const photoHeight = useSharedValue(screenHeight);
+  const tileWidth = useSharedValue(1);
+  const tileHeight = useSharedValue(1);
 
   // A new flight: placed where it starts, and off at once.
   useLayoutEffect(() => {
@@ -79,6 +99,11 @@ export function FlyingPhoto({ flight, values }: { flight: Flight | null; values:
       opacity.value = 0;
       return;
     }
+    const photo = fitRect(flight.aspect, screenWidth, screenHeight);
+    photoWidth.value = photo.width;
+    photoHeight.value = photo.height;
+    tileWidth.value = flight.from.width;
+    tileHeight.value = flight.from.height;
     x.value = flight.from.x;
     y.value = flight.from.y;
     width.value = flight.from.width;
@@ -115,41 +140,95 @@ export function FlyingPhoto({ flight, values }: { flight: Flight | null; values:
     if (now?.armed) now.armed.value = 1;
   };
 
-  const style = useAnimatedStyle(() => ({
-    left: x.value,
-    top: y.value,
-    width: width.value,
-    height: height.value,
-    opacity: opacity.value,
-  }));
+  // The frame: the whole screen, moved and stretched onto where the photo is, clipping to it.
+  const frameStyle = useAnimatedStyle(() => {
+    const at = frameOnto({ x: x.value, y: y.value, width: width.value, height: height.value }, screenWidth, screenHeight);
+    return {
+      opacity: opacity.value,
+      transform: [
+        { translateX: at.translateX },
+        { translateY: at.translateY },
+        { scaleX: at.scaleX },
+        { scaleY: at.scaleY },
+      ],
+    };
+  });
+  // The photo as the page draws it, the size of the screen, stretched back and
+  // scaled to cover the frame.
+  const photoStyle = useAnimatedStyle(() => {
+    const rect = { x: x.value, y: y.value, width: width.value, height: height.value };
+    const s = layerScale(rect, screenWidth, screenHeight, coverScale(rect, photoWidth.value, photoHeight.value));
+    return { transform: [{ scaleX: s.scaleX }, { scaleY: s.scaleY }] };
+  });
+  // The tile's thumbnail as the tile draws it, at the tile's size, the same way.
+  const tileStyle = useAnimatedStyle(() => {
+    const rect = { x: x.value, y: y.value, width: width.value, height: height.value };
+    const s = layerScale(rect, screenWidth, screenHeight, coverScale(rect, tileWidth.value, tileHeight.value));
+    return { transform: [{ scaleX: s.scaleX }, { scaleY: s.scaleY }] };
+  });
+
+  const placeholder = flight?.placeholder;
+  // On the phone the thumbnail is the photo itself: no second copy of it.
+  const separatePlaceholder = !!placeholder && !!flight && placeholder.uri !== flight.source.uri;
 
   return (
-    <Reanimated.View style={[styles.photo, style]} pointerEvents="none">
-      {flight && (
-        <>
+    <Reanimated.View
+      style={[styles.frame, { width: screenWidth, height: screenHeight }, frameStyle]}
+      pointerEvents="none"
+    >
+      {flight && placeholder && (
+        <Reanimated.View
+          style={[
+            styles.centred,
+            {
+              left: (screenWidth - flight.from.width) / 2,
+              top: (screenHeight - flight.from.height) / 2,
+              width: flight.from.width,
+              height: flight.from.height,
+            },
+            tileStyle,
+          ]}
+        >
+          {/* Keyed by flight: a new flight never shows the last one's photo. */}
           <Image
-            source={flight.placeholder ?? flight.source}
+            key={flight.key}
+            source={placeholder}
             onLoad={loaded}
             style={StyleSheet.absoluteFill}
             contentFit="cover"
             cachePolicy="memory-disk"
             transition={0}
           />
-          {flight.placeholder && (
+        </Reanimated.View>
+      )}
+      {flight && (
+        <Reanimated.View style={[StyleSheet.absoluteFill, photoStyle]}>
+          {separatePlaceholder && (
             <Image
-              source={flight.source}
+              key={`placeholder-${flight.key}`}
+              source={placeholder}
               style={StyleSheet.absoluteFill}
-              contentFit="cover"
+              contentFit="contain"
               cachePolicy="memory-disk"
               transition={0}
             />
           )}
-        </>
+          <Image
+            key={flight.key}
+            source={flight.source}
+            onLoad={loaded}
+            style={StyleSheet.absoluteFill}
+            contentFit="contain"
+            cachePolicy="memory-disk"
+            transition={0}
+          />
+        </Reanimated.View>
       )}
     </Reanimated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  photo: { position: 'absolute', overflow: 'hidden' },
+  frame: { position: 'absolute', left: 0, top: 0, overflow: 'hidden' },
+  centred: { position: 'absolute' },
 });
