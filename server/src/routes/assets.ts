@@ -852,6 +852,21 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     return sendDerivative(reply, row, 'preview.webp', previewKey(row.id));
   });
 
+  /**
+   * A motion photo's clip, copied out of the original when its thumbnail was
+   * made. Not cached like the previews: players ask for ranges of it, and it
+   * is fetched once per hold rather than once per tile.
+   */
+  app.get('/:id/motion', MEDIA_ROUTE, async (request, reply) => {
+    const { userId } = auth(request);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const row = await loadMediaAsset(id, userId);
+    return sendFile(reply, join(thumbsPath(thumbDir(row.owner_id, row.id)), 'motion.mp4'), 'video/mp4', {
+      rangeHeader: request.headers.range,
+      cacheControl: IMMUTABLE_PRIVATE,
+    });
+  });
+
   app.get('/:id/original', MEDIA_ROUTE, async (request, reply) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);

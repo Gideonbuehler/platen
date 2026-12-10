@@ -18,6 +18,8 @@ export interface AssetRow {
   deleted_at: Date | null;
   thumb_status: 'pending' | 'ready' | 'failed';
   checksum: Buffer | Uint8Array;
+  /** Length of a motion photo's clip (0 when unknown); null for none. */
+  motion_ms?: number | null;
   created_at: Date;
   updated_at: Date;
   /** Internal only — never surfaced in the DTO. */
@@ -55,7 +57,7 @@ export function assetColumns(prefix = ''): string {
     'id', 'owner_id', 'type', 'original_filename', 'mime_type', 'file_size',
     'width', 'height', 'duration_ms', 'taken_at', 'taken_at_offset',
     'is_favorite', 'is_archived', 'deleted_at', 'thumb_status', 'checksum',
-    'storage_path', 'library_id', 'created_at', 'updated_at',
+    'motion_ms', 'storage_path', 'library_id', 'created_at', 'updated_at',
   ]
     .map((c) => `${p}${c}`)
     .join(', ');
@@ -110,6 +112,7 @@ export function toAssetDto(row: AssetRow): Asset {
     thumbStatus: row.thumb_status,
     checksum: Buffer.from(row.checksum).toString('hex'),
     exif: buildExif(row),
+    motionPhoto: row.motion_ms == null ? null : { durationMs: row.motion_ms || null },
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };

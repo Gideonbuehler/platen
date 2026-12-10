@@ -146,8 +146,18 @@ export interface Asset {
   /** sha256 of the original bytes, hex. Clients use this to skip re-uploads. */
   checksum: string;
   exif: AssetExif | null;
+  /**
+   * Set on a motion photo: a still with a short clip in the same file, as
+   * Samsung and Pixel cameras write. The clip is at `/assets/:id/motion`.
+   */
+  motionPhoto: MotionPhoto | null;
   createdAt: IsoDate;
   updatedAt: IsoDate;
+}
+
+export interface MotionPhoto {
+  /** The clip's length; null when its header does not say. */
+  durationMs: number | null;
 }
 
 /** A day-bucketed slice of the timeline. The web grid asks for buckets lazily
@@ -528,7 +538,8 @@ export type JobType =
   | 'file-purge'
   | 'sidecar'
   | 'sidecar-sweep'
-  | 'fingerprint';
+  | 'fingerprint'
+  | 'motion-photo';
 
 export interface JobStats {
   type: JobType;

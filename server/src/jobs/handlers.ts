@@ -17,8 +17,10 @@ import {
   thumbsPath,
 } from '../lib/storage.js';
 import {
+  extractMotionClip,
   generateImageDerivatives,
   generateVideoDerivatives,
+  MOTION_PHOTO_MIME_TYPES,
   readImageMetadata,
   readVideoMetadata,
 } from '../services/media.js';
@@ -34,6 +36,7 @@ interface AssetRow {
   id: string;
   owner_id: string;
   type: 'image' | 'video';
+  mime_type: string;
   storage_path: string;
   original_filename: string;
   duration_ms: number | null;
@@ -59,7 +62,7 @@ function resolveOriginal(asset: AssetRow): string {
 
 async function loadAsset(assetId: string): Promise<AssetRow | null> {
   const rows = await sql<AssetRow[]>`
-    SELECT a.id, a.owner_id, a.type, a.storage_path, a.original_filename,
+    SELECT a.id, a.owner_id, a.type, a.mime_type, a.storage_path, a.original_filename,
            a.duration_ms, a.taken_at, a.created_at, a.library_id, l.path AS library_root
     FROM assets a
     LEFT JOIN external_libraries l ON l.id = a.library_id
@@ -214,6 +217,10 @@ async function handleThumbnail(assetId: string): Promise<void> {
     await invalidateAsset(assetId);
 
     await storeFingerprint(assetId, outDir);
+
+    // Not worth failing the thumbnail over: the still is what matters, and a
+    // photo left unmarked is looked at again by the startup catch-up.
+    await scanMotionPhoto(asset, absolute, outDir).catch(() => {});
   } catch (err) {
     // Mark failed so the UI can show a placeholder instead of a spinner
     // forever, then rethrow so the queue applies its retry policy.
@@ -241,6 +248,31 @@ async function storeFingerprint(assetId: string, thumbDirectory: string): Promis
   } catch {
     // Left empty; the startup catch-up tries again.
   }
+}
+
+/**
+ * Copies a motion photo's clip out beside its previews, and records on the
+ * asset whether it has one. Only stills of the kinds phones write are read;
+ * everything else is marked as looked at and left alone.
+ */
+async function scanMotionPhoto(asset: AssetRow, original: string, outDir: string): Promise<void> {
+  if (asset.type !== 'image') return;
+  const clip = MOTION_PHOTO_MIME_TYPES.includes(asset.mime_type)
+    ? await extractMotionClip(original, outDir)
+    : null;
+  await sql`
+    UPDATE assets SET
+      motion_ms = ${clip ? (clip.durationMs ?? 0) : null},
+      motion_scanned_at = now()
+    WHERE id = ${asset.id}
+  `;
+}
+
+/** For photos whose thumbnail was made before motion photos were looked for. */
+async function handleMotionPhoto(assetId: string): Promise<void> {
+  const asset = await loadAsset(assetId);
+  if (!asset) return;
+  await scanMotionPhoto(asset, resolveOriginal(asset), thumbsPath(thumbDir(asset.owner_id, asset.id)));
 }
 
 /** For photos whose thumbnail was made before fingerprints existed. */
@@ -491,6 +523,9 @@ export async function runJob(type: JobType, payload: Record<string, unknown>): P
     case 'fingerprint':
       if (!assetId) throw new Error('fingerprint job requires assetId');
       return handleFingerprint(assetId);
+    case 'motion-photo':
+      if (!assetId) throw new Error('motion-photo job requires assetId');
+      return handleMotionPhoto(assetId);
     default:
       throw new Error(`Unknown job type: ${type}`);
   }

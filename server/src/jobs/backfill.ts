@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { sql } from '../db/index.js';
+import { MOTION_PHOTO_MIME_TYPES } from '../services/media.js';
 import { enqueueMany } from './queue.js';
 
 /**
@@ -59,12 +60,30 @@ export async function queueMissingFingerprints(): Promise<number> {
   return enqueueMany('fingerprint', missing.map((row) => row.id));
 }
 
+/**
+ * Stills of the kinds phones write that have never been looked at for a
+ * motion photo's clip: everything from before the server knew to look.
+ */
+export async function queueUnscannedMotionPhotos(): Promise<number> {
+  const unscanned = await sql<{ id: string }[]>`
+    SELECT id FROM assets
+    WHERE deleted_at IS NULL
+      AND type = 'image'
+      AND thumb_status = 'ready'
+      AND motion_scanned_at IS NULL
+      AND mime_type = ANY(${MOTION_PHOTO_MIME_TYPES}::text[])
+  `;
+  return enqueueMany('motion-photo', unscanned.map((row) => row.id));
+}
+
 /** At startup: catch up whichever features are on, and repair dates. */
 export async function backfillEnabledFeatures(log: (message: string) => void): Promise<void> {
   const redated = await queueImplausibleDates();
   if (redated > 0) log(`Queued ${redated} photo(s) dated 1970 to find their real date.`);
   const unprinted = await queueMissingFingerprints();
   if (unprinted > 0) log(`Queued ${unprinted} photo(s) for copy detection.`);
+  const unscanned = await queueUnscannedMotionPhotos();
+  if (unscanned > 0) log(`Queued ${unscanned} photo(s) to look for motion-photo clips.`);
   if (config.ENABLE_ML) {
     const queued = await queueMissingEmbeddings();
     if (queued > 0) log(`Queued ${queued} photo(s) for the search index.`);
