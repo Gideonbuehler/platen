@@ -198,6 +198,18 @@ export const IconUsers = (p: IconProps) => (
   </Svg>
 );
 
+export const IconComment = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M20.5 11.5a8 8 0 0 1-11.7 7.1L4 20l1.4-4.6A8 8 0 1 1 20.5 11.5Z" />
+  </Svg>
+);
+
+export const IconArrowUp = (p: IconProps) => (
+  <Svg {...p} strokeWidth={p.strokeWidth ?? 2.2}>
+    <path d="M12 19V5.5M6 11l6-6 6 6" />
+  </Svg>
+);
+
 export const IconSpinner = ({ size = 20, className }: IconProps) => (
   <svg
     width={size}

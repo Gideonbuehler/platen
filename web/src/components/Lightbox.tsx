@@ -2,12 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Asset } from '@platen/shared';
 import { assetDownloadUrl, assetOriginalUrl, assetPreviewUrl } from '../lib/api';
 import { captureWallClock, formatCaptureTime } from '../lib/justified';
+import { usePhotoSocial } from '../hooks/usePhotoSocial';
+import { useViewerSwipe } from '../hooks/useViewerSwipe';
 import { useZoomPan } from '../hooks/useZoomPan';
+import { REACTIONS } from '../lib/reactions';
 import { FaceOverlay, FacesPanel } from './FacesPanel';
 import {
   IconChevronLeft,
   IconChevronRight,
   IconClose,
+  IconComment,
   IconDownload,
   IconHeart,
   IconInfo,
@@ -15,6 +19,8 @@ import {
   IconTrash,
   IconUsers,
 } from './Icons';
+import { PhotoBubbles } from './PhotoBubbles';
+import { PhotoSocialPanel } from './PhotoSocialPanel';
 import './Lightbox.css';
 
 interface LightboxProps {
@@ -30,6 +36,14 @@ interface LightboxProps {
   downloadUrl?: (asset: Asset) => string;
   readOnly?: boolean;
   allowDownload?: boolean;
+  /**
+   * The shared album the photos are in, seen by an account that is in it:
+   * what people said about each floats over it, and it takes reactions and
+   * comments.
+   */
+  album?: { id: string; ownsAlbum: boolean; self: string | undefined };
+  /** Open with the comments showing (from a comment in the album's feed). */
+  startWithComments?: boolean;
 }
 
 function formatBytes(bytes: number): string {
@@ -56,12 +70,20 @@ export function Lightbox({
   downloadUrl = (asset) => assetDownloadUrl(asset.id, asset.updatedAt),
   readOnly = false,
   allowDownload = true,
+  album,
+  startWithComments = false,
 }: LightboxProps) {
   const [showInfo, setShowInfo] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  // By photo: the ones either side load as they wait to be swiped to.
+  const [loadedIds, setLoadedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [failed, setFailed] = useState(false);
-  const imageRef = useRef<HTMLImageElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Everything but the photo, put away by a tap on it.
+  const [bare, setBare] = useState(false);
+  const [showComments, setShowComments] = useState(startWithComments);
+  const [reacting, setReacting] = useState(false);
 
   const zoom = useZoomPan(stageRef);
 
@@ -69,6 +91,21 @@ export function Lightbox({
   const [showFaces, setShowFaces] = useState(false);
 
   const asset = assets[index];
+  const loaded = asset !== undefined && loadedIds.has(asset.id);
+  const markLoaded = useCallback(
+    (id: string) => setLoadedIds((current) => (current.has(id) ? current : new Set(current).add(id))),
+    [],
+  );
+
+  const { social, isError: socialFailed, react, comment, removeComment } = usePhotoSocial(album?.id, asset?.id, [
+    assets[index + 1]?.id,
+    assets[index - 1]?.id,
+  ]);
+  const myReaction = social?.reactions.find((reaction) => reaction.mine)?.emoji;
+  const reactionCount = social?.reactions.reduce((sum, reaction) => sum + reaction.count, 0) ?? 0;
+  const tryTo = (action: Promise<unknown>, failure: string) => {
+    action.catch((error: unknown) => window.alert(error instanceof Error ? error.message : failure));
+  };
 
   /**
    * Formats a browser can actually paint.
@@ -88,14 +125,6 @@ export function Lightbox({
   }, [zoom.state.scale, originalIsDisplayable]);
 
 
-  // The neighbour prefetch below means the next preview is usually already in
-  // cache, so its load event fires before React can attach a handler. Check
-  // completeness whenever the displayed asset changes.
-  useEffect(() => {
-    const image = imageRef.current;
-    if (image?.complete && image.naturalWidth > 0) setLoaded(true);
-  }, [index]);
-
   // An asset whose derivatives never generated has no preview to fetch. Showing
   // that up front beats a spinner that never resolves, which is what a missing
   // preview looked like before.
@@ -104,8 +133,8 @@ export function Lightbox({
   const goTo = useCallback(
     (next: number) => {
       if (next < 0 || next >= assets.length) return;
-      setLoaded(false);
       setFailed(false);
+      setReacting(false);
       zoom.reset();
       setWantOriginal(false);
       onIndexChange(next);
@@ -113,11 +142,37 @@ export function Lightbox({
     [assets.length, onIndexChange, zoom],
   );
 
+  // --- touch --------------------------------------------------------------
+  const { onPointerDown: onSwipeStart, touched } = useViewerSwipe({
+    viewer: dialogRef,
+    track: trackRef,
+    zoomed: zoom.isZoomed,
+    canPage: (by) => index + by >= 0 && index + by < assets.length,
+    onPage: (by) => goTo(index + by),
+    onClose,
+    onTap: () => {
+      if (reacting) setReacting(false);
+      else setBare((current) => !current);
+    },
+    onDoubleTap: (x, y) => {
+      if (asset?.type === 'image') zoom.toggleAt(x, y);
+    },
+  });
+  // Browsers that send a double click after a double tap would undo the zoom.
+  const byTouch = useRef(false);
+
   // --- keyboard -----------------------------------------------------------
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // Writing a comment: the letters and arrows are the comment's.
+      const writing = event.target instanceof HTMLElement && event.target.matches('input, textarea');
+      if (writing && event.key !== 'Escape') return;
       switch (event.key) {
         case 'Escape':
+          if (showComments) {
+            setShowComments(false);
+            break;
+          }
           // Back out of zoom first; closing from a zoomed-in state loses the
           // position with no way to get it back.
           if (zoom.isZoomed) zoom.reset();
@@ -144,6 +199,9 @@ export function Lightbox({
         case 'i':
           setShowInfo((v) => !v);
           break;
+        case 'c':
+          if (album) setShowComments((v) => !v);
+          break;
         case 'f':
           if (asset && onToggleFavorite) onToggleFavorite(asset);
           break;
@@ -154,7 +212,7 @@ export function Lightbox({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [index, goTo, onClose, asset, onToggleFavorite, zoom]);
+  }, [index, goTo, onClose, asset, onToggleFavorite, zoom, album, showComments]);
 
   // Lock the page behind the overlay, and restore the exact scroll position on
   // close — otherwise closing a lightbox halfway down a long timeline throws
@@ -175,7 +233,6 @@ export function Lightbox({
    * keeps reading the page behind, and keystrokes land on whatever the browser
    * still considers focused.
    */
-  const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
@@ -192,7 +249,7 @@ export function Lightbox({
     if (event.key !== 'Tab') return;
 
     const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), a[href], input, [tabindex]:not([tabindex="-1"])',
+      'button:not([disabled]), a[href], input, textarea, [tabindex]:not([tabindex="-1"])',
     );
     if (!focusable || focusable.length === 0) return;
 
@@ -233,7 +290,7 @@ export function Lightbox({
   return (
     <div
       ref={dialogRef}
-      className="lightbox"
+      className={`lightbox${bare ? ' is-bare' : ''}${album ? ' has-album' : ''}`}
       role="dialog"
       aria-modal="true"
       aria-label={asset.originalFilename}
@@ -358,79 +415,112 @@ export function Lightbox({
           ref={stageRef}
           className={`lightbox-media${zoom.isZoomed ? ' is-zoomed' : ''}${zoom.panning ? ' is-panning' : ''}`}
           onWheel={zoom.handlers.onWheel}
-          onPointerDown={zoom.handlers.onPointerDown}
-          onDoubleClick={zoom.handlers.onDoubleClick}
+          onPointerDown={(event) => {
+            byTouch.current = event.pointerType === 'touch';
+            onSwipeStart(event);
+            zoom.handlers.onPointerDown(event);
+          }}
+          onDoubleClick={(event) => {
+            if (!byTouch.current) zoom.handlers.onDoubleClick(event);
+          }}
         >
-          {asset.type === 'video' ? (
-            <video
-              key={asset.id}
-              src={originalUrl(asset)}
-              poster={previewUrl(asset)}
-              controls
-              autoPlay
-              playsInline
-              onLoadedData={() => setLoaded(true)}
-            />
-          ) : (
-            <>
-              {!loaded && !failed && !derivativesMissing && (
-                <div className="lightbox-loading">
-                  <IconSpinner size={30} />
-                </div>
-              )}
-
-              {failed || derivativesMissing ? (
-                <div className="lightbox-unavailable">
-                  <h3>
-                    {asset.thumbStatus === 'pending'
-                      ? 'Still processing'
-                      : 'No preview available'}
-                  </h3>
-                  <p>
-                    {asset.thumbStatus === 'pending'
-                      ? 'This photo is still being processed. It will appear shortly.'
-                      : 'A preview could not be generated for this file, but the original is stored safely and can still be downloaded.'}
-                  </p>
-                  {allowDownload && (
-                    <a className="btn btn-secondary" href={downloadUrl(asset)} download={asset.originalFilename}>
-                      <IconDownload size={17} />
-                      Download original
-                    </a>
-                  )}
-                </div>
-              ) : (
-                <>
-                  {showFaces && !zoom.isZoomed && (
-                    <div className="lightbox-face-layer">
-                      <FaceOverlay assetId={asset.id} visible={showFaces} />
+          {/* The photos either side lie next to this one once a finger has
+              touched it, so there is something there to swipe to. A photo
+              keeps its element as it takes the middle, so it never blinks. */}
+          <div ref={trackRef} className="lightbox-track">
+            {[index - 1, index, index + 1].map((at) => {
+              const page = assets[at];
+              if (!page || (at !== index && !touched)) return null;
+              if (at !== index) {
+                return (
+                  <div key={page.id} className={`lightbox-page ${at < index ? 'is-previous' : 'is-next'}`} aria-hidden="true">
+                    <img
+                      src={previewUrl(page)}
+                      alt=""
+                      className={loadedIds.has(page.id) ? 'is-loaded' : ''}
+                      onLoad={() => markLoaded(page.id)}
+                      draggable={false}
+                    />
+                  </div>
+                );
+              }
+              return (
+                <div key={page.id} className="lightbox-page">
+                  {page.type === 'video' ? (
+                    <video
+                      src={originalUrl(page)}
+                      poster={previewUrl(page)}
+                      controls
+                      autoPlay
+                      playsInline
+                      onLoadedData={() => markLoaded(page.id)}
+                    />
+                  ) : failed || derivativesMissing ? (
+                    <div className="lightbox-unavailable">
+                      <h3>{page.thumbStatus === 'pending' ? 'Still processing' : 'No preview available'}</h3>
+                      <p>
+                        {page.thumbStatus === 'pending'
+                          ? 'This photo is still being processed. It will appear shortly.'
+                          : 'A preview could not be generated for this file, but the original is stored safely and can still be downloaded.'}
+                      </p>
+                      {allowDownload && (
+                        <a className="btn btn-secondary" href={downloadUrl(page)} download={page.originalFilename}>
+                          <IconDownload size={17} />
+                          Download original
+                        </a>
+                      )}
                     </div>
+                  ) : (
+                    <img
+                      // The neighbour prefetch below means a preview is usually
+                      // in the cache already, so its load event can fire before
+                      // React attaches a handler.
+                      ref={(image) => {
+                        if (image?.complete && image.naturalWidth > 0) markLoaded(page.id);
+                      }}
+                      src={wantOriginal ? originalUrl(page) : previewUrl(page)}
+                      alt={page.originalFilename}
+                      className={loaded ? 'is-loaded' : ''}
+                      onLoad={() => markLoaded(page.id)}
+                      onError={() => {
+                        // Falling back rather than failing: the preview is known
+                        // good, and only the higher-resolution swap went wrong.
+                        if (wantOriginal) setWantOriginal(false);
+                        else setFailed(true);
+                      }}
+                      draggable={false}
+                      style={{
+                        transform: `translate3d(${zoom.state.x}px, ${zoom.state.y}px, 0) scale(${zoom.state.scale})`,
+                        // Transition only when settling back, never while dragging,
+                        // or panning lags a frame behind the pointer.
+                        transition: zoom.panning ? 'none' : undefined,
+                      }}
+                    />
                   )}
-                  <img
-                    key={asset.id}
-                    ref={imageRef}
-                    src={wantOriginal ? originalUrl(asset) : previewUrl(asset)}
-                    alt={asset.originalFilename}
-                    className={loaded ? 'is-loaded' : ''}
-                    onLoad={() => setLoaded(true)}
-                    onError={() => {
-                      // Falling back rather than failing: the preview is known
-                      // good, and only the higher-resolution swap went wrong.
-                      if (wantOriginal) setWantOriginal(false);
-                      else setFailed(true);
-                    }}
-                    draggable={false}
-                    style={{
-                      transform: `translate3d(${zoom.state.x}px, ${zoom.state.y}px, 0) scale(${zoom.state.scale})`,
-                      // Transition only when settling back, never while dragging,
-                      // or panning lags a frame behind the pointer.
-                      transition: zoom.panning
-                        ? 'none'
-                        : 'transform var(--duration-base) var(--ease)',
-                    }}
-                  />
-                </>
-              )}
-            </>
+                </div>
+              );
+            })}
+          </div>
+
+          {asset.type === 'image' && !loaded && !failed && !derivativesMissing && (
+            <div className="lightbox-loading">
+              <IconSpinner size={30} />
+            </div>
+          )}
+          {asset.type === 'image' && showFaces && !zoom.isZoomed && (
+            <div className="lightbox-face-layer">
+              <FaceOverlay assetId={asset.id} visible={showFaces} />
+            </div>
+          )}
+
+          {album && !zoom.isZoomed && !reacting && !showComments && !bare && (
+            <PhotoBubbles
+              assetId={asset.id}
+              social={social}
+              self={album.self}
+              overVideo={asset.type === 'video'}
+              onOpen={() => setShowComments(true)}
+            />
           )}
         </div>
 
@@ -445,6 +535,54 @@ export function Lightbox({
           </button>
         )}
       </div>
+
+      {album && (
+        <footer className="lightbox-social">
+          {reacting && (
+            <div className="lightbox-tray" role="group" aria-label="React to this photo">
+              {REACTIONS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  className={emoji === myReaction ? 'is-mine' : ''}
+                  aria-label={`React ${emoji}`}
+                  aria-pressed={emoji === myReaction}
+                  onClick={() => {
+                    setReacting(false);
+                    tryTo(react(emoji), 'Could not react.');
+                  }}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="lightbox-social-bar">
+            <button type="button" onClick={() => setReacting((open) => !open)} aria-expanded={reacting} disabled={!social}>
+              {myReaction ? <span className="lightbox-social-emoji">{myReaction}</span> : <IconHeart size={20} />}
+              <span>{reactionCount > 0 ? reactionCount : 'React'}</span>
+            </button>
+            <button type="button" onClick={() => setShowComments(true)}>
+              <IconComment size={20} />
+              <span>{social && social.comments.length > 0 ? social.comments.length : 'Comment'}</span>
+            </button>
+          </div>
+        </footer>
+      )}
+
+      {album && showComments && (
+        <PhotoSocialPanel
+          key={asset.id}
+          social={social}
+          failed={socialFailed}
+          self={album.self}
+          ownsAlbum={album.ownsAlbum}
+          onReact={(emoji) => tryTo(react(emoji), 'Could not react.')}
+          onComment={comment}
+          onDeleteComment={(id) => tryTo(removeComment(id), 'Could not delete it.')}
+          onClose={() => setShowComments(false)}
+        />
+      )}
 
       {showInfo && (
         <aside className="lightbox-info">

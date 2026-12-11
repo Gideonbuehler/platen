@@ -54,7 +54,8 @@ export function ZoomableImage({
   /** False once the user has paged away: the zoom resets. */
   active: boolean;
   recyclingKey: string;
-  onTap: () => void;
+  /** Where, on the photo at its normal size. */
+  onTap: (x: number, y: number) => void;
   onZoomedChange: (zoomed: boolean) => void;
   onError?: () => void;
   /** The image has been drawn. */
@@ -166,8 +167,8 @@ export function ZoomableImage({
   // A press long enough to be a hold is not also a tap when it lifts.
   const singleTap = Gesture.Tap()
     .maxDuration(onHold ? HOLD_MS : 500)
-    .onEnd((_event, success) => {
-      if (success) runOnJS(onTap)();
+    .onEnd((event, success) => {
+      if (success) runOnJS(onTap)(event.x, event.y);
     });
 
   const hold = useHoldGesture(onHold);

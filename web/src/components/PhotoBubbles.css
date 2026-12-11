@@ -1,0 +1,116 @@
+/*
+ * What people said about a photo, floating over the bottom of it.
+ * mobile/src/components/PhotoBubbles.tsx has the same look.
+ */
+.photo-bubbles {
+  position: absolute;
+  left: 0;
+  bottom: var(--space-3);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: min(420px, 100%);
+  /* Goes as a swipe takes the photo away, and back if it does not go through. */
+  opacity: calc(1 - var(--aside, 0) * 3.3);
+  transition: opacity var(--duration-base) var(--ease);
+  pointer-events: none;
+}
+
+/* Clear of the player's own controls, along the bottom of a video. */
+.photo-bubbles.is-over-video {
+  bottom: 68px;
+}
+
+/* Dark glass, whatever the theme: it lies on a photo. Blurred and darkened
+   enough that white text reads over snow as it does over night. */
+.photo-bubble,
+.photo-bubbles-more {
+  background: rgba(20, 20, 24, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6) brightness(0.82);
+  backdrop-filter: blur(24px) saturate(1.6) brightness(0.82);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+  color: #fff;
+  text-align: left;
+  pointer-events: auto;
+  animation: bubble-in 420ms var(--ease) backwards;
+}
+
+.photo-bubble {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2);
+  border-radius: 23px;
+}
+
+.photo-bubble:nth-child(2) {
+  animation-delay: 70ms;
+}
+
+.photo-bubble-words {
+  min-width: 0;
+}
+
+.photo-bubble-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 15px;
+  font-weight: var(--weight-semibold);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.photo-bubble-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  font-size: var(--text-md);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.photo-bubble:not(:only-child) .photo-bubble-text {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.photo-bubbles-more {
+  margin-left: 2px;
+  padding: 5px var(--space-3);
+  border-radius: 14px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: var(--weight-semibold);
+  color: rgba(255, 255, 255, 0.82);
+  animation-delay: 140ms;
+}
+
+.photo-bubble:focus-visible,
+.photo-bubbles-more:focus-visible {
+  border-radius: 23px;
+}
+
+@keyframes bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+
+/* The one place the house rule (no movement, no fades either) is eased: a
+   fade moves nothing, and without one they would pop in over the photo. */
+@media (prefers-reduced-motion: reduce) {
+  .photo-bubble,
+  .photo-bubbles-more {
+    animation: fade-in 200ms linear backwards !important;
+    animation-duration: 200ms !important;
+  }
+}

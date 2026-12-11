@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
+import { AlbumActivity } from '../components/AlbumActivity';
 import { GridSizeControl } from '../components/GridSizeControl';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Asset } from '@platen/shared';
 import {
@@ -15,7 +16,7 @@ import { PhotoGrid } from '../components/PhotoGrid';
 import { SelectionBar } from '../components/SelectionBar';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
-import { inviteMessage, smsHref } from '../lib/invite';
+import { inviteMessage, isShared, smsHref } from '../lib/invite';
 import './Albums.css';
 
 export function AlbumDetailPage() {
@@ -26,6 +27,9 @@ export function AlbumDetailPage() {
 
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [startWithComments, setStartWithComments] = useState(false);
+  // In the address, so a reload or a link comes back to the same side of the album.
+  const [params, setParams] = useSearchParams();
   const [sharePanelOpen, setSharePanelOpen] = useState(false);
   const [shareEmail, setShareEmail] = useState('');
   const [publicLink, setPublicLink] = useState<string | null>(null);
@@ -99,7 +103,20 @@ export function AlbumDetailPage() {
   });
 
   const openAt = useCallback(
-    (asset: Asset) => setLightboxIndex(assets.findIndex((a) => a.id === asset.id)),
+    (asset: Asset) => {
+      setStartWithComments(false);
+      setLightboxIndex(assets.findIndex((a) => a.id === asset.id));
+    },
+    [assets],
+  );
+  // From the activity: the album's photos, opened at that one.
+  const openPhoto = useCallback(
+    (assetId: string, options?: { comments?: boolean }) => {
+      const at = assets.findIndex((a) => a.id === assetId);
+      if (at < 0) return;
+      setStartWithComments(options?.comments ?? false);
+      setLightboxIndex(at);
+    },
     [assets],
   );
 
@@ -112,6 +129,8 @@ export function AlbumDetailPage() {
   }
 
   const owned = album.ownerId === user?.id;
+  const shared = isShared(album, user?.id);
+  const view = shared && params.get('tab') === 'activity' ? 'activity' : 'photos';
   const message = inviteLink ? inviteMessage(album.name, inviteLink) : '';
 
   return (
@@ -131,7 +150,7 @@ export function AlbumDetailPage() {
         </div>
 
         <div className="album-detail-actions">
-          {album.assetCount > 0 && <GridSizeControl />}
+          {album.assetCount > 0 && view === 'photos' && <GridSizeControl />}
           <button
             type="button"
             className="btn btn-secondary"
@@ -297,23 +316,46 @@ export function AlbumDetailPage() {
         </section>
       )}
 
-      <PhotoGrid
-        assets={assets}
-        onOpen={openAt}
-        selection={selection}
-        onSelectionChange={setSelection}
-        empty={
-          <div className="album-detail-empty">
-            <IconAlbums size={40} />
-            <h2>This album is empty</h2>
-            <p>
-              {album.canEdit
-                ? 'Select photos in your timeline and choose “Add to album”.'
-                : 'Photos people add will show here.'}
-            </p>
-          </div>
-        }
-      />
+      {shared && (
+        <div className="album-views" role="tablist" aria-label="Photos or activity">
+          {(['photos', 'activity'] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={view === key}
+              onClick={() => {
+                setSelection(new Set());
+                setParams(key === 'activity' ? { tab: 'activity' } : {}, { replace: true });
+              }}
+            >
+              {key === 'photos' ? 'Photos' : 'Activity'}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {view === 'activity' ? (
+        <AlbumActivity album={album} assets={assets} self={user?.id} onOpenPhoto={openPhoto} />
+      ) : (
+        <PhotoGrid
+          assets={assets}
+          onOpen={openAt}
+          selection={selection}
+          onSelectionChange={setSelection}
+          empty={
+            <div className="album-detail-empty">
+              <IconAlbums size={40} />
+              <h2>This album is empty</h2>
+              <p>
+                {album.canEdit
+                  ? 'Select photos in your timeline and choose “Add to album”.'
+                  : 'Photos people add will show here.'}
+              </p>
+            </div>
+          }
+        />
+      )}
 
       <SelectionBar
         count={selection.size}
@@ -327,6 +369,8 @@ export function AlbumDetailPage() {
           index={lightboxIndex}
           onIndexChange={setLightboxIndex}
           onClose={() => setLightboxIndex(null)}
+          album={shared ? { id: album.id, ownsAlbum: owned, self: user?.id } : undefined}
+          startWithComments={startWithComments}
         />
       )}
     </>

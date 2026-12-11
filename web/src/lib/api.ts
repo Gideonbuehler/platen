@@ -1,4 +1,5 @@
 import type {
+  ActivityPage,
   Album,
   ApiError,
   Asset,
@@ -11,11 +12,14 @@ import type {
   Person,
   PersonMergeSuggestion,
   PeopleGroup,
+  PhotoComment,
+  PhotoSocial,
   PlacePoint,
   AuthResponse,
   AuthTokens,
   CreateAlbumRequest,
   Page,
+  ReactionSummary,
   SearchHit,
   ServerInfo,
   ServerSettingValue,
@@ -479,8 +483,12 @@ export const api = {
   updateAlbum: (id: string, body: Record<string, unknown>) =>
     request<Album>(`/albums/${id}`, { method: 'PATCH', body }),
   deleteAlbum: (id: string) => request<void>(`/albums/${id}`, { method: 'DELETE', raw: true }),
-  addToAlbum: (id: string, assetIds: string[]) =>
-    request<{ added: number }>(`/albums/${id}/assets`, { method: 'POST', body: { assetIds } }),
+  /** `caption`: said with the photos, in a shared album. */
+  addToAlbum: (id: string, assetIds: string[], caption?: string) =>
+    request<{ added: number }>(`/albums/${id}/assets`, {
+      method: 'POST',
+      body: { assetIds, ...(caption ? { caption } : {}) },
+    }),
   removeFromAlbum: (id: string, assetIds: string[]) =>
     request<void>(`/albums/${id}/assets`, { method: 'DELETE', body: { assetIds }, raw: true }),
   shareAlbumWith: (id: string, email: string, canEdit = false) =>
@@ -488,6 +496,21 @@ export const api = {
   /** A link to join the album, to text to someone. */
   createAlbumInvite: (id: string, canEdit = true) =>
     request<AlbumInvite>(`/albums/${id}/invites`, { method: 'POST', body: { canEdit } }),
+  /** A shared album's feed, newest first; `before` is the last page's `nextBefore`. */
+  albumActivity: (id: string, before?: string | null) =>
+    request<ActivityPage>(`/albums/${id}/activity${before ? `?before=${encodeURIComponent(before)}` : ''}`),
+  /** To everyone in the album, or about one photo in it. */
+  comment: (id: string, body: string, assetId?: string) =>
+    request<PhotoComment>(`/albums/${id}/comments`, {
+      method: 'POST',
+      body: { body, ...(assetId ? { assetId } : {}) },
+    }),
+  deleteComment: (id: string, commentId: string) =>
+    request<void>(`/albums/${id}/comments/${commentId}`, { method: 'DELETE', raw: true }),
+  photoSocial: (id: string, assetId: string) => request<PhotoSocial>(`/albums/${id}/assets/${assetId}/social`),
+  /** Reacts to a photo, changes the reaction, or (with null) takes it back. */
+  react: (id: string, assetId: string, emoji: string | null) =>
+    request<ReactionSummary[]>(`/albums/${id}/assets/${assetId}/reaction`, { method: 'PUT', body: { emoji } }),
   /** Takes someone out of an album; your own id leaves it. */
   removeAlbumMember: (id: string, userId: string) =>
     request<void>(`/albums/${id}/share/${userId}`, { method: 'DELETE', raw: true }),

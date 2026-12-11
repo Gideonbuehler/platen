@@ -4,6 +4,8 @@
   z-index: var(--z-lightbox);
   display: flex;
   flex-direction: column;
+  /* The photos waiting either side of this one. */
+  overflow: hidden;
   animation: fade-in var(--duration-base) var(--ease);
 }
 
@@ -13,7 +15,33 @@
   position: absolute;
   inset: 0;
   background: var(--scrim-strong);
+  -webkit-backdrop-filter: blur(28px) saturate(1.1);
   backdrop-filter: blur(28px) saturate(1.1);
+  /* --away: how far down a finger has pulled the photo (useViewerSwipe). */
+  opacity: calc(1 - var(--away, 0));
+  transition: opacity var(--duration-base) var(--ease);
+}
+
+/* Everything but the photo goes as it is pulled away, and at a tap on it. */
+.lightbox-header,
+.lightbox-social {
+  opacity: calc(1 - var(--away, 0) * 2.5);
+  transition: opacity var(--duration-base) var(--ease);
+}
+
+.lightbox.is-bare .lightbox-header,
+.lightbox.is-bare .lightbox-social,
+.lightbox.is-bare .lightbox-nav {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Under a finger, they follow it rather than catch up with it. */
+.lightbox.is-dragging .lightbox-backdrop,
+.lightbox.is-dragging .lightbox-header,
+.lightbox.is-dragging .lightbox-social,
+.lightbox.is-dragging .photo-bubbles {
+  transition: none;
 }
 
 /* ---------------------------------------------------------------------------
@@ -97,6 +125,120 @@
   height: 100%;
 }
 
+/* The photos lie side by side on it, and a finger moves it. */
+.lightbox-track,
+.lightbox-page {
+  position: absolute;
+  inset: 0;
+}
+
+.lightbox-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 20px apart, and clear of the stage's own padding: PAGE_GAP in useViewerSwipe. */
+.lightbox-page.is-previous {
+  transform: translateX(calc(-100% - 20px));
+}
+
+.lightbox-page.is-next {
+  transform: translateX(calc(100% + 20px));
+}
+
+/* Room under the photo for reacting and commenting. */
+.lightbox.has-album .lightbox-stage {
+  padding-bottom: calc(44px + var(--space-3) * 2 + var(--safe-bottom));
+}
+
+@media (max-width: 700px) {
+  /* Edge to edge on a phone, as in the app. */
+  .lightbox-stage {
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .photo-bubbles {
+    left: var(--space-3);
+    max-width: calc(100% - var(--space-3) * 2);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * A shared album: react and comment
+ * ------------------------------------------------------------------------ */
+
+.lightbox-social {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--space-3) + var(--safe-bottom));
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.lightbox-social-bar,
+.lightbox-tray {
+  display: flex;
+  border-radius: var(--radius-full);
+  background: rgba(20, 20, 24, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  backdrop-filter: blur(24px) saturate(1.6);
+  color: #fff;
+  pointer-events: auto;
+}
+
+.lightbox-social-bar button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 104px;
+  height: 44px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-full);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.lightbox-social-bar button:disabled {
+  opacity: 0.6;
+}
+
+.lightbox-social-emoji {
+  font-size: 19px;
+  line-height: 1;
+}
+
+.lightbox-tray {
+  padding: var(--space-1);
+  animation: rise-in var(--duration-base) var(--ease);
+}
+
+.lightbox-tray button {
+  width: 46px;
+  height: 46px;
+  border-radius: var(--radius-full);
+  font-size: 25px;
+  line-height: 1;
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.lightbox-tray button:active {
+  transform: scale(0.85);
+}
+
+.lightbox-tray button.is-mine {
+  background: rgba(255, 255, 255, 0.18);
+}
+
 .lightbox-media img,
 .lightbox-media video {
   max-width: 100%;
@@ -108,9 +250,25 @@
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
 }
 
+/* Out of sight beside the photo, they would cast it over its edge. */
+.lightbox-page.is-previous img,
+.lightbox-page.is-next img {
+  box-shadow: none;
+}
+
+@media (max-width: 700px) {
+  .lightbox-media img,
+  .lightbox-media video {
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
 .lightbox-media img {
   opacity: 0;
-  transition: opacity var(--duration-base) var(--ease);
+  transition:
+    opacity var(--duration-base) var(--ease),
+    transform var(--duration-base) var(--ease);
 }
 
 .lightbox-media img.is-loaded {
@@ -146,7 +304,12 @@
     background var(--duration-fast) var(--ease);
 }
 
-.lightbox:hover .lightbox-nav,
+@media (hover: hover) {
+  .lightbox:hover .lightbox-nav {
+    opacity: 1;
+  }
+}
+
 .lightbox-nav:focus-visible {
   opacity: 1;
 }
@@ -163,10 +326,11 @@
   right: var(--space-4);
 }
 
-/* Arrows are useless without a pointer; touch users swipe or use the strip. */
+/* A finger swipes: the arrows would only cover the photo. Still there for a
+   screen reader and a keyboard. */
 @media (hover: none) {
-  .lightbox-nav {
-    opacity: 1;
+  .lightbox-nav:not(:focus-visible) {
+    pointer-events: none;
   }
 }
 

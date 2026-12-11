@@ -1,0 +1,25 @@
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  color: #fff;
+  font-weight: 700;
+  line-height: 1;
+  user-select: none;
+}
+
+.avatar-stack {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+/* Each stands clear of the next with an edge of what they lie on. */
+.avatar-stack .avatar {
+  box-shadow: 0 0 0 2px var(--surface-base);
+}
+
+.avatar-stack .avatar + .avatar {
+  margin-left: -9px;
+}
