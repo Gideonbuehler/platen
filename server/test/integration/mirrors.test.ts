@@ -154,6 +154,115 @@ describe('mirroring and albums made by hand', () => {
   });
 });
 
+describe('a hand-made album other people can see', () => {
+  const handMade = async (name: string, assetIds: string[] = []) =>
+    (
+      await h.app.inject({ method: 'POST', url: '/api/albums', headers: bearer(owner.token), payload: { name, assetIds } })
+    ).json() as Album;
+
+  const share = (albumId: string) =>
+    h.app.inject({
+      method: 'POST',
+      url: `/api/albums/${albumId}/share`,
+      headers: bearer(owner.token),
+      payload: { email: friend.email },
+    });
+
+  const invite = (albumId: string) =>
+    h.app.inject({ method: 'POST', url: `/api/albums/${albumId}/invites`, headers: bearer(owner.token), payload: {} });
+
+  const link = (albumId: string) =>
+    h.app.inject({ method: 'POST', url: '/api/shares', headers: bearer(owner.token), payload: { albumId } });
+
+  const added = async (albumId: string) =>
+    (await h.sql`SELECT 1 FROM album_activity WHERE album_id = ${albumId} AND kind = 'added'`).length;
+
+  for (const [how, open] of [
+    ['when shared with someone', share],
+    ['with a pending invitation', invite],
+    ['with a public link', link],
+  ] as const) {
+    it(`is left alone ${how}: the folder gets its own private album`, async () => {
+      const name = `Holiday ${how}`;
+      const shown = await photo();
+      const album = await handMade(name, [shown]);
+      const opened = await open(album.id);
+      assert.ok(opened.statusCode < 300, opened.body);
+      const posts = await added(album.id);
+
+      const inFolder = await photo();
+      const body = { sourceId: `bucket-${how}`, name, assetIds: [shown, inFolder] };
+      const result = (await mirror(owner.token, body)).json() as AlbumMirrorResult;
+      assert.notEqual(result.album!.id, album.id);
+      assert.equal(result.adopted, false);
+      assert.equal(result.created, true);
+      assert.deepEqual(result.album!.sharedWith, []);
+      assert.deepEqual(await albumAssets(owner.token, result.album!.id), [shown, inFolder].sort());
+
+      // Nothing went into the album people can see, and nobody was told.
+      assert.deepEqual(await albumAssets(owner.token, album.id), [shown]);
+      assert.equal(await added(album.id), posts);
+      assert.ok(!(await albums(friend.token)).some((a) => a.id === result.album!.id));
+
+      // The next sync finds the folder's own album again.
+      const again = (await mirror(owner.token, body)).json() as AlbumMirrorResult;
+      assert.equal(again.album!.id, result.album!.id);
+      assert.equal(again.created, false);
+      assert.equal((await albums(owner.token)).filter((a) => a.name === name).length, 2);
+    });
+  }
+
+  it('is taken over once its invitation and link have run out: it is private again', async () => {
+    const album = await handMade('Run out');
+    await invite(album.id);
+    await link(album.id);
+    await h.sql`UPDATE album_invites SET expires_at = now() - interval '1 day' WHERE album_id = ${album.id}`;
+    await h.sql`UPDATE share_links SET expires_at = now() - interval '1 day' WHERE album_id = ${album.id}`;
+    const result = (
+      await mirror(owner.token, { sourceId: 'bucket-run-out', name: 'Run out', assetIds: [await photo()] })
+    ).json() as AlbumMirrorResult;
+    assert.equal(result.adopted, true);
+    assert.equal(result.album!.id, album.id);
+  });
+
+  it('does not stop a private one of the same name being taken over', async () => {
+    const shared = await handMade('Two of these');
+    await share(shared.id);
+    const mine = await handMade('Two of these');
+    const result = (
+      await mirror(owner.token, { sourceId: 'bucket-two', name: 'Two of these', assetIds: [await photo()] })
+    ).json() as AlbumMirrorResult;
+    assert.equal(result.adopted, true);
+    assert.equal(result.album!.id, mine.id);
+  });
+
+  it('keeps following the phone when it was a mirror first and shared after', async () => {
+    const first = await photo();
+    const { album } = (
+      await mirror(owner.token, { sourceId: 'bucket-after', name: 'Shared after', assetIds: [first] })
+    ).json() as AlbumMirrorResult;
+    await share(album!.id);
+    const second = await photo();
+    const result = (
+      await mirror(owner.token, { sourceId: 'bucket-after', name: 'Shared after', assetIds: [first, second] })
+    ).json() as AlbumMirrorResult;
+    assert.equal(result.album!.id, album!.id);
+    assert.equal(result.added, 1);
+    assert.deepEqual(await albumAssets(friend.token, album!.id), [first, second].sort());
+    assert.equal(await added(album!.id), 1);
+  });
+
+  it('still becomes the mirror when the phone names it: its owner shared that folder into it', async () => {
+    const album = await handMade('Old folder share');
+    await share(album.id);
+    const result = (
+      await mirror(owner.token, { sourceId: 'bucket-old', name: 'Old folder', assetIds: [await photo()], albumId: album.id })
+    ).json() as AlbumMirrorResult;
+    assert.equal(result.adopted, true);
+    assert.equal(result.album!.id, album.id);
+  });
+});
+
 describe('a folder shared by hand before mirroring existed', () => {
   it('becomes the mirror of the album it fed, whatever that album is called now', async () => {
     const mine = await photo();
