@@ -24,6 +24,8 @@ import { loadAccessibleAlbum, toAlbumDto } from './albums.js';
  *    stake in it (shared, invited, linked, commented, photos added by hand);
  *    otherwise the album stays as an ordinary one.
  *  - Mirrored albums start private, like any new album.
+ *  - People it is shared with hear about a photo the first time it goes in,
+ *    not when it has only been away (album_past_assets).
  */
 
 interface MirrorRow {
@@ -165,11 +167,30 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
         ON CONFLICT DO NOTHING
         RETURNING asset_id
       `;
+      // Some of those may only be back: photos the phone did not recognise for a
+      // while, or that went to the trash and were restored. Not news to anyone.
+      const back = new Set(
+        added.length === 0
+          ? []
+          : (
+              await tx<{ asset_id: string }[]>`
+                SELECT asset_id FROM album_past_assets
+                WHERE album_id = ${album.id} AND asset_id = ANY(${added.map((row) => row.asset_id)}::uuid[])
+              `
+            ).map((row) => row.asset_id),
+      );
       const removed = await tx<{ asset_id: string }[]>`
         DELETE FROM album_assets
         WHERE album_id = ${album.id} AND via_mirror AND NOT (asset_id = ANY(${wanted}::uuid[]))
         RETURNING asset_id
       `;
+      if (removed.length > 0) {
+        await tx`
+          INSERT INTO album_past_assets (album_id, asset_id)
+          SELECT ${album.id}, id FROM unnest(${removed.map((row) => row.asset_id)}::uuid[]) AS id
+          ON CONFLICT DO NOTHING
+        `;
+      }
 
       const changed = created || renamed || added.length > 0 || removed.length > 0;
       // A cover that is still in the album, else its newest photo.
@@ -194,7 +215,8 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
         albumId: album.id,
         created,
         adopted,
-        added: added.map((row) => row.asset_id),
+        added: added.length,
+        news: added.map((row) => row.asset_id).filter((id) => !back.has(id)),
         removed: removed.length,
       };
     });
@@ -206,15 +228,15 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
 
     // Shared already: new photos from the phone album show in its feed, and
     // people hear about them, as when they are added by hand.
-    if (outcome.added.length > 0 && dto.sharedWith.length > 0) {
+    if (outcome.news.length > 0 && dto.sharedWith.length > 0) {
       await sql`
         INSERT INTO album_activity (album_id, user_id, kind, body, asset_ids)
-        VALUES (${outcome.albumId}, ${userId}, 'added', NULL, ${outcome.added}::uuid[])
+        VALUES (${outcome.albumId}, ${userId}, 'added', NULL, ${outcome.news}::uuid[])
       `;
       notifyAlbum(outcome.albumId, userId, {
         title: dto.name,
-        body: addedText(row.owner_name, outcome.added.length, null),
-        data: { albumId: outcome.albumId, assetId: outcome.added[0], kind: 'added' },
+        body: addedText(row.owner_name, outcome.news.length, null),
+        data: { albumId: outcome.albumId, assetId: outcome.news[0], kind: 'added' },
       });
     }
 
@@ -222,7 +244,7 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
       album: dto,
       created: outcome.created,
       adopted: outcome.adopted,
-      added: outcome.added.length,
+      added: outcome.added,
       removed: outcome.removed,
     };
   });

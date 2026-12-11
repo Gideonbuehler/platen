@@ -258,9 +258,17 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
 
     const album = await loadAccessibleAlbum(id, userId, 'edit');
     // Someone it is shared with takes out only what they put in; the owner, anything.
+    // What a phone album's mirror put in is remembered: the next sync may put
+    // it back, which is not news (see albumMirrors.ts).
     await sql`
-      DELETE FROM album_assets WHERE album_id = ${id} AND asset_id = ANY(${assetIds}::uuid[])
-      ${album.owner_id === userId ? sql`` : sql`AND added_by = ${userId}`}
+      WITH gone AS (
+        DELETE FROM album_assets WHERE album_id = ${id} AND asset_id = ANY(${assetIds}::uuid[])
+        ${album.owner_id === userId ? sql`` : sql`AND added_by = ${userId}`}
+        RETURNING album_id, asset_id, via_mirror
+      )
+      INSERT INTO album_past_assets (album_id, asset_id)
+      SELECT album_id, asset_id FROM gone WHERE via_mirror
+      ON CONFLICT DO NOTHING
     `;
     return reply.code(204).send();
   });
