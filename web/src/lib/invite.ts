@@ -1,3 +1,10 @@
+import type { Album } from '@platen/shared';
+
+/** Whether an album is shared: with anyone, or with you. */
+export function isShared(album: Album, userId: string | undefined): boolean {
+  return album.sharedWith.length > 0 || album.ownerId !== userId;
+}
+
 /**
  * Inviting people to a shared album from the web: the message to text, the
  * link that sends it, and which phone is looking.

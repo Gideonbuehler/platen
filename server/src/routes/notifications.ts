@@ -31,7 +31,15 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send();
   });
 
-  /** What others did in your albums since a moment, oldest first, at most 50. */
+  /**
+   * What others did in your albums since a moment, oldest first, at most 50.
+   *
+   * The phone sends back the `createdAt` of the last notice it showed, so what
+   * comes back has to be strictly newer than that, in what the phone knows: an
+   * ISO string with milliseconds. Postgres keeps microseconds, so comparing
+   * the two directly finds the last notice newer than itself, and the phone
+   * announced it again at every check. Hence a whole millisecond later.
+   */
   app.get('/activity', async (request) => {
     const { userId } = auth(request);
     const { since } = z.object({ since: z.string().datetime() }).parse(request.query);
@@ -49,17 +57,27 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
       }[]
     >`
       SELECT ac.id, ac.album_id, al.name AS album_name, ac.kind, u.name AS user_name, ac.body,
-             cardinality(ac.asset_ids) AS count,
-             COALESCE(ac.asset_id, ac.asset_ids[1]) AS asset_id, ac.created_at
+             here.count, COALESCE(ac.asset_id, here.first) AS asset_id, ac.created_at
       FROM album_activity ac
       JOIN albums al ON al.id = ac.album_id
+      LEFT JOIN album_users au ON au.album_id = al.id AND au.user_id = ${userId}
       LEFT JOIN users u ON u.id = ac.user_id
-      WHERE ac.created_at > ${new Date(since)}
+      -- The photos a post brought that are still in the album.
+      CROSS JOIN LATERAL (
+        SELECT COUNT(*)::int AS count,
+               (array_agg(a.id ORDER BY array_position(ac.asset_ids, a.id)))[1] AS first
+        FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
+        WHERE aa.album_id = ac.album_id AND aa.asset_id = ANY(ac.asset_ids) AND a.deleted_at IS NULL
+      ) here
+      WHERE ac.created_at >= ${new Date(Date.parse(since) + 1)}
         AND (ac.user_id IS NULL OR ac.user_id <> ${userId})
-        AND (al.owner_id = ${userId}
-             OR EXISTS (SELECT 1 FROM album_users au WHERE au.album_id = al.id AND au.user_id = ${userId}))
+        -- Your own album, or one you were already in when it happened: what
+        -- was there when you joined is not news.
+        AND (al.owner_id = ${userId} OR au.joined_at <= ac.created_at)
         -- Someone joining is news to the owner only.
         AND (ac.kind <> 'joined' OR al.owner_id = ${userId})
+        -- Photos taken out again since were not added, as far as anyone can see.
+        AND (ac.kind <> 'added' OR here.count > 0)
       ORDER BY ac.created_at ASC
       LIMIT 50
     `;

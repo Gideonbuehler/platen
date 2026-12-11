@@ -146,9 +146,11 @@ export async function albumSocialRoutes(app: FastifyInstance): Promise<void> {
     await loadAccessibleAlbum(params.id, userId, 'read');
     const added = await assertInAlbum(params.id, params.assetId);
 
-    const [post] = await sql<{ body: string | null }[]>`
+    // The last one with something said: a post without a caption that brought
+    // the photo back later does not take back what was said before.
+    const [post] = await sql<{ body: string }[]>`
       SELECT body FROM album_activity
-      WHERE album_id = ${params.id} AND kind = 'added' AND ${params.assetId} = ANY(asset_ids)
+      WHERE album_id = ${params.id} AND kind = 'added' AND body IS NOT NULL AND ${params.assetId} = ANY(asset_ids)
       ORDER BY created_at DESC LIMIT 1
     `;
     const reactions = await reactionSummary(params.id, params.assetId, userId);

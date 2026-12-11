@@ -114,3 +114,46 @@
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border-subtle);
 }
+
+.dialog-album-shared {
+  display: flex;
+  color: var(--text-tertiary);
+}
+
+.dialog-header-back {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2);
+}
+
+.dialog-header-back .btn-icon {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+/* 16px: anything smaller, and an iPhone zooms the page in when it is tapped. */
+.dialog-caption {
+  margin: var(--space-4) var(--space-4) var(--space-2);
+  padding: var(--space-3);
+  border: none;
+  outline: none;
+  resize: none;
+  border-radius: var(--radius-lg);
+  background: var(--surface-hover);
+  font-size: 1rem;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.dialog-caption::placeholder {
+  color: var(--text-tertiary);
+}
+
+.dialog-error {
+  padding: 0 var(--space-4) var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--danger);
+}

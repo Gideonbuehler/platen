@@ -2,8 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import { makeNoticeCheck } from './activityNotices';
 import { api } from './api';
-import type { ActivityNotice } from '../types';
 
 /**
  * Notifications about shared albums: someone added photos, said something,
@@ -81,20 +81,6 @@ export async function forgetNotifications(): Promise<void> {
   await AsyncStorage.multiRemove([KEYS.token, KEYS.lastSeen]).catch(() => {});
 }
 
-/** What a notice says, as the server's pushes word it. */
-export function noticeText(notice: ActivityNotice): string {
-  switch (notice.kind) {
-    case 'added': {
-      const what = `${notice.userName} added ${notice.count === 1 ? 'a photo' : `${notice.count} photos`}`;
-      return notice.body ? `${what}: ${notice.body}` : what;
-    }
-    case 'comment':
-      return notice.assetId ? `${notice.userName} on a photo: ${notice.body ?? ''}` : `${notice.userName}: ${notice.body ?? ''}`;
-    case 'joined':
-      return `${notice.userName} joined`;
-  }
-}
-
 /**
  * For a phone without pushes: asks what is new in shared albums and shows it.
  * Several things in one album become one notification. Quietly does nothing
@@ -102,35 +88,32 @@ export function noticeText(notice: ActivityNotice): string {
  */
 export async function checkSharedActivity(): Promise<void> {
   try {
-    const [token, lastSeen] = await Promise.all([
-      AsyncStorage.getItem(KEYS.token),
-      AsyncStorage.getItem(KEYS.lastSeen),
-    ]);
-    if (token || !lastSeen) return;
-    if (!(await Notifications.getPermissionsAsync()).granted) return;
-    await configureNotifications();
-
-    const notices = await api.sharedActivity(lastSeen);
-    if (notices.length === 0) return;
-
-    const byAlbum = new Map<string, ActivityNotice[]>();
-    for (const notice of notices) byAlbum.set(notice.albumId, [...(byAlbum.get(notice.albumId) ?? []), notice]);
-    for (const [albumId, group] of byAlbum) {
-      const latest = group[group.length - 1]!;
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: latest.albumName,
-          body: group.length === 1 ? noticeText(latest) : `${noticeText(latest)} (and ${group.length - 1} more)`,
-          data: { albumId, assetId: latest.assetId ?? undefined, kind: latest.kind },
-        },
-        trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
-      });
-    }
-    await AsyncStorage.setItem(KEYS.lastSeen, notices[notices.length - 1]!.createdAt);
+    await check();
   } catch {
     // Next time.
   }
 }
+
+const check = makeNoticeCheck({
+  readLastSeen: async () => {
+    const [token, lastSeen] = await Promise.all([
+      AsyncStorage.getItem(KEYS.token),
+      AsyncStorage.getItem(KEYS.lastSeen),
+    ]);
+    if (token || !lastSeen) return null;
+    if (!(await Notifications.getPermissionsAsync()).granted) return null;
+    await configureNotifications();
+    return lastSeen;
+  },
+  writeLastSeen: (at) => AsyncStorage.setItem(KEYS.lastSeen, at),
+  fetch: (since) => api.sharedActivity(since),
+  show: async (notice) => {
+    await Notifications.scheduleNotificationAsync({
+      content: { title: notice.title, body: notice.body, data: notice.data },
+      trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
+    });
+  },
+});
 
 /** Where a tapped notification leads: the album's activity, or the photo it was about. */
 export function notificationTarget(data: unknown): string | null {

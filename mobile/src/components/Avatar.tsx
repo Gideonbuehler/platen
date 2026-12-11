@@ -31,17 +31,29 @@ export function Avatar({ name, id, size = 32 }: { name: string | null | undefine
 }
 
 /** A few people's avatars overlapping, as in "shared with". */
-export function AvatarStack({ people, size = 24, max = 4 }: { people: { id: string; name: string }[]; size?: number; max?: number }) {
+export function AvatarStack({
+  people,
+  size = 24,
+  max = 4,
+  ring,
+}: {
+  people: { id: string; name: string }[];
+  size?: number;
+  max?: number;
+  /** What it lies on, so each stands clear of the next; a faint edge without it. */
+  ring?: string;
+}) {
   const shown = people.slice(0, max);
+  const edge = ring ? { borderColor: ring } : null;
   return (
     <View style={styles.stack}>
       {shown.map((person, index) => (
-        <View key={person.id} style={[styles.ring, { marginLeft: index === 0 ? 0 : -size / 3, borderRadius: size }]}>
+        <View key={person.id} style={[styles.ring, edge, { marginLeft: index === 0 ? 0 : -size / 3, borderRadius: size }]}>
           <Avatar name={person.name} id={person.id} size={size} />
         </View>
       ))}
       {people.length > max && (
-        <View style={[styles.ring, styles.more, { marginLeft: -size / 3, width: size + 4, height: size + 4, borderRadius: size }]}>
+        <View style={[styles.ring, edge, styles.more, { marginLeft: -size / 3, width: size + 4, height: size + 4, borderRadius: size }]}>
           <Text style={styles.moreText}>+{people.length - max}</Text>
         </View>
       )}

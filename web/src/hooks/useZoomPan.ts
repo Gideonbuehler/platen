@@ -28,6 +28,8 @@ export interface UseZoomPanResult {
   zoomIn: () => void;
   zoomOut: () => void;
   canZoomIn: boolean;
+  /** In on a spot, or back out: what a double click and a double tap do. */
+  toggleAt: (clientX: number, clientY: number) => void;
   /** Attach to the element that should receive gestures. */
   handlers: {
     onWheel: (event: React.WheelEvent) => void;
@@ -114,13 +116,19 @@ export function useZoomPan(containerRef: React.RefObject<HTMLElement | null>): U
     [zoomAt],
   );
 
+  const toggleAt = useCallback(
+    (clientX: number, clientY: number) => {
+      if (stateRef.current.scale > 1) reset();
+      else zoomAt(clientX, clientY, DOUBLE_TAP_SCALE);
+    },
+    [zoomAt, reset],
+  );
   const onDoubleClick = useCallback(
     (event: React.MouseEvent) => {
       event.preventDefault();
-      if (stateRef.current.scale > 1) reset();
-      else zoomAt(event.clientX, event.clientY, DOUBLE_TAP_SCALE);
+      toggleAt(event.clientX, event.clientY);
     },
-    [zoomAt, reset],
+    [toggleAt],
   );
 
   /**
@@ -131,6 +139,8 @@ export function useZoomPan(containerRef: React.RefObject<HTMLElement | null>): U
    */
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchStart = useRef<{ distance: number; scale: number } | null>(null);
+  /** The listeners that pan and pinch are on. */
+  const pinching = useRef(false);
 
   const onPointerDown = useCallback(
     (event: React.PointerEvent) => {
@@ -139,16 +149,33 @@ export function useZoomPan(containerRef: React.RefObject<HTMLElement | null>): U
 
       pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
 
-      // A single pointer only pans when there is something to pan.
-      if (pointers.current.size === 1 && stateRef.current.scale <= 1) return;
+      // A single pointer only pans when there is something to pan. It still has
+      // to be forgotten when it lifts: left in the list, the next finger down
+      // counted as the second of a pinch, and a swipe zoomed the photo.
+      if (pointers.current.size === 1 && stateRef.current.scale <= 1) {
+        const id = event.pointerId;
+        const forget = (up: PointerEvent) => {
+          if (up.pointerId !== id) return;
+          // While pinching, the listeners below see to it.
+          if (!pinching.current) pointers.current.delete(id);
+          window.removeEventListener('pointerup', forget);
+          window.removeEventListener('pointercancel', forget);
+        };
+        window.addEventListener('pointerup', forget);
+        window.addEventListener('pointercancel', forget);
+        return;
+      }
 
       event.preventDefault();
       (event.target as Element).setPointerCapture?.(event.pointerId);
       setPanning(true);
+      // A finger joining or leaving mid-gesture is followed by the listeners already there.
+      if (pinching.current) return;
+      pinching.current = true;
 
-      const startState = { ...stateRef.current };
-      const startX = event.clientX;
-      const startY = event.clientY;
+      let startState = { ...stateRef.current };
+      let startX = event.clientX;
+      let startY = event.clientY;
 
       const onMove = (move: PointerEvent) => {
         pointers.current.set(move.pointerId, { x: move.clientX, y: move.clientY });
@@ -172,19 +199,24 @@ export function useZoomPan(containerRef: React.RefObject<HTMLElement | null>): U
           return;
         }
 
-        setState(
-          clamp({
-            scale: startState.scale,
-            x: startState.x + (move.clientX - startX),
-            y: startState.y + (move.clientY - startY),
-          }),
-        );
+        // Into locals: a finger lifting moves the start before React gets to this.
+        const x = startState.x + (move.clientX - startX);
+        const y = startState.y + (move.clientY - startY);
+        setState((prev) => clamp({ scale: prev.scale, x, y }));
       };
 
       const onUp = (up: PointerEvent) => {
         pointers.current.delete(up.pointerId);
         if (pointers.current.size < 2) pinchStart.current = null;
-        if (pointers.current.size === 0) {
+        const [left] = [...pointers.current.values()];
+        if (left) {
+          // One finger of a pinch lifted: the other pans on from here, at the
+          // size pinched to, rather than from where the pinch began.
+          startState = { ...stateRef.current };
+          startX = left.x;
+          startY = left.y;
+        } else {
+          pinching.current = false;
           setPanning(false);
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
@@ -230,6 +262,7 @@ export function useZoomPan(containerRef: React.RefObject<HTMLElement | null>): U
     zoomIn,
     zoomOut,
     canZoomIn: state.scale < MAX_SCALE,
+    toggleAt,
     panning,
     handlers: { onWheel, onPointerDown, onDoubleClick },
   };

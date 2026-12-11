@@ -1,0 +1,289 @@
+/*
+ * A shared album's activity. The photos carry it; everything else is a line
+ * of text, with only space between one thing and the next.
+ * mobile/src/components/AlbumActivity.tsx has the same measures.
+ */
+.activity {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+.activity-composer {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.activity-day {
+  margin: var(--space-5) 0 var(--space-4);
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+
+.activity-entry {
+  margin-bottom: 28px;
+}
+
+.activity-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-md);
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+
+.activity-head > span:not(.avatar, .avatar-stack) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.activity-name {
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.activity-time {
+  flex-shrink: 0;
+  font-size: var(--text-sm);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-said {
+  font-size: var(--text-md);
+  line-height: 22px;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.activity-said.is-emoji {
+  font-size: 34px;
+  line-height: 42px;
+}
+
+.activity-head + .activity-said {
+  margin-top: var(--space-3);
+}
+
+/* --- photos --------------------------------------------------------------- */
+
+.activity-mosaic {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: var(--space-3);
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  /* Safari clips the photos' corners only in a layer of their own. */
+  isolation: isolate;
+}
+
+.activity-line {
+  display: flex;
+  gap: 3px;
+}
+
+.activity-tile {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--surface-hover) center / cover;
+}
+
+.activity-tile img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform var(--duration-slow) var(--ease), filter var(--duration-fast) var(--ease);
+}
+
+.activity-tile:active img {
+  filter: brightness(0.88);
+}
+
+@media (hover: hover) {
+  .activity-tile:hover img {
+    transform: scale(1.02);
+  }
+}
+
+.activity-tile:focus-visible {
+  outline-offset: -3px;
+}
+
+.activity-play {
+  position: absolute;
+  left: var(--space-2);
+  bottom: var(--space-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-full);
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+}
+
+.activity-more {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.42);
+  color: #fff;
+  font-size: 22px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+}
+
+/* --- comments ------------------------------------------------------------- */
+
+.comment {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  text-align: left;
+}
+
+.comment-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.comment-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+  line-height: 20px;
+}
+
+/* There on hover; on a touch screen, once the comment is tapped. */
+.comment-delete {
+  margin-left: auto;
+  padding: var(--space-2);
+  margin-block: calc(-1 * var(--space-2));
+  font-size: var(--text-sm);
+  color: var(--danger);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease);
+}
+
+.comment.is-open .comment-delete,
+.comment-delete:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .comment:hover .comment-delete {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.comment-about {
+  flex-shrink: 0;
+  width: 52px;
+  height: 52px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--surface-hover) center / cover;
+}
+
+.comment-about img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* --- nothing to show ------------------------------------------------------ */
+
+.activity-message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 72px var(--space-5);
+  text-align: center;
+}
+
+.activity-message-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 60px;
+  margin-bottom: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+}
+
+.activity-message h2 {
+  font-size: var(--text-lg);
+}
+
+.activity-message p {
+  max-width: 280px;
+  font-size: var(--text-sm);
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+
+.activity-message .btn {
+  height: 44px;
+  margin-top: var(--space-3);
+  border-radius: var(--radius-full);
+}
+
+/* The shape of what is coming, breathing slowly while it loads. */
+.activity-loading {
+  margin-top: var(--space-5);
+}
+
+.activity-bone {
+  background: var(--surface-hover);
+  animation: activity-breathe 1.8s ease-in-out infinite;
+}
+
+.activity-bone.is-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+}
+
+.activity-bone.is-line {
+  width: 150px;
+  height: 12px;
+  border-radius: 6px;
+}
+
+.activity-bone.is-photos {
+  margin-top: var(--space-3);
+  border-radius: var(--radius-xl);
+}
+
+@keyframes activity-breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.activity-older {
+  display: flex;
+  justify-content: center;
+  min-height: 48px;
+  color: var(--text-tertiary);
+}

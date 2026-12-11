@@ -44,8 +44,8 @@ import { announceStacksChanged } from '../../src/lib/stacking';
 import { getViewerAlbum, getViewerAssets, indexOfAsset, stackOf } from '../../src/lib/viewer';
 import { markSaved, saveToPhone } from '../../src/lib/sharedSave';
 import { REACTIONS } from '../../src/lib/reactions';
+import { PhotoBubbles, type BubbleHit } from '../../src/components/PhotoBubbles';
 import { PhotoSocialSheet } from '../../src/components/PhotoSocialSheet';
-import { Avatar } from '../../src/components/Avatar';
 import { Scrim } from '../../src/components/Scrim';
 import { useSession } from '../../src/lib/session';
 import { dark as darkPalette, fontSize, radius, spacing } from '../../src/lib/theme';
@@ -147,7 +147,8 @@ function VideoPage({
   height: number;
   /** Width over height of the video, to know where it sits mid-swipe. */
   aspect: number;
-  onTap: () => void;
+  /** Where, on the photo. */
+  onTap: (x: number, y: number) => void;
   /** The poster frame has drawn. */
   onReady?: () => void;
   /** The player, as it comes (`here`) and goes. */
@@ -161,8 +162,8 @@ function VideoPage({
       Gesture.Tap()
         .runOnJS(true)
         .maxDistance(10)
-        .onEnd((_event, success) => {
-          if (success) onTap();
+        .onEnd((event, success) => {
+          if (success) onTap(event.x, event.y);
         }),
     [onTap],
   );
@@ -375,11 +376,17 @@ export default function PhotoScreen() {
     }),
     [infoShown, infoHeight],
   );
-  // A tap on the photo puts the panel away first; otherwise it shows or hides the controls.
-  const onTapPhoto = useCallback(() => {
-    if (infoOpenRef.current) closeInfo();
-    else setChromeVisible((visible) => !visible);
-  }, [closeInfo]);
+  // A tap on the photo puts the panel away first, and opens the comments when
+  // it was on what someone said; otherwise it shows or hides the controls.
+  const bubbleHit = useRef<BubbleHit | null>(null);
+  const onTapPhoto = useCallback(
+    (x: number, y: number) => {
+      if (infoOpenRef.current) closeInfo();
+      else if (bubbleHit.current?.(x, y)) setSocialOpen(true);
+      else setChromeVisible((visible) => !visible);
+    },
+    [closeInfo],
+  );
 
   const sheetStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: (1 - infoShown.value) * (infoHeight.value + 40) }],
@@ -489,18 +496,25 @@ export default function PhotoScreen() {
   const social = asset ? socials[asset.id] : undefined;
   const ownPhoto = !asset || asset.ownerId === user?.id || isLocalOnly(asset);
 
-  // The current photo's, once a swipe has settled on it.
+  // The current photo's once a swipe has settled on it, and the ones either
+  // side, so what was said about them is there as they are swiped to.
+  const socialsAsked = useRef(new Set<string>());
   useEffect(() => {
-    if (!sharedAlbum || !asset || isLocalOnly(asset) || socials[asset.id]) return;
-    const assetId = asset.id;
+    if (!sharedAlbum) return;
     const timer = setTimeout(() => {
-      api
-        .photoSocial(sharedAlbum.id, assetId)
-        .then((next) => setSocials((current) => ({ ...current, [assetId]: next })))
-        .catch(() => {});
-    }, 200);
+      for (const near of [assets[index], assets[index + 1], assets[index - 1]]) {
+        if (!near || isLocalOnly(near) || socialsAsked.current.has(near.id)) continue;
+        const assetId = near.id;
+        socialsAsked.current.add(assetId);
+        api
+          .photoSocial(sharedAlbum.id, assetId)
+          .then((next) => setSocials((current) => ({ ...current, [assetId]: next })))
+          // Asked again the next time it comes by.
+          .catch(() => socialsAsked.current.delete(assetId));
+      }
+    }, 120);
     return () => clearTimeout(timer);
-  }, [sharedAlbum, asset, socials]);
+  }, [sharedAlbum, assets, index]);
   useEffect(() => setReacting(false), [index]);
 
   const react = useCallback(
@@ -870,6 +884,20 @@ export default function PhotoScreen() {
           watchPagerRef.current(event.nativeEvent.contentOffset.x),
       }),
     [scrollX],
+  );
+  // What was said about a photo goes as a swipe takes the photo away, and
+  // comes back if the swipe does not go through.
+  const bubblesOpacity = useMemo(
+    () =>
+      Animated.multiply(
+        chrome,
+        scrollX.interpolate({
+          inputRange: [(index - 0.3) * pageWidth, index * pageWidth, (index + 0.3) * pageWidth],
+          outputRange: [0, 1, 0],
+          extrapolate: 'clamp',
+        }),
+      ),
+    [chrome, scrollX, index, pageWidth],
   );
   // Before the pager is there to report its offset, and when the photos are
   // replaced under it, the glow is told where it stands.
@@ -1258,26 +1286,17 @@ export default function PhotoScreen() {
         )}
       </Animated.View>
 
-      {/* ---- A shared album's caption, and reacting ------------------------ */}
-      {inAlbum && social?.addedBy && (social.caption || social.addedBy.id !== user?.id) && (
-        <Animated.View
-          style={[styles.caption, { opacity: chrome, top: insets.top + 56 }]}
-          pointerEvents={chromeVisible ? 'auto' : 'none'}
-        >
-          <PressableScale
-            scaleTo={0.98}
-            style={styles.stackStripRow}
-            onPress={() => setSocialOpen(true)}
-            accessibilityLabel="Comments and reactions"
-          >
-            <Avatar name={social.addedBy.name} id={social.addedBy.id} size={24} />
-            <Text style={styles.captionText} numberOfLines={3}>
-              <Text style={styles.captionName}>
-                {social.addedBy.id === user?.id ? 'You' : social.addedBy.name}
-              </Text>
-              {social.caption ? `  ${social.caption}` : ' added this'}
-            </Text>
-          </PressableScale>
+      {/* ---- A shared album: what was said about the photo, and reacting --- */}
+      {inAlbum && (
+        <Animated.View style={[StyleSheet.absoluteFill, { opacity: bubblesOpacity }]} pointerEvents="none">
+          <PhotoBubbles
+            assetId={asset.id}
+            social={social}
+            self={user?.id}
+            visible={pagesShown && chromeVisible && !zoomed && !infoOpen && !reacting && !socialOpen}
+            bottom={aboveBar + (stack ? STACK_STRIP_HEIGHT + spacing.sm : 0)}
+            hit={bubbleHit}
+          />
         </Animated.View>
       )}
       {inAlbum && reacting && (
@@ -1450,6 +1469,8 @@ const PAGE_GAP = 20;
 /** The action bar along the bottom: as tall as the tab bar's, and no wider than this on a tablet. */
 const ACTION_BAR_HEIGHT = 60;
 const ACTION_BAR_MAX_WIDTH = 520;
+/** The strip of a stack's photos, over the bar. */
+const STACK_STRIP_HEIGHT = 52;
 /** The viewer is always dark, whatever the app's theme: its colours come from the dark palette. */
 const viewerTint = darkPalette;
 
@@ -1496,7 +1517,8 @@ const ViewerPage = memo(function ViewerPage({
   auth: ReturnType<typeof useMediaAuth>;
   /** The current video's player, as it comes and goes. */
   onPlayer: (player: VideoPlayer, here: boolean) => void;
-  onTap: () => void;
+  /** Where, on the photo. */
+  onTap: (x: number, y: number) => void;
   onZoomedChange: (zoomed: boolean) => void;
   dismiss: DismissHandlers | undefined;
   info: InfoHandlers | undefined;
@@ -1828,23 +1850,6 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderColor: 'rgba(24,24,30,1)',
     },
     actionBadgeText: { color: '#fff', fontSize: 9, fontWeight: '700' },
-    caption: {
-      position: 'absolute',
-      left: spacing.md,
-      right: spacing.md,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.sm,
-      alignSelf: 'center',
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.sm,
-      borderRadius: radius.lg,
-      backgroundColor: 'rgba(22,22,26,0.72)',
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: 'rgba(255,255,255,0.14)',
-    },
-    captionText: { flex: 1, color: '#fff', fontSize: fontSize.sm, lineHeight: 19 },
-    captionName: { fontWeight: '700' },
     tray: {
       position: 'absolute',
       alignSelf: 'center',

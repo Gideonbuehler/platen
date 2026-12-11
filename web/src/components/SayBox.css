@@ -1,0 +1,81 @@
+.say-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  min-height: 44px;
+  padding-right: var(--space-1);
+  border-radius: 22px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-default);
+  transition: border-color var(--duration-fast) var(--ease);
+}
+
+.say-box:focus-within {
+  border-color: var(--accent-border);
+}
+
+/* 16px: anything smaller, and an iPhone zooms the page in when it is tapped. */
+.say-box textarea {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  max-height: 120px;
+  padding: 10px var(--space-2) 10px var(--space-4);
+  border: none;
+  outline: none;
+  resize: none;
+  background: none;
+  font-size: 1rem;
+  line-height: 22px;
+  color: var(--text-primary);
+}
+
+.say-box textarea::placeholder {
+  color: var(--text-tertiary);
+}
+
+.say-quick {
+  width: 38px;
+  height: 42px;
+  font-size: 19px;
+  line-height: 1;
+  border-radius: var(--radius-full);
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.say-quick:active {
+  transform: scale(0.85);
+}
+
+.say-send {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin: 4px 0;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  animation: fade-in var(--duration-fast) var(--ease);
+}
+
+/* Touched a little wider than it looks. */
+.say-send::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+
+.say-send:disabled {
+  opacity: 0.5;
+}
+
+.say-error {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--danger);
+}

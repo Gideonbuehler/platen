@@ -323,11 +323,12 @@
   .shell-sidebar {
     transform: translateX(-100%);
     transition: transform var(--duration-base) var(--ease);
-    box-shadow: var(--shadow-lg);
   }
 
+  /* Its shadow only when it is out: closed, it would darken the page's left edge. */
   .shell-sidebar.is-open {
     transform: none;
+    box-shadow: var(--shadow-lg);
   }
 
   .shell-main {

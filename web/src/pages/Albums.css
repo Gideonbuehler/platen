@@ -258,3 +258,36 @@
   margin-top: var(--space-3);
   color: var(--danger);
 }
+
+/* A shared album's two sides: its photos, and its activity. */
+.album-views {
+  display: flex;
+  max-width: 560px;
+  margin: 0 auto var(--space-5);
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--surface-hover);
+}
+
+.album-views button {
+  flex: 1;
+  height: 38px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  transition:
+    background var(--duration-base) var(--ease),
+    color var(--duration-base) var(--ease);
+}
+
+.album-views button[aria-selected='true'] {
+  background: var(--surface-active);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+:root[data-theme='light'] .album-views button[aria-selected='true'] {
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-sm);
+}

@@ -1,0 +1,157 @@
+/* Reactions and comments on one photo: a panel beside it on a wide screen, a
+   sheet over its lower half on a phone. Looks like .lightbox-info. */
+.social-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: rgba(0, 0, 0, 0.35);
+  animation: fade-in var(--duration-base) var(--ease);
+}
+
+.social-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: min(360px, 100%);
+  padding-top: var(--safe-top);
+  background: var(--surface-raised);
+  border-left: 1px solid var(--border-subtle);
+  animation: social-in-side var(--duration-slow) var(--ease);
+}
+
+.social-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+}
+
+.social-header > div {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.social-header .btn-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+}
+
+.social-reactions {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding: 0 var(--space-4);
+}
+
+.social-reaction {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 46px;
+  height: 44px;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: var(--surface-hover);
+  font-size: 20px;
+  line-height: 1;
+  transition:
+    transform var(--duration-fast) var(--ease),
+    background var(--duration-fast) var(--ease);
+}
+
+.social-reaction:active {
+  transform: scale(0.92);
+}
+
+.social-reaction.is-mine {
+  background: var(--accent-muted);
+  border-color: var(--accent-border);
+}
+
+.social-reaction span {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+}
+
+.social-who {
+  padding: var(--space-2) var(--space-4) 0;
+  font-size: var(--text-xs);
+  line-height: 17px;
+  color: var(--text-tertiary);
+}
+
+.social-comments {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.social-none {
+  margin: auto;
+  padding: var(--space-5) 0;
+  font-size: var(--text-sm);
+  color: var(--text-tertiary);
+}
+
+.social-say {
+  display: flex;
+  padding: var(--space-3) var(--space-4) max(var(--space-3), var(--safe-bottom));
+}
+
+@keyframes social-in-side {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+@keyframes social-in-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@media (max-width: 700px) {
+  .social-panel {
+    top: auto;
+    /* Up with the keyboard, which an iPhone slides over the page. */
+    bottom: var(--keyboard, 0px);
+    width: 100%;
+    min-height: 46%;
+    max-height: min(74%, calc(100% - var(--keyboard, 0px) - var(--safe-top) - var(--space-3)));
+    padding-top: 0;
+    border-left: none;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    box-shadow: 0 -1px 0 var(--border-subtle), var(--shadow-lg);
+    animation-name: social-in-up;
+    transition: bottom var(--duration-base) var(--ease);
+  }
+
+  /* With the keyboard up, what room there is goes to the comments. */
+  .social-panel.has-keyboard {
+    min-height: 0;
+    max-height: calc(100% - var(--keyboard) - var(--safe-top) - var(--space-3));
+  }
+
+  .social-panel.has-keyboard .social-say {
+    padding-bottom: var(--space-3);
+  }
+}
