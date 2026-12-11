@@ -277,7 +277,7 @@ export interface AlbumMirrorResult {
   album: Album | null;
   /** Made just now. */
   created: boolean;
-  /** An album made by hand with the same name, now mirroring the phone album. */
+  /** A private album made by hand with the same name (or the one asked for), now mirroring the phone album. */
   adopted: boolean;
   added: number;
   removed: number;

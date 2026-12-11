@@ -372,7 +372,8 @@ Platen makes for photos saved from other people's albums.
   are never taken out.
 - It is private until you share it, like any album.
 - An album you made by hand with the same name becomes the mirror, rather than
-  getting a twin.
+  getting a twin. Not if other people can see it (shared, invited or linked):
+  then the phone album gets a private album of its own.
 - When the phone album is deleted, its Platen album goes too, unless it has
   been shared, linked or added to by hand: then it stays, as an ordinary album.
 - Deleting a mirrored album in Platen, or ⋯ → **Stop mirroring the phone

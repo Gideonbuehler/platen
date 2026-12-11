@@ -18,7 +18,8 @@ import { loadAccessibleAlbum, toAlbumDto } from './albums.js';
  *    Photos added by hand, or by people it is shared with, stay.
  *  - A rename on the phone renames the album, unless it was renamed in Platen.
  *  - An album made by hand with the same name becomes the mirror, rather than
- *    getting a twin.
+ *    getting a twin, but only while it is private: one other people can see is
+ *    left alone, as nobody chose to show them the phone album's photos.
  *  - A phone album that is gone deletes its mirror only if nobody else has a
  *    stake in it (shared, invited, linked, commented, photos added by hand);
  *    otherwise the album stays as an ordinary one.
@@ -95,7 +96,8 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
       ).map((row) => row.id);
 
       if (!album) {
-        // The album named, else one made by hand with this name: that becomes the mirror.
+        // The album named, else one made by hand with this name that nobody else
+        // can see: that becomes the mirror.
         const chosen = body.albumId
           ? await tx<MirrorRow[]>`
               SELECT id, name, mirror_name FROM albums
@@ -107,9 +109,15 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
           chosen.length > 0
             ? chosen
             : await tx<MirrorRow[]>`
-                SELECT id, name, mirror_name FROM albums
+                SELECT id, name, mirror_name FROM albums al
                 WHERE owner_id = ${userId} AND mirror_source_id IS NULL
                   AND lower(btrim(name)) = lower(btrim(${body.name}))
+                  AND NOT EXISTS (SELECT 1 FROM album_users WHERE album_id = al.id)
+                  AND NOT EXISTS (SELECT 1 FROM album_invites WHERE album_id = al.id AND expires_at > now())
+                  AND NOT EXISTS (
+                    SELECT 1 FROM share_links
+                    WHERE album_id = al.id AND (expires_at IS NULL OR expires_at > now())
+                  )
                 ORDER BY created_at
                 LIMIT 2
                 FOR UPDATE

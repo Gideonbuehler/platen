@@ -24,7 +24,8 @@
  *  - A mirrored album deleted in Platen is not made again: that album stops
  *    being mirrored.
  *  - An album made by hand with the same name as a phone album becomes its
- *    mirror instead of getting a twin (the server decides this too).
+ *    mirror instead of getting a twin, unless other people can see it (the
+ *    server decides this too).
  */
 
 /** An album on the phone, with the media library ids of what is in it. */
