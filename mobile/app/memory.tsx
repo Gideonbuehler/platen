@@ -142,7 +142,9 @@ export default function MemoryStoryScreen() {
     };
   });
   const backdropStyle = useAnimatedStyle(() => ({ opacity: 1 - Math.min(1, dragY.value / (height * 0.5)) }));
-  const barStyle = useAnimatedStyle(() => ({ width: `${progress.value * 100}%` }));
+  // Grown by a scale, not a width: a width every frame is a layout pass every
+  // frame on the old architecture.
+  const barStyle = useAnimatedStyle(() => ({ transform: [{ scaleX: progress.value }] }));
 
   const seeAll = useCallback(() => {
     if (!memory || !slide) return;
@@ -183,7 +185,7 @@ export default function MemoryStoryScreen() {
               {Array.from({ length: slide.of }, (_, i) => (
                 <View key={i} style={styles.bar}>
                   {i < slide.index && <View style={[styles.barFill, { width: '100%' }]} />}
-                  {i === slide.index && <Reanimated.View style={[styles.barFill, barStyle]} />}
+                  {i === slide.index && <Reanimated.View style={[styles.barFill, styles.barGrowing, barStyle]} />}
                 </View>
               ))}
             </View>
@@ -219,6 +221,7 @@ const styles = StyleSheet.create({
   bars: { flexDirection: 'row', gap: 4 },
   bar: { flex: 1, height: 3, borderRadius: radius.full, backgroundColor: 'rgba(255,255,255,0.35)', overflow: 'hidden' },
   barFill: { height: '100%', backgroundColor: '#fff' },
+  barGrowing: { width: '100%', transformOrigin: 'left' },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
   title: { flex: 1, color: '#fff', fontSize: fontSize.md, fontWeight: '600' },
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center' },

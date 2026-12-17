@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { Modal, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useCallback, useMemo, useRef } from 'react';
+import { Modal, Pressable, StyleSheet, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -31,12 +31,25 @@ export function Sheet({
   const insets = useSafeAreaInsets();
   const progress = useSharedValue(0);
   const drag = useSharedValue(0);
-  const height = useSharedValue(600);
+  // Until it is measured, the panel is taken to be as tall as the window, so
+  // it starts out of sight whatever it holds.
+  const window = useWindowDimensions();
+  const height = useSharedValue(window.height);
   const closing = useRef(false);
+  const opened = useRef(false);
 
-  useEffect(() => {
-    progress.value = withTiming(1, OPEN);
-  }, [progress]);
+  // Opens once its height is known. Started any earlier, a short sheet rose
+  // from a guessed 600 points and seemed to appear part way through its ease,
+  // and a taller one showed its top edge for a frame before jumping down.
+  const open = useCallback(
+    (measured: number) => {
+      height.value = measured;
+      if (opened.current) return;
+      opened.current = true;
+      progress.value = withTiming(1, OPEN);
+    },
+    [height, progress],
+  );
 
   const close = useCallback(
     (then?: () => void) => {
@@ -81,9 +94,7 @@ export function Sheet({
         </Reanimated.View>
         <Reanimated.View
           style={[styles.panel, { paddingBottom: insets.bottom + spacing.md }, style, panelStyle]}
-          onLayout={(event) => {
-            height.value = event.nativeEvent.layout.height;
-          }}
+          onLayout={(event) => open(event.nativeEvent.layout.height)}
         >
           <GestureDetector gesture={swipe}>
             <View style={styles.grabArea}>

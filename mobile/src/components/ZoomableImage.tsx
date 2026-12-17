@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Image, type ImageSource } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
+  cancelAnimation,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -90,7 +91,17 @@ export function ZoomableImage({
   const startScale = useSharedValue(1);
   const startX = useSharedValue(0);
   const startY = useSharedValue(0);
+  // Pan keeps its own starting point: it runs alongside a pinch, and sharing
+  // the pinch's would move the photo by two formulas at once (a lurch, then a
+  // shake, on a second pinch of a zoomed photo).
+  const panStartX = useSharedValue(0);
+  const panStartY = useSharedValue(0);
+  const pinching = useSharedValue(false);
   const [zoomed, setZoomed] = useState(false);
+  const zoomedRef = useRef(false);
+  zoomedRef.current = zoomed;
+  const onZoomedChangeRef = useRef(onZoomedChange);
+  onZoomedChangeRef.current = onZoomedChange;
 
   const report = useCallback(
     (next: boolean) => {
@@ -100,17 +111,34 @@ export function ZoomableImage({
     [onZoomedChange],
   );
 
-  // Paging away resets, so coming back shows the whole photo again.
+  // Paging away resets, so coming back shows the whole photo again. The screen
+  // is told too: it turns paging off while a photo is zoomed, and leaving a
+  // zoomed photo by a jump or a delete would otherwise leave the pager stuck.
   useEffect(() => {
     if (active) return;
     scale.value = 1;
     x.value = 0;
     y.value = 0;
-    setZoomed(false);
+    if (zoomedRef.current) {
+      setZoomed(false);
+      onZoomedChangeRef.current(false);
+    }
   }, [active, scale, x, y]);
+
+  // A zoomed page that goes away (deleted, or the list changed) unzooms the screen.
+  useEffect(
+    () => () => {
+      if (zoomedRef.current) onZoomedChangeRef.current(false);
+    },
+    [],
+  );
 
   const pinch = Gesture.Pinch()
     .onStart(() => {
+      cancelAnimation(scale);
+      cancelAnimation(x);
+      cancelAnimation(y);
+      pinching.value = true;
       startScale.value = scale.value;
       startX.value = x.value;
       startY.value = y.value;
@@ -132,22 +160,38 @@ export function ZoomableImage({
         y.value = withTiming(clampTranslate(y.value, scale.value, height));
         runOnJS(report)(true);
       }
+    })
+    .onFinalize(() => {
+      pinching.value = false;
     });
 
   const pan = Gesture.Pan()
     .enabled(zoomed)
     .averageTouches(true)
     .onStart(() => {
-      startX.value = x.value;
-      startY.value = y.value;
+      cancelAnimation(x);
+      cancelAnimation(y);
+      panStartX.value = x.value;
+      panStartY.value = y.value;
     })
     .onUpdate((event) => {
-      x.value = clampTranslate(startX.value + event.translationX, scale.value, width);
-      y.value = clampTranslate(startY.value + event.translationY, scale.value, height);
+      // While two fingers pinch, the pinch moves the photo; the pan only keeps
+      // its starting point in step, so it carries on from there afterwards.
+      if (pinching.value) {
+        panStartX.value = x.value - event.translationX;
+        panStartY.value = y.value - event.translationY;
+        return;
+      }
+      x.value = clampTranslate(panStartX.value + event.translationX, scale.value, width);
+      y.value = clampTranslate(panStartY.value + event.translationY, scale.value, height);
     });
 
+  // The single tap waits for this one to fail, so its window is the delay on
+  // every tap that shows or hides the controls: 500 ms by default, which feels
+  // like lag. 250 ms is about what the system's own photo viewers allow.
   const doubleTap = Gesture.Tap()
     .numberOfTaps(2)
+    .maxDelay(250)
     .onEnd((event, success) => {
       if (!success) return;
       if (scale.value > 1.02) {

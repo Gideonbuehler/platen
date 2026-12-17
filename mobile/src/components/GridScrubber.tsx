@@ -137,7 +137,10 @@ export function GridScrubber({
       shown.value = withTiming(1, { duration: 120 }, (finished) => {
         // Settled: the pill shows exactly where it stopped, not the last
         // date it happened to be told.
-        if (finished) runOnJS(updatePill)(scrollY.value);
+        // A show cut short by the next scroll frame's show schedules nothing:
+        // hiding then would cancel that newer show, and the handle flickers.
+        if (!finished) return;
+        runOnJS(updatePill)(scrollY.value);
         shown.value = withDelay(
           HIDE_AFTER_MS,
           withTiming(0, { duration: duration.base, easing: easeOut }, (finished) => {
@@ -200,10 +203,14 @@ export function GridScrubber({
   const trackStyle = useAnimatedStyle(() => ({ opacity: shown.value }));
   // Every shared value is read right here, not in a helper: that is how
   // Reanimated knows to redraw these styles as the grid scrolls.
+  // Moved by a transform, not `top`: this runs on every scroll frame, and a
+  // layout prop would cost a layout pass each time on the old architecture.
   const handleStyle = useAnimatedStyle(() => {
     const held = dragging.value === 1;
     return {
-      top: handleOffset(trackHeight.value, HANDLE_HEIGHT, held ? dragOffset.value : scrollY.value, max.value),
+      transform: [
+        { translateY: handleOffset(trackHeight.value, HANDLE_HEIGHT, held ? dragOffset.value : scrollY.value, max.value) },
+      ],
       width: withTiming(held ? HANDLE_WIDTH_HELD : HANDLE_WIDTH, { duration: duration.quick }),
       backgroundColor: held ? palette.accent : palette.textSecondary,
       opacity: held ? 1 : 0.7,
@@ -212,7 +219,7 @@ export function GridScrubber({
   const bubbleStyle = useAnimatedStyle(() => {
     const held = dragging.value === 1;
     const top = handleOffset(trackHeight.value, HANDLE_HEIGHT, held ? dragOffset.value : scrollY.value, max.value);
-    return { top: Math.max(0, top + HANDLE_HEIGHT / 2 - 18), opacity: dragging.value };
+    return { transform: [{ translateY: Math.max(0, top + HANDLE_HEIGHT / 2 - 18) }], opacity: dragging.value };
   });
 
   // Hidden while the handle is held: the bubble beside it names the date then.
@@ -277,12 +284,14 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     },
     handle: {
       position: 'absolute',
+      top: 0,
       right: EDGE,
       height: HANDLE_HEIGHT,
       borderRadius: radius.full,
     },
     bubble: {
       position: 'absolute',
+      top: 0,
       right: 28,
       maxWidth: 200,
       paddingHorizontal: spacing.md,

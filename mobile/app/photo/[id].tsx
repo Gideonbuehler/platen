@@ -805,8 +805,11 @@ export default function PhotoScreen() {
   // Swiping up or down turns paging off for the drag; if a sideways swipe was
   // under way it stopped part way, between two photos. Whenever such a drag
   // ends, the strip settles back onto the current photo.
+  // Not while a finger is on the strip, though: on quick swipes one after
+  // another, the last swipe's index can land after the next drag has begun,
+  // and pulling the strip back to it then fought the finger.
   useEffect(() => {
-    if (swiping) return;
+    if (swiping || pagerWatch.current.dragging) return;
     pagerRef.current?.scrollToOffset({ offset: index * pageWidth, animated: true });
   }, [swiping, index, pageWidth]);
   // Straight to a photo of the stack, from the strip.

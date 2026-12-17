@@ -5,7 +5,7 @@ import type { Asset } from '@platen/shared';
 import { AddToAlbumDialog } from '../components/AddToAlbumDialog';
 import { IconArchive, IconHeart, IconPhotos, IconSpinner, IconTrash } from '../components/Icons';
 import { Lightbox } from '../components/Lightbox';
-import { MemoriesStrip } from '../components/MemoriesStrip';
+import { MemoriesStrip, useMemories } from '../components/MemoriesStrip';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { SelectionBar } from '../components/SelectionBar';
 import { TimelineScrubber } from '../components/TimelineScrubber';
@@ -110,7 +110,12 @@ export function TimelinePage({ variant }: { variant: TimelineVariant }) {
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
-  if (isLoading) {
+  // Wait for the "On this day" strip together with the first page, so the
+  // grid appears in its final place instead of jumping down when the strip
+  // lands. It is one small request; an error simply means no strip.
+  const { isLoading: memoriesLoading } = useMemories({ enabled: variant === 'all' });
+
+  if (isLoading || memoriesLoading) {
     return (
       <div className="timeline-loading">
         <IconSpinner size={26} />
