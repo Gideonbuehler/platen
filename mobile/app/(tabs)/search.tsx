@@ -81,6 +81,9 @@ export default function SearchScreen() {
 
   useEffect(() => {
     if (query.length === 0) {
+      // A search still running when the field was cleared is cancelled below
+      // and never clears the spinner itself.
+      setSearching(false);
       setResults([]);
       setError(null);
       return;

@@ -6,6 +6,7 @@ import Reanimated, {
   FadeIn,
   FadeInDown,
   FadeOut,
+  LayoutAnimationConfig,
   ReduceMotion,
   useReducedMotion,
 } from 'react-native-reanimated';
@@ -81,6 +82,9 @@ export function PhotoBubbles({
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      {/* A new photo drops the last one's bubbles at once. Faded out, they
+          showed over the photo just swiped to for a moment, at full strength. */}
+      <LayoutAnimationConfig key={assetId} skipExiting>
       <View style={[styles.stack, { bottom }]} onLayout={onLayout}>
         {shown.map((bubble, index) => (
           <Reanimated.View
@@ -112,6 +116,7 @@ export function PhotoBubbles({
           </Reanimated.View>
         )}
       </View>
+      </LayoutAnimationConfig>
     </View>
   );
 }
