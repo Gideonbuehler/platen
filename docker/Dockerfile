@@ -78,6 +78,7 @@ COPY --from=builder /app/shared/package.json ./shared/package.json
 COPY --from=builder /app/server/dist ./server/dist
 COPY --from=builder /app/server/package.json ./server/package.json
 COPY --from=builder /app/server/migrations ./server/migrations
+COPY --from=builder /app/server/places ./server/places
 COPY --from=builder /app/server/public ./server/public
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/platen-entrypoint
 

@@ -3,6 +3,7 @@ import type {
   Album,
   ApiError,
   Asset,
+  CombinedSearch,
   ExternalLibrary,
   Face,
   FaceStatus,
@@ -20,7 +21,6 @@ import type {
   CreateAlbumRequest,
   Page,
   ReactionSummary,
-  SearchHit,
   ServerInfo,
   ServerSettingValue,
   ServerSettingsResponse,
@@ -33,6 +33,7 @@ import type {
   UploadResult,
   User,
 } from '@platen/shared';
+import { localDay } from './searchWords';
 
 const STORAGE_KEY = 'platen.auth';
 
@@ -587,18 +588,16 @@ export const api = {
 
   // --- search ---
   /**
-   * Sensitivity is deliberately not defaulted here. The server owns what the
-   * threshold means — it has changed units once already, from a raw similarity
-   * floor to a margin over a baseline prompt — and a stale copy of that number
-   * living in the client silently filtered out every result.
+   * People, dates and content at once. `literal` is the words not to read as a
+   * person or a date after all. How close a match has to be is the server's to
+   * say: it has changed units once already, and a stale copy of that number
+   * here silently filtered out every result.
    */
-  search: (query: string, threshold?: number) =>
-    request<SearchHit[]>('/search', {
+  searchCombined: (query: string, literal: string[]) =>
+    request<CombinedSearch>('/search/combined', {
       method: 'POST',
-      body: threshold === undefined ? { query } : { query, threshold },
+      body: { query, literal, today: localDay(new Date()) },
     }),
-  searchMetadata: (query: string) =>
-    request<Asset[]>(`/search/metadata?q=${encodeURIComponent(query)}`),
   searchStatus: () =>
     request<{
       enabled: boolean;
