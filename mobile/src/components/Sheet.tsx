@@ -4,14 +4,18 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-g
 import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '../lib/session';
-import { duration, easeIn, easeOut } from '../lib/motion';
-import { radius, spacing } from '../lib/theme';
+import { duration, easeIn, easeOut, springySoft } from '../lib/motion';
+import { spacing } from '../lib/theme';
+import { Glass } from './Glass';
 
-const OPEN = { duration: duration.slow, easing: easeOut };
+const OPEN = springySoft;
+/** It floats this far in from the edges of the screen. */
+const INSET = 8;
+const RADIUS = 36;
 const CLOSE = { duration: duration.base, easing: easeIn };
 
 /**
- * A panel that eases up from the bottom over a dimmed screen, and can be
+ * A panel of glass that springs up from the bottom over a dimmed screen, and can be
  * swiped back down. It animates out before it goes: `children` is given a
  * `close` to call (with what to do once it has gone) instead of the parent
  * simply unmounting it.
@@ -70,7 +74,7 @@ export function Sheet({
 
   const backdropStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
   const panelStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: (1 - progress.value) * (height.value + 24) + drag.value }],
+    transform: [{ translateY: (1 - progress.value) * (height.value + 80) + drag.value }],
   }));
 
   return (
@@ -80,11 +84,12 @@ export function Sheet({
           <Pressable style={styles.fill} onPress={dismiss} accessibilityLabel="Close" />
         </Reanimated.View>
         <Reanimated.View
-          style={[styles.panel, { paddingBottom: insets.bottom + spacing.md }, style, panelStyle]}
+          style={[styles.panel, { bottom: Math.max(insets.bottom, INSET) }, style, panelStyle]}
           onLayout={(event) => {
             height.value = event.nativeEvent.layout.height;
           }}
         >
+          <Glass radius={RADIUS} deep />
           <GestureDetector gesture={swipe}>
             <View style={styles.grabArea}>
               <View style={styles.grabber} />
@@ -100,23 +105,16 @@ export function Sheet({
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
     fill: { flex: 1 },
-    backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.35)' },
+    backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(4,2,10,0.5)' },
     panel: {
       position: 'absolute',
-      left: 0,
-      right: 0,
-      bottom: 0,
+      left: INSET,
+      right: INSET,
       maxHeight: '75%',
-      backgroundColor: p.surfaceOverlay,
-      borderTopLeftRadius: radius.xl,
-      borderTopRightRadius: radius.xl,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: p.borderDefault,
-      elevation: 8,
-      shadowColor: '#000',
-      shadowOpacity: 0.18,
-      shadowRadius: 16,
+      paddingBottom: spacing.lg,
+      borderRadius: RADIUS,
+      overflow: 'hidden',
     },
     grabArea: { alignItems: 'center', paddingTop: spacing.sm, paddingBottom: spacing.md },
-    grabber: { width: 36, height: 4, borderRadius: radius.full, backgroundColor: p.borderDefault },
+    grabber: { width: 36, height: 5, borderRadius: 3, backgroundColor: p.grabber },
   });

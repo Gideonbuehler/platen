@@ -6,7 +6,9 @@ import { getSettings, getStats, type BackupStats } from '../lib/backup';
 import { useSession } from '../lib/session';
 import { fontSize, radius, spacing } from '../lib/theme';
 import { PressableScale } from './PressableScale';
-import { Sheet } from './Sheet';
+import { Popover } from './Popover';
+
+const BUTTON = 48;
 
 type BackupState = { enabled: boolean; stats: BackupStats | null };
 
@@ -19,9 +21,9 @@ function initials(name: string | undefined): string {
 /**
  * The picture at the top right of Photos: your account, Backup and Settings.
  *
- * Its badge answers "is my phone backed up?" without opening anything: a tick
- * when everything is, a dot while photos are still waiting, a crossed-out
- * cloud when backup is off. Tapping it opens a sheet with the details.
+ * It answers "is my phone backed up?" without opening anything: a tick when
+ * everything is, a ring filling up while photos are still waiting, a crossed-out
+ * cloud when backup is off. Tapping it opens the details beside it.
  */
 export function AccountButton() {
   const { palette, user, serverUrl } = useSession();
@@ -60,9 +62,8 @@ export function AccountButton() {
     <View style={[styles.badge, styles.badgeDone]}>
       <Ionicons name="checkmark" size={10} color="#fff" />
     </View>
-  ) : (
-    <View style={[styles.badge, styles.badgeWaiting]} />
-  );
+  ) : null;
+  const waiting = !!backup?.enabled && pending > 0 && done !== null;
 
   const status = !backup
     ? 'Checking…'
@@ -89,11 +90,12 @@ export function AccountButton() {
         <View style={styles.avatar}>
           <Text style={styles.initials}>{initials(user?.name)}</Text>
         </View>
+        {waiting && <Ring size={BUTTON} progress={done / 100} color={palette.accentText} track={palette.borderDefault} />}
         {badge}
       </PressableScale>
 
       {open && (
-        <Sheet onClosed={() => setOpen(false)}>
+        <Popover onClosed={() => setOpen(false)}>
           {(close) => (
             <View style={styles.sheet}>
               <View style={styles.who}>
@@ -149,30 +151,56 @@ export function AccountButton() {
               </View>
             </View>
           )}
-        </Sheet>
+        </Popover>
       )}
     </>
   );
 }
 
+/**
+ * How far along something is, around a circle. Drawn as a run of short
+ * strokes close enough to read as one line: an arc needs a drawing module.
+ */
+function Ring({ size, progress, color, track }: { size: number; progress: number; color: string; track: string }) {
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      {Array.from({ length: RING_STROKES }, (_, i) => (
+        <View
+          key={i}
+          style={{
+            position: 'absolute',
+            left: size / 2 - 1.75,
+            top: size / 2 - 1.25,
+            width: 3.5,
+            height: 2.5,
+            backgroundColor: i < Math.round(progress * RING_STROKES) ? color : track,
+            transform: [{ rotate: `${(i * 360) / RING_STROKES}deg` }, { translateY: 1.25 - size / 2 }],
+          }}
+        />
+      ))}
+    </View>
+  );
+}
+const RING_STROKES = 48;
+
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
-    button: { marginRight: spacing.md },
+    button: { width: BUTTON, height: BUTTON, alignItems: 'center', justifyContent: 'center' },
     avatar: {
-      width: 32,
-      height: 32,
+      width: 40,
+      height: 40,
       borderRadius: radius.full,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: p.accentMuted,
+      backgroundColor: p.selected,
     },
-    initials: { fontSize: fontSize.xs, fontWeight: '700', color: p.accent },
+    initials: { fontSize: fontSize.sm, fontWeight: '600', color: p.accentText },
     avatarLarge: { width: 48, height: 48 },
     initialsLarge: { fontSize: fontSize.md },
     badge: {
       position: 'absolute',
-      right: -2,
-      bottom: -2,
+      right: 1,
+      bottom: 1,
       width: 16,
       height: 16,
       borderRadius: radius.full,
@@ -182,18 +210,15 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderColor: p.surfaceBase,
     },
     badgeDone: { backgroundColor: p.success },
-    badgeWaiting: { backgroundColor: p.accent, width: 12, height: 12 },
     badgeOff: { backgroundColor: p.textTertiary },
-    sheet: { paddingHorizontal: spacing.md, gap: spacing.md },
+    sheet: { padding: spacing.md, gap: spacing.md },
     who: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     whoText: { flex: 1, gap: 2 },
     name: { fontSize: fontSize.lg, fontWeight: '600', color: p.textPrimary },
     sub: { fontSize: fontSize.xs, color: p.textTertiary },
     card: {
       borderRadius: radius.lg,
-      backgroundColor: p.surfaceRaised,
-      borderWidth: 1,
-      borderColor: p.borderSubtle,
+      backgroundColor: p.chip,
       overflow: 'hidden',
     },
     row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md },
@@ -205,7 +230,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       marginHorizontal: spacing.md,
       marginBottom: spacing.md,
       borderRadius: radius.full,
-      backgroundColor: p.surfaceHover,
+      backgroundColor: p.borderDefault,
       overflow: 'hidden',
     },
     barFill: { height: '100%', borderRadius: radius.full, backgroundColor: p.accent },

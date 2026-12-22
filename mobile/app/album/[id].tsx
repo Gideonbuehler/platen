@@ -1,25 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import Reanimated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlbumActivity } from '../../src/components/AlbumActivity';
+import { AlbumHero, GrowingCover, HERO_HEIGHT, HERO_LIFT } from '../../src/components/AlbumHero';
 import { AlbumPeopleSheet } from '../../src/components/AlbumPeopleSheet';
 import { AvatarStack } from '../../src/components/Avatar';
+import { GlassButton, GlassSegments } from '../../src/components/GlassControls';
 import { MenuSheet, type MenuItem } from '../../src/components/MenuSheet';
 import { PhotoGrid } from '../../src/components/PhotoGrid';
 import { PressableScale } from '../../src/components/PressableScale';
 import { PromptSheet } from '../../src/components/PromptSheet';
+import { joinNames, nameOf } from '../../src/lib/activityFeed';
+import { takeAlbumOpening } from '../../src/lib/albumOpening';
 import { api } from '../../src/lib/api';
 import { mirrorDetails, stopMirroring, syncPhoneAlbums } from '../../src/lib/albumMirror';
 import { backupNow } from '../../src/lib/backup';
 import { showAlert, showError, showToast } from '../../src/lib/dialog';
 import { isShared, textInvite } from '../../src/lib/invite';
+import { easeOut } from '../../src/lib/motion';
 import { useSession } from '../../src/lib/session';
 import { shareAlbumLink } from '../../src/lib/shareLink';
 import { isAutoSaving, markSaved, runAutoSave, saveToPhone, setAutoSaving } from '../../src/lib/sharedSave';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import { setViewerAlbum, setViewerAssets, type ViewerAlbum } from '../../src/lib/viewer';
+import { setTileLocator, setTileOpener } from '../../src/lib/zoomTransition';
 import type { Album, Asset } from '../../src/types';
 
 /**
@@ -37,7 +44,15 @@ export default function AlbumScreen() {
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(palette), [palette]);
 
-  const [album, setAlbum] = useState<Album | null>(null);
+  // Opened from its cover on Albums, which grows into place here.
+  const [opening] = useState(() => takeAlbumOpening(id));
+  const reduceMotion = useReducedMotion();
+  const [grown, setGrown] = useState(!opening || reduceMotion);
+  const root = useRef<View>(null);
+  // This page's corner by the same measure as the cover's place.
+  const [origin, setOrigin] = useState<{ x: number; y: number } | null>(null);
+
+  const [album, setAlbum] = useState<Album | null>(opening?.album ?? null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -114,6 +129,9 @@ export default function AlbumScreen() {
   // From the activity feed: the album's photos, opened at that one.
   const openPhoto = useCallback(
     (assetId: string, options?: { comments?: boolean }) => {
+      // Not from the grid: there is no tile for the photo to go back into.
+      setTileLocator(null);
+      setTileOpener(null);
       setViewerAssets(assets);
       setViewerAlbum(viewerAlbum);
       router.push(`/photo/${assetId}${options?.comments ? '?comments=1' : ''}`);
@@ -294,124 +312,172 @@ export default function AlbumScreen() {
 
   const people = album ? [{ id: album.ownerId, name: album.ownerName }, ...album.sharedWith] : [];
 
-  return (
-    <View style={styles.root}>
-      <Stack.Screen
-        options={{
-          title: album?.name ?? 'Album',
-          headerRight: album
-            ? () => (
-                <View style={styles.headerActions}>
-                  {shared && (
-                    <PressableScale onPress={() => setSheet('people')} hitSlop={8} accessibilityLabel="People in this album">
-                      <AvatarStack people={people} size={24} max={3} />
-                    </PressableScale>
-                  )}
-                  <PressableScale
-                    onPress={() => setSheet('menu')}
-                    hitSlop={12}
-                    style={styles.headerButton}
-                    accessibilityLabel="Album options"
-                  >
-                    <Ionicons name="ellipsis-horizontal" size={22} color={palette.textPrimary} />
-                  </PressableScale>
-                </View>
-              )
-            : undefined,
-        }}
-      />
+  const activity = shared && view === 'activity';
+  const names = people.filter((person) => person.id !== user?.id).map((person) => nameOf(person, user?.id));
+  const heroHeight = album?.coverAssetId ? HERO_HEIGHT : insets.top + 150;
+  const lift = album?.coverAssetId ? HERO_LIFT : 0;
+
+  // Both sides stay as they were left once looked at, one sliding out as the
+  // other slides in. The cover and name are over both, so they stay put, and
+  // move with whichever is showing.
+  const [visited, setVisited] = useState({ photos: !activity, activity });
+  if (!visited[activity ? 'activity' : 'photos']) setVisited({ photos: true, activity: true });
+  const side = useSharedValue(activity ? 1 : 0);
+  useEffect(() => {
+    side.value = withTiming(activity ? 1 : 0, { duration: 340, easing: easeOut });
+  }, [activity, side]);
+  const photosScroll = useSharedValue(0);
+  const activityScroll = useSharedValue(0);
+  const [heroSpace, setHeroSpace] = useState(heroHeight + 90);
+  const heroStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -(1 - side.value) * photosScroll.value - side.value * (lift + activityScroll.value) }],
+  }));
+  const photosStyle = useAnimatedStyle(() => ({
+    opacity: 1 - side.value,
+    transform: [{ translateX: -side.value * SLIDE }],
+  }));
+  const activityStyle = useAnimatedStyle(() => ({
+    opacity: side.value,
+    transform: [{ translateX: (1 - side.value) * SLIDE }],
+  }));
+
+  const hero = album ? (
+    <AlbumHero album={album} height={heroHeight} coverHidden={!grown}>
+      <PressableScale
+        style={styles.about}
+        onPress={shared ? () => setSheet('people') : undefined}
+        accessibilityLabel={shared ? 'People in this album' : undefined}
+      >
+        {shared && <AvatarStack people={people} size={28} max={4} ring={palette.surfaceBase} />}
+        <Text style={styles.subtitle}>
+          {album.assetCount} {album.assetCount === 1 ? 'photo' : 'photos'}
+          {shared && names.length > 0 ? ` with ${joinNames(names)}` : ''}
+          {autoSave ? ' · saving to this phone' : ''}
+        </Text>
+      </PressableScale>
       {error && <Text style={styles.error}>{error}</Text>}
       {saving && <Text style={styles.saving}>{saving}</Text>}
-
-      {shared && (
-        <View style={styles.segments} accessibilityRole="tablist">
-          {(['photos', 'activity'] as const).map((key) => (
-            <PressableScale
-              key={key}
-              style={[styles.segment, view === key && styles.segmentActive]}
-              onPress={() => setView(key)}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: view === key }}
-            >
-              <Ionicons
-                name={key === 'photos' ? 'images-outline' : 'chatbubbles-outline'}
-                size={16}
-                color={view === key ? palette.textPrimary : palette.textSecondary}
-              />
-              <Text style={[styles.segmentText, view === key && styles.segmentTextActive]}>
-                {key === 'photos' ? 'Photos' : 'Activity'}
-              </Text>
+      {owned && album.mirror && (
+        <View style={styles.mirrorNote}>
+          <Ionicons name="phone-portrait-outline" size={14} color={palette.textTertiary} />
+          <Text style={styles.mirrorText}>
+            {mirror?.thisPhone
+              ? `Mirrors “${mirror.phoneTitle ?? album.name}” on this phone`
+              : 'Mirrors an album on another of your phones'}
+            {shared ? '' : ' · private until you share it'}
+            {mirror && mirror.pending.length > 0
+              ? ` · ${mirror.pending.length} ${mirror.pending.length === 1 ? 'photo' : 'photos'} not backed up yet`
+              : ''}
+          </Text>
+          {mirror && mirror.pending.length > 0 && !saving && (
+            <PressableScale style={styles.addButton} onPress={() => void backUpPending()}>
+              <Ionicons name="cloud-upload-outline" size={16} color={palette.accentText} />
+              <Text style={styles.addText}>Back up now</Text>
             </PressableScale>
-          ))}
+          )}
         </View>
       )}
+      {shared && <GlassSegments options={VIEWS} value={view} onChange={setView} />}
+    </AlbumHero>
+  ) : null;
 
-      {shared && view === 'activity' && album ? (
-        <AlbumActivity
-          album={album}
-          assets={assets}
-          onOpenPhoto={openPhoto}
-          onAddPhotos={album.canEdit ? addPhotos : undefined}
-          bottomInset={insets.bottom}
-        />
-      ) : (
-        <PhotoGrid
-          assets={assets}
-          loading={loading}
-          onRefresh={load}
-          album={gridAlbum}
-          viewerAlbum={viewerAlbum}
-          header={
-            album ? (
-              <View>
-              <View style={styles.subheader}>
-                <Text style={styles.subtitle}>
-                  {album.assetCount} {album.assetCount === 1 ? 'item' : 'items'}
-                  {shared && !owned ? ` · ${album.ownerName}’s album` : ''}
-                  {autoSave ? ' · saving to this phone' : ''}
-                </Text>
-                {album.canEdit && (
-                  <PressableScale style={styles.addButton} onPress={addPhotos}>
-                    <Ionicons name="add" size={16} color={palette.accent} />
-                    <Text style={styles.addText}>Add photos</Text>
-                  </PressableScale>
-                )}
-              </View>
-              {owned && album.mirror && (
-                <View style={styles.mirrorNote}>
-                  <Ionicons name="phone-portrait-outline" size={14} color={palette.textTertiary} />
-                  <Text style={styles.mirrorText}>
-                    {mirror?.thisPhone
-                      ? `Mirrors “${mirror.phoneTitle ?? album.name}” on this phone`
-                      : 'Mirrors an album on another of your phones'}
-                    {shared ? '' : ' · private until you share it'}
-                    {mirror && mirror.pending.length > 0
-                      ? ` · ${mirror.pending.length} ${mirror.pending.length === 1 ? 'photo' : 'photos'} not backed up yet`
-                      : ''}
+  const photosHeader = (
+    <>
+      <View style={{ height: album ? heroSpace : 0 }} />
+      {album?.canEdit && (
+        <PressableScale style={[styles.addButton, styles.addPhotos]} onPress={addPhotos}>
+          <Ionicons name="add" size={18} color={palette.accentText} />
+          <Text style={styles.addText}>Add photos</Text>
+        </PressableScale>
+      )}
+    </>
+  );
+
+  return (
+    <View
+      style={styles.root}
+      ref={root}
+      collapsable={false}
+      onLayout={() => {
+        if (!grown && !origin) root.current?.measureInWindow((x, y) => setOrigin({ x, y }));
+      }}
+    >
+      {visited.photos && (
+        <Reanimated.View style={[StyleSheet.absoluteFill, photosStyle]} pointerEvents={activity ? 'none' : 'auto'}>
+          <PhotoGrid
+            assets={assets}
+            loading={loading && !album}
+            // Clear of the buttons over it.
+            topSpace={insets.top + 60}
+            onRefresh={load}
+            album={gridAlbum}
+            viewerAlbum={viewerAlbum}
+            header={photosHeader}
+            scroll={photosScroll}
+            empty={
+              loading ? (
+                <ActivityIndicator style={styles.loading} color={palette.accentText} />
+              ) : error && !album ? (
+                <Text style={[styles.error, { marginTop: insets.top + 72 }]}>{error}</Text>
+              ) : (
+                <View style={styles.empty}>
+                  <Text style={styles.emptyTitle}>This album is empty</Text>
+                  <Text style={styles.emptyBody}>
+                    {album?.canEdit
+                      ? 'Tap Add photos, or select photos anywhere in the app and choose Add to album.'
+                      : 'Photos people add will show here.'}
                   </Text>
-                  {mirror && mirror.pending.length > 0 && !saving && (
-                    <PressableScale style={styles.addButton} onPress={() => void backUpPending()}>
-                      <Ionicons name="cloud-upload-outline" size={16} color={palette.accent} />
-                      <Text style={styles.addText}>Back up now</Text>
-                    </PressableScale>
-                  )}
                 </View>
-              )}
-              </View>
-            ) : null
-          }
-          empty={
-            <View style={styles.empty}>
-              <Text style={styles.emptyTitle}>This album is empty</Text>
-              <Text style={styles.emptyBody}>
-                {album?.canEdit
-                  ? 'Tap Add photos, or select photos anywhere in the app and choose Add to album.'
-                  : 'Photos people add will show here.'}
-              </Text>
-            </View>
-          }
+              )
+            }
+          />
+        </Reanimated.View>
+      )}
+      {visited.activity && album && (
+        <Reanimated.View style={[StyleSheet.absoluteFill, activityStyle]} pointerEvents={activity ? 'auto' : 'none'}>
+          <AlbumActivity
+            album={album}
+            assets={assets}
+            onOpenPhoto={openPhoto}
+            onAddPhotos={album.canEdit ? addPhotos : undefined}
+            bottomInset={insets.bottom}
+            topSpace={heroSpace - lift}
+            scroll={activityScroll}
+          />
+        </Reanimated.View>
+      )}
+
+      <Reanimated.View
+        style={[styles.hero, heroStyle]}
+        pointerEvents="box-none"
+        onLayout={(event) => {
+          if (album) setHeroSpace(Math.round(event.nativeEvent.layout.height));
+        }}
+      >
+        {hero}
+      </Reanimated.View>
+
+      {!grown && opening && origin && (
+        <GrowingCover
+          album={opening.album}
+          from={{ ...opening.from, x: opening.from.x - origin.x, y: opening.from.y - origin.y }}
+          radius={opening.radius}
+          height={heroHeight}
+          onLanded={() => setGrown(true)}
         />
       )}
+
+      <View style={[styles.buttons, { top: insets.top + spacing.sm }]} pointerEvents="box-none">
+        <GlassButton icon="chevron-back" label="Back" onPress={() => router.back()} />
+        {album && (
+          <View style={styles.buttonsRight} pointerEvents="box-none">
+            {album.canEdit && (
+              <GlassButton icon="person-add-outline" label="Share this album" onPress={() => setSheet('people')} />
+            )}
+            <GlassButton icon="ellipsis-horizontal" label="Album options" onPress={() => setSheet('menu')} />
+          </View>
+        )}
+      </View>
 
       {sheet === 'menu' && album && (
         <MenuSheet
@@ -449,66 +515,55 @@ export default function AlbumScreen() {
   );
 }
 
+const VIEWS = [
+  { key: 'photos', label: 'Photos', icon: 'images-outline' },
+  { key: 'activity', label: 'Activity', icon: 'chatbubbles-outline' },
+] as const;
+
+/** How far the photos and the activity slide as one takes the other's place. */
+const SLIDE = 70;
+
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
     root: { flex: 1, backgroundColor: p.surfaceBase },
-    headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-    headerButton: { padding: spacing.xs },
-    segments: {
+    hero: { position: 'absolute', left: 0, right: 0, top: 0 },
+    addPhotos: { marginLeft: spacing.lg, marginBottom: spacing.lg },
+    buttons: {
+      position: 'absolute',
+      left: spacing.md,
+      right: spacing.md,
       flexDirection: 'row',
-      gap: spacing.xs,
-      marginHorizontal: spacing.md,
-      marginBottom: spacing.sm,
-      padding: 3,
-      borderRadius: radius.full,
-      backgroundColor: p.surfaceRaised,
-    },
-    segment: {
-      flex: 1,
-      flexDirection: 'row',
-      gap: 6,
-      height: 34,
-      borderRadius: radius.full,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    segmentActive: { backgroundColor: p.surfaceHover },
-    segmentText: { fontSize: fontSize.sm, color: p.textSecondary, fontWeight: '500' },
-    segmentTextActive: { color: p.textPrimary, fontWeight: '600' },
-    subheader: {
-      flexDirection: 'row',
-      alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.sm,
     },
-    subtitle: { flex: 1, fontSize: fontSize.sm, color: p.textTertiary },
+    buttonsRight: { flexDirection: 'row', gap: spacing.sm },
+    about: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+    subtitle: { flex: 1, fontSize: fontSize.sm + 1, color: p.textSecondary },
     mirrorNote: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
-      paddingHorizontal: spacing.md,
-      paddingBottom: spacing.sm,
     },
     mirrorText: { flex: 1, fontSize: fontSize.xs, color: p.textTertiary, lineHeight: 17 },
     addButton: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      height: 32,
-      paddingHorizontal: spacing.md,
+      alignSelf: 'flex-start',
+      gap: 6,
+      height: 40,
+      paddingHorizontal: spacing.lg,
       borderRadius: radius.full,
-      backgroundColor: p.accentMuted,
+      backgroundColor: p.chip,
     },
-    addText: { color: p.accent, fontWeight: '600', fontSize: fontSize.sm },
+    addText: { color: p.textPrimary, fontWeight: '600', fontSize: fontSize.sm },
     empty: { alignItems: 'center', padding: spacing.xxl, gap: spacing.sm },
     emptyTitle: { fontSize: fontSize.lg, fontWeight: '600', color: p.textPrimary },
     emptyBody: { fontSize: fontSize.sm, color: p.textSecondary, textAlign: 'center' },
-    saving: { marginHorizontal: spacing.md, marginBottom: spacing.sm, fontSize: fontSize.sm, color: p.accent },
+    loading: { padding: spacing.xxl },
+    saving: { fontSize: fontSize.sm, color: p.accentText },
     error: {
-      margin: spacing.md,
       padding: spacing.md,
-      borderRadius: 10,
+      borderRadius: radius.lg,
+      overflow: 'hidden',
       backgroundColor: p.dangerMuted,
       color: p.danger,
       fontSize: fontSize.sm,

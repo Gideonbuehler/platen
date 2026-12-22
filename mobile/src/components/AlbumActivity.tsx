@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import Reanimated, {
   cancelAnimation,
+  FadeInDown,
+  useAnimatedScrollHandler,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -13,16 +15,10 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import {
   buildFeed,
-  clockTime,
-  dayLabel,
   isOnlyEmoji,
   joinNames,
-  MOSAIC_MAX,
-  mosaicLines,
   nameOf,
-  soloAspect,
   whatWasAdded,
-  type AddedRow,
   type FeedRow,
 } from '../lib/activityFeed';
 import { api } from '../lib/api';
@@ -34,24 +30,30 @@ import { haptic } from '../lib/nativeMedia';
 import { useSession } from '../lib/session';
 import { fontSize, radius, spacing } from '../lib/theme';
 import { thumbhashSource } from '../lib/thumbhash';
+import { timeAgo } from '../lib/timeAgo';
 import type { Album, AlbumActivity as Entry, Asset } from '../types';
 import { Avatar, AvatarStack } from './Avatar';
 import { PressableScale } from './PressableScale';
 
 /** One-tap things to say, in the box until something is written. */
 const QUICK = ['❤️', '😂', '👏'];
-/** Between the photos of a post. */
-const GAP = 3;
+/** Photos shown of one post; the last says how many more there are. */
+const SHOWN = 3;
+const TILE = 82;
+const AVATAR = 38;
+/** As the feed opens, this many come up one after another. */
+const RISING = 7;
 
 /**
- * What happened in a shared album, newest first, by day: the photos people
+ * What happened in a shared album, newest first: the photos people
  * added, with what they said with them, what they said since, and who joined.
  *
- * The photos carry it. Everything else is a line of text: no boxes, no
- * rules, only space between one thing and the next. The box to say something
- * is at the top, where the new things are, and where no keyboard covers it.
+ * Each has who did it at the left, and beside them the photos, small, and what
+ * they said in a bubble: no boxes, no rules, only space between one thing and
+ * the next. The box to say something is at the top, where the new things are,
+ * and where no keyboard covers it.
  *
- * web/src/components/AlbumActivity.tsx is the same on the website.
+ * web/src/components/AlbumActivity.tsx shows the same things on the website.
  */
 export function AlbumActivity({
   album,
@@ -59,6 +61,8 @@ export function AlbumActivity({
   onOpenPhoto,
   onAddPhotos,
   bottomInset,
+  topSpace,
+  scroll,
 }: {
   album: Album;
   /** The album's photos, to show the one a comment is about. */
@@ -67,6 +71,10 @@ export function AlbumActivity({
   /** Offered when you can add photos. */
   onAddPhotos?: () => void;
   bottomInset: number;
+  /** Left clear at the top, for the album's cover and name, which lie over it. */
+  topSpace: number;
+  /** Told how far it is scrolled, so they can move with it. */
+  scroll: SharedValue<number>;
 }) {
   const { palette, user } = useSession();
   const styles = useMemo(() => makeStyles(palette), [palette]);
@@ -78,7 +86,14 @@ export function AlbumActivity({
   const [failed, setFailed] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const rows = useMemo(() => buildFeed(items ?? []), [items]);
+  // Each says how long ago it was, so the days need no headings.
+  const rows = useMemo(() => buildFeed(items ?? []).filter((row) => row.type !== 'day'), [items]);
+  const risen = useRef(false);
+  useEffect(() => {
+    if (!items) return;
+    const timer = setTimeout(() => (risen.current = true), 900);
+    return () => clearTimeout(timer);
+  }, [items]);
 
   const load = useCallback(async () => {
     try {
@@ -152,31 +167,24 @@ export function AlbumActivity({
   );
 
   const renderItem = ({ item, index }: { item: FeedRow; index: number }) => {
-    if (item.type === 'day') {
-      return (
-        <Text style={[styles.day, index > 0 && styles.dayLater]} accessibilityRole="header">
-          {dayLabel(item.createdAt)}
-        </Text>
-      );
-    }
+    if (item.type === 'day') return null;
+    const entering =
+      !risen.current && index < RISING ? FadeInDown.delay(index * 70).duration(420) : undefined;
+    const at = <Text style={styles.time}>{'  '}{timeAgo(item.createdAt)}</Text>;
 
     if (item.type === 'joined') {
-      const names = item.users.map((one) => nameOf(one, user?.id));
       const people = item.users.flatMap((one) => (one ? [one] : []));
       return (
-        <View style={styles.entry}>
-          <View style={styles.head}>
-            {people.length > 1 ? (
-              <AvatarStack people={people} size={28} max={3} ring={palette.surfaceBase} />
-            ) : (
-              <Avatar name={people[0]?.name} id={people[0]?.id} size={32} />
-            )}
-            <Text style={styles.headText}>
-              <Text style={styles.name}>{joinNames(names)}</Text> joined
-            </Text>
-            <Text style={styles.time}>{clockTime(item.createdAt)}</Text>
-          </View>
-        </View>
+        <Reanimated.View entering={entering} style={[styles.entry, styles.entryLine]}>
+          {people.length > 1 ? (
+            <AvatarStack people={people} size={AVATAR - 6} max={3} ring={palette.surfaceBase} />
+          ) : (
+            <Avatar name={people[0]?.name} id={people[0]?.id} size={AVATAR} />
+          )}
+          <Text style={[styles.did, styles.body]}>
+            <Text style={styles.name}>{joinNames(item.users.map((one) => nameOf(one, user?.id)))}</Text> joined{at}
+          </Text>
+        </Reanimated.View>
       );
     }
 
@@ -184,56 +192,79 @@ export function AlbumActivity({
       const about = item.assetId ? byId.get(item.assetId) : undefined;
       const canDelete = item.user?.id === user?.id || album.ownerId === user?.id;
       return (
-        <PressableScale
-          scaleTo={0.99}
-          style={[styles.entry, styles.comment]}
-          onPress={about ? () => onOpenPhoto(about.id, { comments: true }) : undefined}
-          onLongPress={canDelete ? () => removeComment(item.id, item.body) : undefined}
-          accessibilityHint={about ? 'Opens the photo' : undefined}
-        >
-          <Avatar name={item.user?.name} id={item.user?.id} size={32} />
-          <View style={styles.commentBody}>
-            <View style={styles.commentHead}>
-              <Text style={styles.name} numberOfLines={1}>
-                {nameOf(item.user, user?.id)}
+        <Reanimated.View entering={entering}>
+          <PressableScale
+            scaleTo={0.99}
+            style={styles.entry}
+            onPress={about ? () => onOpenPhoto(about.id, { comments: true }) : undefined}
+            onLongPress={canDelete ? () => removeComment(item.id, item.body) : undefined}
+            accessibilityHint={about ? 'Opens the photo' : undefined}
+          >
+            <Avatar name={item.user?.name} id={item.user?.id} size={AVATAR} />
+            <View style={styles.body}>
+              <Text style={styles.did}>
+                <Text style={styles.name}>{nameOf(item.user, user?.id)}</Text> commented{at}
               </Text>
-              <Text style={styles.time}>{clockTime(item.createdAt)}</Text>
+              <View style={styles.pics}>
+                {about && <Tile asset={about} auth={auth} styles={styles} />}
+                <Said text={item.body} styles={styles} />
+              </View>
             </View>
-            <Text style={isOnlyEmoji(item.body) ? styles.bigEmoji : styles.said}>{item.body}</Text>
-          </View>
-          {about && (
-            <Image
-              source={mediaSource(auth, `/assets/${about.id}/thumbnail`, about.updatedAt)}
-              placeholder={thumbhashSource(about.thumbhash)}
-              placeholderContentFit="cover"
-              onError={retryMediaAuth}
-              style={styles.about}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-            />
-          )}
-        </PressableScale>
+          </PressableScale>
+        </Reanimated.View>
       );
     }
 
+    const shown = item.assets.slice(0, SHOWN);
+    const extra = item.count - shown.length;
+    // Beside one photo there is room for what was said with it; past that it goes under them.
+    const beside = shown.length === 1;
     return (
-      <View style={styles.entry}>
-        <View style={styles.head}>
-          <Avatar name={item.user?.name} id={item.user?.id} size={32} />
-          <Text style={styles.headText}>
-            <Text style={styles.name}>{nameOf(item.user, user?.id)}</Text> added{' '}
-            {whatWasAdded(item.assets, item.count)}
+      <Reanimated.View entering={entering} style={styles.entry}>
+        <Avatar name={item.user?.name} id={item.user?.id} size={AVATAR} />
+        <View style={styles.body}>
+          <Text style={styles.did}>
+            <Text style={styles.name}>{nameOf(item.user, user?.id)}</Text> added {whatWasAdded(item.assets, item.count)}
+            {at}
           </Text>
-          <Text style={styles.time}>{clockTime(item.createdAt)}</Text>
+          <View style={styles.pics}>
+            {shown.map((asset, place) => (
+              <PressableScale
+                key={asset.id}
+                scaleTo={0.94}
+                onPress={() => onOpenPhoto(asset.id)}
+                accessibilityRole="imagebutton"
+                accessibilityLabel={
+                  extra > 0 && place === shown.length - 1
+                    ? `Photo, and ${extra} more`
+                    : asset.type === 'video'
+                      ? 'Video'
+                      : 'Photo'
+                }
+              >
+                <Tile asset={asset} auth={auth} styles={styles} extra={place === shown.length - 1 ? extra : 0} />
+              </PressableScale>
+            ))}
+            {item.caption && beside ? <Said text={item.caption} styles={styles} /> : null}
+          </View>
+          {item.caption && !beside ? (
+            <View style={styles.under}>
+              <Said text={item.caption} styles={styles} />
+            </View>
+          ) : null}
         </View>
-        {item.caption ? <Text style={styles.said}>{item.caption}</Text> : null}
-        <Mosaic post={item} auth={auth} styles={styles} onOpen={onOpenPhoto} />
-      </View>
+      </Reanimated.View>
     );
   };
 
+  const onScroll = useAnimatedScrollHandler((event) => {
+    scroll.value = event.contentOffset.y;
+  });
+
   return (
-    <FlatList
+    <Reanimated.FlatList
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       data={rows}
       keyExtractor={(item) => item.id}
       renderItem={renderItem}
@@ -246,8 +277,14 @@ export function AlbumActivity({
         await load();
         setRefreshing(false);
       }}
-      ListHeaderComponent={<Composer onSend={say} onAddPhotos={onAddPhotos} />}
-      ListHeaderComponentStyle={styles.composerRow}
+      ListHeaderComponent={
+        <>
+          <View style={{ height: topSpace }} />
+          <View style={styles.composerRow}>
+            <Composer onSend={say} onAddPhotos={onAddPhotos} />
+          </View>
+        </>
+      }
       ListFooterComponent={
         loadingMore ? <ActivityIndicator style={styles.loadingMore} color={palette.textTertiary} /> : null
       }
@@ -282,65 +319,41 @@ export function AlbumActivity({
   );
 }
 
-/** A post's photos, edge to edge in one rounded block; tapping one opens it. */
-function Mosaic({
-  post,
-  auth,
-  styles,
-  onOpen,
-}: {
-  post: AddedRow;
-  auth: MediaAuth | null;
-  styles: ReturnType<typeof makeStyles>;
-  onOpen: (assetId: string) => void;
-}) {
-  const shown = post.assets.slice(0, MOSAIC_MAX);
-  const extra = post.count - shown.length;
-  const solo = shown.length === 1;
-  let next = 0;
+type Styles = ReturnType<typeof makeStyles>;
+
+/** One photo, small and square. */
+function Tile({ asset, auth, styles, extra = 0 }: { asset: Asset; auth: MediaAuth | null; styles: Styles; extra?: number }) {
   return (
-    <View style={styles.mosaic}>
-      {mosaicLines(shown.length).map((perLine, line) => (
-        <View key={line} style={styles.mosaicLine}>
-          {shown.slice(next, (next += perLine)).map((asset) => {
-            const last = asset === shown[shown.length - 1];
-            return (
-              <PressableScale
-                key={asset.id}
-                scaleTo={0.98}
-                onPress={() => onOpen(asset.id)}
-                style={[styles.tile, { aspectRatio: solo ? soloAspect(asset) : perLine === 1 ? 16 / 10 : 1 }]}
-                accessibilityRole="imagebutton"
-                accessibilityLabel={
-                  last && extra > 0 ? `Photo, and ${extra} more` : asset.type === 'video' ? 'Video' : 'Photo'
-                }
-              >
-                <Image
-                  // At half the screen or more, a thumbnail is too soft.
-                  source={mediaSource(auth, `/assets/${asset.id}/${perLine < 3 ? 'preview' : 'thumbnail'}`, asset.updatedAt)}
-                  placeholder={thumbhashSource(asset.thumbhash)}
-                  placeholderContentFit="cover"
-                  onError={retryMediaAuth}
-                  style={StyleSheet.absoluteFill}
-                  contentFit="cover"
-                  transition={200}
-                  cachePolicy="memory-disk"
-                />
-                {asset.type === 'video' && !(last && extra > 0) && (
-                  <View style={styles.play}>
-                    <Ionicons name="play" size={13} color="#fff" />
-                  </View>
-                )}
-                {last && extra > 0 && (
-                  <View style={styles.more}>
-                    <Text style={styles.moreText}>+{extra}</Text>
-                  </View>
-                )}
-              </PressableScale>
-            );
-          })}
+    <View style={styles.tile}>
+      <Image
+        source={mediaSource(auth, `/assets/${asset.id}/thumbnail`, asset.updatedAt)}
+        placeholder={thumbhashSource(asset.thumbhash)}
+        placeholderContentFit="cover"
+        onError={retryMediaAuth}
+        style={StyleSheet.absoluteFill}
+        contentFit="cover"
+        transition={200}
+        cachePolicy="memory-disk"
+      />
+      {extra > 0 ? (
+        <View style={styles.more}>
+          <Text style={styles.moreText}>+{extra}</Text>
         </View>
-      ))}
+      ) : asset.type === 'video' ? (
+        <View style={styles.play}>
+          <Ionicons name="play" size={11} color="#fff" />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** What someone said, in a bubble; nothing but emoji, large and on its own. */
+function Said({ text, styles }: { text: string; styles: Styles }) {
+  if (isOnlyEmoji(text)) return <Text style={styles.bigEmoji}>{text}</Text>;
+  return (
+    <View style={styles.bubble}>
+      <Text style={styles.bubbleText}>{text}</Text>
     </View>
   );
 }
@@ -371,7 +384,7 @@ function Composer({ onSend, onAddPhotos }: { onSend: (text: string) => Promise<v
     <>
       {onAddPhotos && (
         <PressableScale style={styles.addPhotos} onPress={onAddPhotos} accessibilityLabel="Add photos">
-          <Ionicons name="add" size={24} color={palette.accent} />
+          <Ionicons name="add" size={24} color={palette.accentText} />
         </PressableScale>
       )}
       <View style={styles.box}>
@@ -394,9 +407,9 @@ function Composer({ onSend, onAddPhotos }: { onSend: (text: string) => Promise<v
             accessibilityLabel="Send"
           >
             {sending ? (
-              <ActivityIndicator color={palette.accentContrast} size="small" />
+              <ActivityIndicator color="#fff" size="small" />
             ) : (
-              <Ionicons name="arrow-up" size={19} color={palette.accentContrast} />
+              <Ionicons name="arrow-up" size={19} color="#fff" />
             )}
           </PressableScale>
         ) : (
@@ -462,69 +475,59 @@ function Loading() {
   }, [still, pulse]);
   return (
     <View accessibilityLabel="Loading the activity" accessibilityRole="progressbar">
-      <LoadingPost styles={styles} pulse={pulse} aspect={4 / 3} />
-      <LoadingPost styles={styles} pulse={pulse} aspect={2} />
+      <LoadingPost styles={styles} pulse={pulse} photos={3} />
+      <LoadingPost styles={styles} pulse={pulse} photos={1} />
+      <LoadingPost styles={styles} pulse={pulse} photos={2} />
     </View>
   );
 }
 
-function LoadingPost({
-  styles,
-  pulse,
-  aspect,
-}: {
-  styles: ReturnType<typeof makeStyles>;
-  pulse: SharedValue<number>;
-  aspect: number;
-}) {
+function LoadingPost({ styles, pulse, photos }: { styles: Styles; pulse: SharedValue<number>; photos: number }) {
   const breathing = useAnimatedStyle(() => ({ opacity: pulse.value }));
   return (
     <Reanimated.View style={[styles.entry, breathing]}>
-      <View style={styles.head}>
-        <View style={[styles.bone, styles.boneAvatar]} />
+      <View style={[styles.bone, styles.boneAvatar]} />
+      <View style={styles.body}>
         <View style={[styles.bone, styles.boneLine]} />
+        <View style={styles.pics}>
+          {Array.from({ length: photos }, (_, at) => (
+            <View key={at} style={styles.tile} />
+          ))}
+        </View>
       </View>
-      <View style={[styles.bone, styles.mosaic, { aspectRatio: aspect }]} />
     </Reanimated.View>
   );
 }
 
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
-    list: { paddingHorizontal: spacing.lg, flexGrow: 1 },
-    day: {
-      marginTop: spacing.lg,
-      marginBottom: spacing.lg,
-      fontSize: fontSize.lg,
-      fontWeight: '700',
-      letterSpacing: -0.3,
-      color: p.textPrimary,
+    list: { paddingHorizontal: 20, flexGrow: 1 },
+    entry: { flexDirection: 'row', gap: 12, marginBottom: 22 },
+    entryLine: { alignItems: 'center' },
+    body: { flex: 1, minWidth: 0 },
+    did: { fontSize: 14, lineHeight: 20, color: p.textSoft },
+    name: { fontWeight: '600', color: p.textPrimary },
+    time: { fontSize: 12, color: p.textTertiary },
+    pics: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, marginTop: 9 },
+    under: { flexDirection: 'row', marginTop: 6 },
+    tile: { width: TILE, height: TILE, borderRadius: 16, overflow: 'hidden', backgroundColor: p.surfaceHover },
+    bubble: {
+      flexShrink: 1,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 18,
+      borderBottomLeftRadius: 6,
+      backgroundColor: p.bubble,
     },
-    dayLater: { marginTop: spacing.sm },
-
-    entry: { marginBottom: spacing.xl + spacing.xs, gap: spacing.md },
-    head: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-    headText: { flex: 1, fontSize: fontSize.md, lineHeight: 20, color: p.textSecondary },
-    name: { flexShrink: 1, fontSize: fontSize.md, fontWeight: '600', color: p.textPrimary },
-    time: { fontSize: fontSize.sm, color: p.textTertiary, fontVariant: ['tabular-nums'] },
-    said: { fontSize: fontSize.md, lineHeight: 22, color: p.textPrimary },
-    bigEmoji: { fontSize: 34, lineHeight: 42 },
-
-    comment: { flexDirection: 'row', alignItems: 'flex-start' },
-    commentBody: { flex: 1, gap: 2 },
-    commentHead: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
-    about: { width: 52, height: 52, borderRadius: radius.md, backgroundColor: p.surfaceHover },
-
-    mosaic: { gap: GAP, borderRadius: radius.xl, overflow: 'hidden' },
-    mosaicLine: { flexDirection: 'row', gap: GAP },
-    tile: { flex: 1, backgroundColor: p.surfaceHover, overflow: 'hidden' },
+    bubbleText: { fontSize: 15, lineHeight: 21, color: p.textPrimary },
+    bigEmoji: { flexShrink: 1, fontSize: 34, lineHeight: 42 },
     play: {
       position: 'absolute',
-      left: spacing.sm,
-      bottom: spacing.sm,
-      width: 26,
-      height: 26,
-      borderRadius: 13,
+      left: 6,
+      bottom: 6,
+      width: 22,
+      height: 22,
+      borderRadius: 11,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: 'rgba(0,0,0,0.45)',
@@ -535,33 +538,34 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       justifyContent: 'center',
       backgroundColor: 'rgba(0,0,0,0.42)',
     },
-    moreText: { color: '#fff', fontSize: 22, fontWeight: '600', letterSpacing: -0.3 },
+    moreText: { color: '#fff', fontSize: 19, fontWeight: '600', letterSpacing: -0.3 },
 
     composerRow: {
       flexDirection: 'row',
       alignItems: 'flex-end',
       gap: spacing.sm,
       paddingTop: spacing.xs,
-      paddingBottom: spacing.sm,
+      paddingBottom: 20,
     },
     addPhotos: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
+      width: 52,
+      height: 52,
+      borderRadius: 26,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: p.accentMuted,
+      backgroundColor: p.chipOnGlass,
     },
     box: {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'flex-end',
-      minHeight: 44,
-      paddingRight: spacing.xs,
-      borderRadius: 22,
-      backgroundColor: p.surfaceRaised,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: p.borderDefault,
+      minHeight: 52,
+      paddingRight: 3,
+      paddingVertical: 3,
+      borderRadius: 26,
+      backgroundColor: p.surfaceHover,
+      borderWidth: 1,
+      borderColor: p.glassEdge,
     },
     input: {
       flex: 1,
@@ -577,14 +581,12 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     quick: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
     quickText: { fontSize: 19 },
     send: {
-      width: 36,
-      height: 36,
-      margin: 4,
-      marginRight: 0,
-      borderRadius: 18,
+      width: 44,
+      height: 44,
+      borderRadius: 22,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: p.accent,
+      backgroundColor: p.accentStrong,
     },
     sendOff: { opacity: 0.5 },
     loadingMore: { paddingVertical: spacing.lg },
@@ -619,6 +621,6 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     messageButtonText: { fontSize: fontSize.md, fontWeight: '600', color: p.accent },
 
     bone: { backgroundColor: p.surfaceHover },
-    boneAvatar: { width: 32, height: 32, borderRadius: 16 },
-    boneLine: { width: 150, height: 12, borderRadius: 6 },
+    boneAvatar: { width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2 },
+    boneLine: { width: 150, height: 12, marginVertical: 4, borderRadius: 6 },
   });

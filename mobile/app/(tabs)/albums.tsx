@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
   Dimensions,
-  FlatList,
   Linking,
   RefreshControl,
   ScrollView,
@@ -14,6 +13,7 @@ import {
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
+import Reanimated, { FadeInRight } from 'react-native-reanimated';
 import { api } from '../../src/lib/api';
 import { foldersNeedFullAccess, readPhoneFolders, type PhoneFolder } from '../../src/lib/localLibrary';
 import { mirroredFolderIds, syncPhoneAlbums } from '../../src/lib/albumMirror';
@@ -25,15 +25,26 @@ import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Album } from '../../src/types';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
 import { PressableScale } from '../../src/components/PressableScale';
+import { GlassBox } from '../../src/components/GlassControls';
+import { TabPage } from '../../src/components/TabPage';
 import { PrintStackTile } from '../../src/components/PrintStackTile';
+import { ScreenTitle, SectionTitle } from '../../src/components/ScreenTitle';
+import { newsLine } from '../../src/lib/albumNews';
+import { setAlbumOpening } from '../../src/lib/albumOpening';
+import { useDockScroll } from '../../src/lib/dock';
 import { AvatarStack } from '../../src/components/Avatar';
 import { isShared } from '../../src/lib/invite';
 
 const COLUMNS = 2;
+const COVER_RADIUS = 24;
+const CARD_WIDTH = 310;
+const CARD_RADIUS = 28;
+const NEWS_FOR = 8;
 
 /**
- * Albums: the phone's own folders (Camera, Screenshots, WhatsApp…) along the
- * top, as a gallery app shows them, then the albums in Platen.
+ * Albums: the ones shared with other people as big cards, each with the last
+ * thing that happened in it; your own as covers; and the phone's folders
+ * (Camera, Screenshots, WhatsApp…). A cover opens into its album.
  */
 export default function AlbumsScreen() {
   const tabBarSpace = useTabBarSpace();
@@ -107,7 +118,66 @@ export default function AlbumsScreen() {
     }, [load]),
   );
 
-  const size = (Dimensions.get('window').width - spacing.md * 3) / COLUMNS;
+  const size = (Dimensions.get('window').width - spacing.lg * 2 - spacing.md) / COLUMNS;
+  const onScroll = useDockScroll();
+
+  const [shared, own] = useMemo(() => {
+    const together = albums.filter((album) => isShared(album, user?.id));
+    return [together, albums.filter((album) => !together.includes(album))];
+  }, [albums, user?.id]);
+
+  // The latest news of each shared album, a request each: only the first few,
+  // which are the ones on screen, and again only when the list is reloaded.
+  const [news, setNews] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let cancelled = false;
+    for (const album of shared.slice(0, NEWS_FOR)) {
+      api.albumActivity(album.id).then(
+        ({ items }) => {
+          if (cancelled || !items[0]) return;
+          const line = newsLine(items[0], user?.id);
+          setNews((current) => (current[album.id] === line ? current : { ...current, [album.id]: line }));
+        },
+        () => {},
+      );
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [shared, user?.id]);
+
+  // The cover grows into the album's own, from wherever it is on screen.
+  const covers = useRef(new Map<string, View | null>());
+  const open = (album: Album, radius: number) => {
+    const cover = covers.current.get(album.id);
+    const go = () => router.push({ pathname: '/album/[id]', params: { id: album.id, grow: '1' } });
+    if (!cover || !album.coverAssetId) {
+      router.push(`/album/${album.id}`);
+      return;
+    }
+    cover.measureInWindow((x, y, width, height) => {
+      if (width > 0) setAlbumOpening({ album, from: { x, y, width, height }, radius });
+      go();
+    });
+  };
+  const coverImage = (album: Album, quality: 'thumbnail' | 'preview') =>
+    album.coverAssetId && auth ? (
+      <Image
+        source={mediaSource(auth, `/assets/${album.coverAssetId}/${quality}`, album.updatedAt)}
+        placeholder={thumbhashSource(album.coverThumbhash)}
+        placeholderContentFit="cover"
+        onError={retryMediaAuth}
+        style={StyleSheet.absoluteFill}
+        contentFit="cover"
+        transition={160}
+        cachePolicy="memory-disk"
+      />
+    ) : (
+      <View style={styles.coverEmpty}>
+        <Ionicons name="albums-outline" size={24} color={palette.textTertiary} />
+      </View>
+    );
+  const countOf = (album: Album) => `${album.assetCount} ${album.assetCount === 1 ? 'photo' : 'photos'}`;
 
   // Tiles rise in one after another the first time the list shows them, and
   // never again: not when scrolled back into view, nor after a reload.
@@ -132,15 +202,13 @@ export default function AlbumsScreen() {
   }
 
   return (
-    <View style={styles.root}>
-      {error && <Text style={styles.error}>{error}</Text>}
-
-      <FlatList
-        data={albums}
-        numColumns={COLUMNS}
-        keyExtractor={(album) => album.id}
-        contentContainerStyle={[styles.list, { paddingBottom: tabBarSpace }]}
-        columnWrapperStyle={styles.row}
+    <TabPage index={2}>
+      <Reanimated.ScrollView
+        style={styles.root}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: tabBarSpace }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -150,132 +218,173 @@ export default function AlbumsScreen() {
               await load();
               setRefreshing(false);
             }}
-            tintColor={palette.accent}
+            tintColor={palette.accentText}
           />
         }
-        ListHeaderComponent={
-          <>
-            {needsAccess && (
-              <View style={styles.accessCard}>
-                <Text style={styles.accessTitle}>Allow all photos to share your albums</Text>
-                <Text style={styles.accessBody}>
-                  Your iPhone is only letting Platen see the photos you picked, so it cannot list your albums. Allow
-                  access to all photos and they show here, ready to share.
-                </Text>
-                <PressableScale style={styles.accessButton} onPress={() => void Linking.openSettings()}>
-                  <Text style={styles.accessButtonText}>Open Settings</Text>
-                </PressableScale>
-              </View>
-            )}
-            {folders.length > 0 && (
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>On this phone</Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.folders}
-                  style={styles.foldersScroller}
-                >
-                  {folders.map((folder) => (
-                    <PressableScale
-                      key={folder.id}
-                      style={styles.folder}
-                      onPress={() =>
-                        router.push({ pathname: '/phone-album/[id]', params: { id: folder.id, title: folder.title } })
-                      }
-                    >
-                      <Image
-                        source={{ uri: folder.coverUri ?? undefined }}
-                        style={styles.folderCover}
-                        contentFit="cover"
-                        transition={200}
-                        cachePolicy="memory-disk"
-                      />
-                      <Text style={styles.name} numberOfLines={1}>
-                        {folder.title}
-                      </Text>
-                      <Text style={styles.count}>{folder.count}</Text>
-                    </PressableScale>
-                  ))}
-                </ScrollView>
-              </View>
-            )}
-            {folders.length > 0 && albums.length > 0 && <Text style={styles.sectionTitle}>In Platen</Text>}
-          </>
-        }
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <Ionicons name="albums-outline" size={36} color={palette.textTertiary} />
-            <Text style={styles.emptyTitle}>No albums yet</Text>
-            <Text style={styles.emptyBody}>
-              Albums you create on the web appear here. Grouping photos makes them far easier to
-              find later, and to share.
-            </Text>
-          </View>
-        }
-        renderItem={({ item, index }) => (
-          <PrintStackTile
-            width={size}
-            palette={palette}
-            prints={Math.min(2, Math.max(0, item.assetCount - 1))}
-            enterDelay={enterDelay(item.id, index)}
-            onPress={() => router.push(`/album/${item.id}`)}
-            accessibilityLabel={`${item.name}, ${item.assetCount} ${item.assetCount === 1 ? 'item' : 'items'}`}
-            coverStyle={styles.cover}
-            cover={
-              <>
-                {item.coverAssetId && auth ? (
-                  <Image
-                    source={mediaSource(auth, `/assets/${item.coverAssetId}/thumbnail`, item.updatedAt)}
-                    placeholder={thumbhashSource(item.coverThumbhash)}
-                    placeholderContentFit="cover"
-                    onError={retryMediaAuth}
-                    style={styles.coverImage}
-                    contentFit="cover"
-                    transition={160}
-                    cachePolicy="memory-disk"
-                  />
-                ) : (
-                  <View style={styles.coverEmpty}>
-                    <Ionicons name="albums-outline" size={24} color={palette.textTertiary} />
-                  </View>
-                )}
-                {isShared(item, user?.id) && (
-                  <View style={styles.sharedBadge}>
-                    <AvatarStack people={[{ id: item.ownerId, name: item.ownerName }, ...item.sharedWith]} size={20} max={3} />
-                  </View>
-                )}
-              </>
-            }
-          >
-            <Text style={styles.name} numberOfLines={1}>
-              {item.name}
-            </Text>
-            <Text style={styles.count} numberOfLines={1}>
-              {item.mirror && (
-                <>
-                  <Ionicons name="phone-portrait-outline" size={11} color={palette.textTertiary} />{' '}
-                </>
+      >
+        <ScreenTitle title="Albums" />
+        {error && <Text style={styles.error}>{error}</Text>}
+
+        <View style={styles.page}>
+              {needsAccess && (
+                <View style={styles.accessCard}>
+                  <Text style={styles.accessTitle}>Allow all photos to share your albums</Text>
+                  <Text style={styles.accessBody}>
+                    Your iPhone is only letting Platen see the photos you picked, so it cannot list your albums. Allow
+                    access to all photos and they show here, ready to share.
+                  </Text>
+                  <PressableScale style={styles.accessButton} onPress={() => void Linking.openSettings()}>
+                    <Text style={styles.accessButtonText}>Open Settings</Text>
+                  </PressableScale>
+                </View>
               )}
-              {item.assetCount} {item.assetCount === 1 ? 'item' : 'items'}
-              {isShared(item, user?.id) ? (item.ownerId === user?.id ? ' · Shared' : ` · ${item.ownerName}’s`) : ''}
-            </Text>
-          </PrintStackTile>
-        )}
-      />
-    </View>
+
+          {shared.length > 0 && (
+            <View style={styles.section}>
+              <SectionTitle>Shared</SectionTitle>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                snapToInterval={CARD_WIDTH + spacing.md}
+                decelerationRate="fast"
+                style={styles.bleed}
+                contentContainerStyle={styles.folders}
+              >
+                {shared.map((album, index) => (
+                  <Reanimated.View key={album.id} entering={FadeInRight.duration(420).delay(Math.min(index, 4) * 60)}>
+                    <PressableScale
+                      style={styles.card}
+                      onPress={() => open(album, CARD_RADIUS)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${album.name}, shared, ${countOf(album)}`}
+                    >
+                      <View
+                        ref={(node) => void covers.current.set(album.id, node)}
+                        collapsable={false}
+                        style={StyleSheet.absoluteFill}
+                      >
+                        {coverImage(album, 'preview')}
+                      </View>
+                      <GlassBox radius={20} overPhoto style={styles.caption}>
+                        <View style={styles.captionText}>
+                          <Text style={styles.captionName} numberOfLines={1}>
+                            {album.name}
+                          </Text>
+                          <Text style={styles.captionNews} numberOfLines={1}>
+                            {news[album.id] ?? countOf(album)}
+                          </Text>
+                        </View>
+                        <AvatarStack
+                          people={[{ id: album.ownerId, name: album.ownerName }, ...album.sharedWith]}
+                          size={26}
+                          max={3}
+                        />
+                      </GlassBox>
+                    </PressableScale>
+                  </Reanimated.View>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          {own.length > 0 && (
+            <View style={styles.section}>
+              <SectionTitle>Yours</SectionTitle>
+              <View style={styles.grid}>
+                {own.map((album, index) => (
+                  <PrintStackTile
+                    key={album.id}
+                    width={size}
+                    palette={palette}
+                    prints={0}
+                    enterDelay={enterDelay(album.id, index)}
+                    onPress={() => open(album, COVER_RADIUS)}
+                    accessibilityLabel={`${album.name}, ${countOf(album)}`}
+                    coverStyle={styles.cover}
+                    cover={
+                      <View
+                        ref={(node) => void covers.current.set(album.id, node)}
+                        collapsable={false}
+                        style={StyleSheet.absoluteFill}
+                      >
+                        {coverImage(album, 'thumbnail')}
+                      </View>
+                    }
+                  >
+                    <Text style={styles.name} numberOfLines={1}>
+                      {album.name}
+                    </Text>
+                    <Text style={styles.count} numberOfLines={1}>
+                      {album.mirror && (
+                        <>
+                          <Ionicons name="phone-portrait-outline" size={11} color={palette.textTertiary} />{' '}
+                        </>
+                      )}
+                      {countOf(album)}
+                    </Text>
+                  </PrintStackTile>
+                ))}
+              </View>
+            </View>
+          )}
+
+          {albums.length === 0 && !error && (
+            <View style={styles.empty}>
+              <Ionicons name="albums-outline" size={36} color={palette.textTertiary} />
+              <Text style={styles.emptyTitle}>No albums yet</Text>
+              <Text style={styles.emptyBody}>
+                Albums you create on the web appear here. Grouping photos makes them far easier to
+                find later, and to share.
+              </Text>
+            </View>
+          )}
+
+              {folders.length > 0 && (
+                <View style={styles.section}>
+                  <SectionTitle>On this phone</SectionTitle>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.folders}
+                    style={styles.bleed}
+                  >
+                    {folders.map((folder) => (
+                      <PressableScale
+                        key={folder.id}
+                        style={styles.folder}
+                        onPress={() =>
+                          router.push({ pathname: '/phone-album/[id]', params: { id: folder.id, title: folder.title } })
+                        }
+                      >
+                        <Image
+                          source={{ uri: folder.coverUri ?? undefined }}
+                          style={styles.folderCover}
+                          contentFit="cover"
+                          transition={200}
+                          cachePolicy="memory-disk"
+                        />
+                        <Text style={styles.name} numberOfLines={1}>
+                          {folder.title}
+                        </Text>
+                        <Text style={styles.count}>{folder.count}</Text>
+                      </PressableScale>
+                    ))}
+                  </ScrollView>
+                </View>
+              )}
+        </View>
+      </Reanimated.ScrollView>
+    </TabPage>
   );
 }
 
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
-    sharedBadge: { position: 'absolute', left: 6, bottom: 6 },
     accessCard: {
       gap: spacing.sm,
       padding: spacing.lg,
-      marginBottom: spacing.md,
-      borderRadius: radius.lg,
-      backgroundColor: p.surfaceRaised,
+      borderRadius: radius.xl,
+      backgroundColor: p.chip,
     },
     accessTitle: { fontSize: fontSize.md, fontWeight: '600', color: p.textPrimary },
     accessBody: { fontSize: fontSize.sm, color: p.textSecondary, lineHeight: 20 },
@@ -285,39 +394,58 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       paddingHorizontal: spacing.lg,
       borderRadius: radius.full,
       justifyContent: 'center',
-      backgroundColor: p.accent,
+      backgroundColor: p.accentStrong,
     },
     accessButtonText: { color: '#fff', fontWeight: '600', fontSize: fontSize.sm },
-    root: { flex: 1, backgroundColor: p.surfaceBase },
+    root: { flex: 1 },
     center: {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: p.surfaceBase,
     },
-    list: { padding: spacing.md, gap: spacing.lg },
-    section: { marginBottom: spacing.sm },
-    sectionTitle: { fontSize: fontSize.md, fontWeight: '600', color: p.textPrimary, marginBottom: spacing.sm },
+    page: { paddingHorizontal: spacing.lg, gap: spacing.xl + spacing.xs },
+    section: { gap: spacing.md },
     // Runs to the screen's edges while the rest of the page keeps its margin.
-    foldersScroller: { marginHorizontal: -spacing.md },
-    folders: { gap: spacing.md, paddingHorizontal: spacing.md },
+    bleed: { marginHorizontal: -spacing.lg },
+    folders: { gap: spacing.md, paddingHorizontal: spacing.lg },
     folder: { width: 104 },
     folderCover: { width: 104, height: 104, borderRadius: radius.lg, backgroundColor: p.surfaceRaised },
-    row: { gap: spacing.md },
-    cover: {
-      borderRadius: radius.lg,
+    grid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.md, rowGap: spacing.lg },
+    card: {
+      width: CARD_WIDTH,
+      height: 262,
+      borderRadius: CARD_RADIUS,
       overflow: 'hidden',
       backgroundColor: p.surfaceRaised,
     },
-    coverImage: { width: '100%', height: '100%' },
+    // On a photo whatever the theme, so white on dark glass.
+    caption: {
+      position: 'absolute',
+      left: 10,
+      right: 10,
+      bottom: 10,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingHorizontal: 15,
+      paddingVertical: 12,
+    },
+    captionText: { flex: 1, gap: 1 },
+    captionName: { fontSize: 17, fontWeight: '600', letterSpacing: -0.2, color: '#fff' },
+    captionNews: { fontSize: fontSize.sm, color: '#ddd8ec' },
+    cover: {
+      borderRadius: COVER_RADIUS,
+      overflow: 'hidden',
+      backgroundColor: p.surfaceRaised,
+    },
     coverEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     name: {
       marginTop: spacing.sm,
-      fontSize: fontSize.sm,
-      fontWeight: '500',
+      fontSize: fontSize.sm + 1,
+      fontWeight: '600',
       color: p.textPrimary,
     },
-    count: { fontSize: fontSize.xs, color: p.textTertiary },
+    count: { fontSize: fontSize.sm, color: p.textSecondary },
     empty: { alignItems: 'center', padding: spacing.xxl, gap: spacing.sm },
     emptyTitle: { fontSize: fontSize.lg, fontWeight: '600', color: p.textPrimary },
     emptyBody: {
@@ -327,9 +455,11 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       lineHeight: 20,
     },
     error: {
-      margin: spacing.md,
+      marginHorizontal: spacing.lg,
+      marginBottom: spacing.md,
       padding: spacing.md,
-      borderRadius: radius.md,
+      borderRadius: radius.lg,
+      overflow: 'hidden',
       backgroundColor: p.dangerMuted,
       color: p.danger,
       fontSize: fontSize.sm,

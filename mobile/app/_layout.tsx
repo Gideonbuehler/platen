@@ -140,7 +140,14 @@ function RootNavigator() {
         <Stack.Screen name="backup" options={{ title: 'Backup' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
         <Stack.Screen name="server-settings" options={{ title: 'Server settings' }} />
-        <Stack.Screen name="album/[id]" />
+        {/* Its cover grows out of the tile that was tapped, so the page only fades in around it. */}
+        <Stack.Screen
+          name="album/[id]"
+          options={({ route }) => ({
+            headerShown: false,
+            animation: (route.params as { grow?: string } | undefined)?.grow ? 'fade' : undefined,
+          })}
+        />
         <Stack.Screen name="person/[id]" />
         <Stack.Screen name="people-suggestions" options={{ title: 'Same person?' }} />
         <Stack.Screen name="collection/[kind]" />

@@ -362,6 +362,28 @@ export interface SearchHit {
   score: number;
 }
 
+/** Something a search took from the words typed, shown so it can be taken back. */
+export interface SearchFilter {
+  kind: 'person' | 'group' | 'place' | 'date' | 'video';
+  label: string;
+  /** The words it came from. Sent back as `literal` to undo it. */
+  source: string;
+  coverFaceId: string | null;
+}
+
+/** People, dates and what photos show, searched for at once. */
+export interface CombinedSearch {
+  filters: SearchFilter[];
+  /** What was left to look for in the photos; empty when the filters said it all. */
+  text: string;
+  /** Nothing matched `text`, so these are all the photos the filters fit. */
+  textIgnored: boolean;
+  assets: Asset[];
+  order: 'relevance' | 'date';
+  /** There are more than were sent. */
+  hasMore: boolean;
+}
+
 export interface SearchStatus {
   enabled: boolean;
   model: string;
