@@ -52,7 +52,7 @@ export function MenuSheet({ title, items, onClose }: { title?: string; items: Me
                       accessibilityLabel={item.label}
                     >
                       <View style={[styles.iconTile, item.destructive && styles.iconTileDanger]}>
-                        <Ionicons name={item.icon} size={18} color={item.destructive ? palette.danger : palette.accent} />
+                        <Ionicons name={item.icon} size={18} color={item.destructive ? palette.danger : palette.accentText} />
                       </View>
                       <Text style={[styles.label, { color }]} numberOfLines={1}>
                         {item.label}
@@ -82,7 +82,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     },
     card: {
       borderRadius: radius.lg,
-      backgroundColor: p.surfaceHover,
+      backgroundColor: p.chip,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: p.borderSubtle,
       overflow: 'hidden',
@@ -107,7 +107,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderRadius: radius.md,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: p.accentMuted,
+      backgroundColor: p.selected,
     },
     iconTileDanger: { backgroundColor: p.dangerMuted },
     label: { flex: 1, fontSize: fontSize.md, fontWeight: '500' },

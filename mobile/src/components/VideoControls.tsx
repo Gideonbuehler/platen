@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { ActivityIndicator, PixelRatio, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { ImageSource } from 'expo-image';
 import type { VideoPlayer } from 'expo-video';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Glass } from './Glass';
+import { GlassButton } from './GlassControls';
 import { PressableScale } from './PressableScale';
 import { StoryboardFrame } from './StoryboardFrame';
 import type { VideoStoryboard } from '../types';
@@ -26,7 +27,7 @@ import {
 import { fitFrame, frameOfHeight, previewLeft, storyboardFrameAt, stripSlots } from '../lib/storyboard';
 
 /** How tall the controls are, for laying out what goes above them. */
-export const VIDEO_CONTROLS_HEIGHT = 92;
+export const VIDEO_CONTROLS_HEIGHT = 94;
 
 /** A seek is taken to have landed after this long; until then the player still reports where it was. */
 const SETTLE_MS = 700;
@@ -46,8 +47,11 @@ const SLOT_GAP = 2;
 
 /**
  * The viewer's controls for the video being looked at, over the bottom of it:
- * play and pause, a seek bar, sound, and stepping a frame at a time, either
- * with the arrows (hold to keep going) or by dragging the frame strip.
+ * a line to seek along and, under it, the video as film, for going a frame at a
+ * time, either with the arrows (hold to keep going) or by dragging the film.
+ * Each floats over the video by itself, with no panel behind them. Play and
+ * pause are in the middle of the video (VideoPlayButton), and sound at the top
+ * (VideoMuteButton).
  *
  * In place of the player's own controls, so they match the viewer's glass
  * bars and come and go with them.
@@ -67,7 +71,7 @@ export function VideoControls({
   onActivity,
   storyboard,
   storyboardSource,
-  accent = dark.accent,
+  accent = dark.accentText,
 }: {
   player: VideoPlayer;
   width: number;
@@ -80,8 +84,6 @@ export function VideoControls({
 }) {
   const [time, setTime] = useState(() => player.currentTime);
   const [duration, setDuration] = useState(() => player.duration);
-  const [playing, setPlaying] = useState(() => player.playing);
-  const [muted, setMuted] = useState(() => player.muted);
   const [scrubbing, setScrubbing] = useState(false);
   const [trackWidth, setTrackWidth] = useState(0);
   const [stripWidth, setStripWidth] = useState(0);
@@ -108,10 +110,8 @@ export function VideoControls({
         setDuration((known) => (known === player.duration ? known : player.duration));
       }),
       player.addListener('playingChange', ({ isPlaying }) => {
-        setPlaying(isPlaying);
         if (isPlaying) target.current = null;
       }),
-      player.addListener('mutedChange', ({ muted: now }) => setMuted(now)),
       player.addListener('statusChange', ({ status }) => {
         if (status === 'readyToPlay') setDuration(player.duration);
       }),
@@ -128,17 +128,6 @@ export function VideoControls({
     player.currentTime = to;
     target.current = { time: to, until: Date.now() + SETTLE_MS };
     setTime(to);
-  };
-
-  const togglePlay = () => {
-    onActivity?.(false);
-    haptic('tap');
-    if (player.playing) {
-      player.pause();
-      return;
-    }
-    if (atEnd(position(), player.duration)) player.replay();
-    player.play();
   };
 
   // --- a frame at a time, with the arrows ----------------------------------
@@ -221,8 +210,7 @@ export function VideoControls({
       if (at >= 0 && at <= lastFrame) ticks.push({ offset, kind: tickKind(at) });
     }
   }
-  const thumb = scrubbing ? 18 : 14;
-
+  const thumb = scrubbing ? 20 : 12;
   const board = storyboard && storyboardSource && storyboard.frameCount > 0 ? storyboard : null;
   const preview = board ? fitFrame(board, PREVIEW_EDGE, PREVIEW_EDGE) : null;
   const previewWidth = preview ? PixelRatio.roundToNearestPixel(preview.width) + (PREVIEW_PAD + PREVIEW_BORDER) * 2 : 0;
@@ -262,25 +250,8 @@ export function VideoControls({
           <Text style={styles.previewTime}>{formatClock(time)}</Text>
         </View>
       )}
-      <View style={[styles.card, { width }]}>
-        {Platform.OS === 'ios' ? (
-          <BlurView style={StyleSheet.absoluteFill} intensity={40} tint="dark" />
-        ) : (
-          // Android's blur is still experimental: a deeper tint and a light top edge instead.
-          <View style={[StyleSheet.absoluteFill, styles.sheen]} />
-        )}
-        <View style={[StyleSheet.absoluteFill, styles.tint]} />
-
-        <View style={styles.row} onLayout={(event) => setRowX(event.nativeEvent.layout.x)}>
-          <PressableScale
-            style={styles.play}
-            scaleTo={0.88}
-            onPress={togglePlay}
-            accessibilityRole="button"
-            accessibilityLabel={playing ? 'Pause' : 'Play'}
-          >
-            <Ionicons name={playing ? 'pause' : 'play'} size={20} color="#fff" style={playing ? undefined : styles.playNudge} />
-          </PressableScale>
+      <View style={[styles.controls, { width }]}>
+        <View style={styles.seekRow} onLayout={(event) => setRowX(event.nativeEvent.layout.x)}>
           <Text style={[styles.time, styles.timeNow]}>{formatFrameTime(time)}</Text>
           <GestureDetector gesture={seekBar}>
             <View
@@ -311,24 +282,9 @@ export function VideoControls({
             </View>
           </GestureDetector>
           <Text style={[styles.time, styles.timeTotal]}>{formatClock(duration)}</Text>
-          <PressableScale
-            style={styles.iconButton}
-            scaleTo={0.85}
-            hitSlop={6}
-            onPress={() => {
-              onActivity?.(false);
-              haptic('tap');
-              player.muted = !player.muted;
-              setMuted(player.muted);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={muted ? 'Turn sound on' : 'Mute'}
-          >
-            <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={18} color="rgba(255,255,255,0.85)" />
-          </PressableScale>
         </View>
 
-        <View style={styles.row}>
+        <View style={styles.framesRow}>
           <PressableScale
             style={styles.stepButton}
             scaleTo={0.85}
@@ -340,6 +296,7 @@ export function VideoControls({
             accessibilityActions={[{ name: 'activate' }]}
             onAccessibilityAction={() => step(-1)}
           >
+            <Glass radius={STEP / 2} overPhoto />
             <Ionicons name="caret-back" size={16} color="#fff" />
           </PressableScale>
           <GestureDetector gesture={strip}>
@@ -389,6 +346,7 @@ export function VideoControls({
             accessibilityActions={[{ name: 'activate' }]}
             onAccessibilityAction={() => step(1)}
           >
+            <Glass radius={STEP / 2} overPhoto />
             <Ionicons name="caret-forward" size={16} color="#fff" />
           </PressableScale>
         </View>
@@ -397,44 +355,107 @@ export function VideoControls({
   );
 }
 
+/** Play and pause, in the middle of the video: a large round of glass, coming and going with the other controls. */
+export function VideoPlayButton({
+  player,
+  onActivity,
+}: {
+  player: VideoPlayer;
+  /** As for VideoControls. */
+  onActivity?: (held: boolean) => void;
+}) {
+  const [playing, setPlaying] = useState(() => player.playing);
+  const [loading, setLoading] = useState(() => player.status === 'loading');
+  useEffect(() => {
+    const subscriptions = [
+      player.addListener('playingChange', ({ isPlaying }) => setPlaying(isPlaying)),
+      player.addListener('statusChange', ({ status }) => setLoading(status === 'loading')),
+    ];
+    return () => {
+      for (const subscription of subscriptions) subscription.remove();
+    };
+  }, [player]);
+  return (
+    <PressableScale
+      style={styles.play}
+      scaleTo={0.88}
+      onPress={() => {
+        onActivity?.(false);
+        haptic('tap');
+        if (player.playing) {
+          player.pause();
+          return;
+        }
+        if (atEnd(player.currentTime, player.duration)) player.replay();
+        player.play();
+      }}
+      accessibilityRole="button"
+      accessibilityLabel={playing ? 'Pause' : 'Play'}
+    >
+      <Glass radius={PLAY / 2} overPhoto />
+      {loading ? (
+        <ActivityIndicator color="#fff" />
+      ) : (
+        <Ionicons name={playing ? 'pause' : 'play'} size={32} color="#fff" style={playing ? undefined : styles.playNudge} />
+      )}
+    </PressableScale>
+  );
+}
+
+/** Sound on and off, a round of glass at the top across from the way out. */
+export function VideoMuteButton({ player, onActivity }: { player: VideoPlayer; onActivity?: (held: boolean) => void }) {
+  const [muted, setMuted] = useState(() => player.muted);
+  useEffect(() => {
+    const subscription = player.addListener('mutedChange', ({ muted: now }) => setMuted(now));
+    return () => subscription.remove();
+  }, [player]);
+  return (
+    <GlassButton
+      icon={muted ? 'volume-mute' : 'volume-high'}
+      label={muted ? 'Turn sound on' : 'Mute'}
+      overPhoto
+      onPress={() => {
+        onActivity?.(false);
+        haptic('tap');
+        player.muted = !player.muted;
+        setMuted(player.muted);
+      }}
+    />
+  );
+}
+
+const PLAY = 72;
+const STEP = 40;
 const ROW_HEIGHT = 40;
-const STRIP_HEIGHT = 28;
+const STRIP_HEIGHT = 44;
 
 const styles = StyleSheet.create({
-  card: {
-    height: VIDEO_CONTROLS_HEIGHT,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    justifyContent: 'center',
-    borderRadius: radius.xl,
-    overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 2,
-    borderColor: 'rgba(255,255,255,0.14)',
-    elevation: 12,
-  },
-  tint: { backgroundColor: Platform.OS === 'ios' ? 'rgba(20,20,24,0.5)' : 'rgba(24,24,30,0.88)' },
-  sheen: { borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.10)', borderRadius: radius.xl },
-  row: { height: ROW_HEIGHT, flexDirection: 'row', alignItems: 'center' },
+  controls: { height: VIDEO_CONTROLS_HEIGHT, justifyContent: 'space-between' },
+  seekRow: { height: ROW_HEIGHT, flexDirection: 'row', alignItems: 'center' },
+  framesRow: { height: STRIP_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   play: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: PLAY,
+    height: PLAY,
+    borderRadius: PLAY / 2,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.14)',
   },
   // The play triangle's weight sits left of its box: a nudge centres it by eye.
-  playNudge: { marginLeft: 2 },
+  playNudge: { marginLeft: 4 },
   time: {
     color: 'rgba(255,255,255,0.85)',
     fontSize: fontSize.xs,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
+    // With nothing behind it, over whatever the video is showing.
+    textShadowColor: 'rgba(0,0,0,0.7)',
+    textShadowRadius: 6,
   },
-  timeNow: { minWidth: 58, marginLeft: spacing.sm },
+  timeNow: { minWidth: 58 },
   timeTotal: { minWidth: 34, textAlign: 'right' },
   seekArea: { flex: 1, height: ROW_HEIGHT, justifyContent: 'center', marginHorizontal: spacing.sm },
-  track: { height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.22)' },
+  track: { height: 3, borderRadius: 1.5, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.34)' },
   trackScrubbing: { height: 6, borderRadius: 3 },
   trackFill: { height: '100%', backgroundColor: dark.accent },
   thumb: {
@@ -446,14 +467,19 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 1 },
     elevation: 3,
   },
-  iconButton: { width: 32, height: ROW_HEIGHT, alignItems: 'center', justifyContent: 'center', marginLeft: spacing.xs },
-  stepButton: { width: 40, height: ROW_HEIGHT, alignItems: 'center', justifyContent: 'center' },
+  stepButton: {
+    width: STEP,
+    height: STEP,
+    borderRadius: STEP / 2,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   strip: {
     flex: 1,
     height: STRIP_HEIGHT,
-    borderRadius: radius.sm,
+    borderRadius: 14,
     overflow: 'hidden',
-    backgroundColor: 'rgba(255,255,255,0.06)',
   },
   tick: { position: 'absolute', width: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.35)' },
   slot: { position: 'absolute', top: 0, borderRadius: 2, opacity: 0.9 },
@@ -476,7 +502,7 @@ const styles = StyleSheet.create({
     padding: PREVIEW_PAD,
     alignItems: 'center',
     borderRadius: radius.md,
-    backgroundColor: 'rgba(16,16,20,0.92)',
+    backgroundColor: dark.glassDeep,
     borderWidth: PREVIEW_BORDER,
     borderColor: 'rgba(255,255,255,0.18)',
     shadowColor: '#000',

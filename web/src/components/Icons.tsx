@@ -190,6 +190,27 @@ export const IconLogout = (p: IconProps) => (
   </Svg>
 );
 
+export const IconCalendar = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="4" y="5.5" width="16" height="14.5" rx="2.5" />
+    <path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" />
+  </Svg>
+);
+
+export const IconPin = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 21s-6.5-5.8-6.5-10.7a6.5 6.5 0 0 1 13 0C18.5 15.2 12 21 12 21Z" />
+    <circle cx="12" cy="10.3" r="2.3" />
+  </Svg>
+);
+
+export const IconVideo = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3" y="6.5" width="12.5" height="11" rx="2.5" />
+    <path d="m15.5 11 5.5-3v8l-5.5-3" />
+  </Svg>
+);
+
 export const IconUsers = (p: IconProps) => (
   <Svg {...p}>
     <circle cx="9" cy="8" r="3.2" />

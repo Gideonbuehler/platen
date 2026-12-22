@@ -28,9 +28,9 @@ describe('dragging across photos', () => {
 describe('the photo under the finger', () => {
   type T = { id: string };
   const rows: GridRow<T>[] = [
-    { kind: 'header', key: 'h', label: 'Today' },
-    { kind: 'photos', key: 'r0', label: 'Today', assets: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] },
-    { kind: 'photos', key: 'r1', label: 'Today', assets: [{ id: 'd' }] },
+    { kind: 'header', key: 'h', label: 'Today', place: '' },
+    { kind: 'photos', key: 'r0', label: 'Today', place: '', assets: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] },
+    { kind: 'photos', key: 'r1', label: 'Today', place: '', assets: [{ id: 'd' }] },
   ];
   // Header 44 tall, rows 100 + 2 gap.
   const offsets = [0, 44, 146];

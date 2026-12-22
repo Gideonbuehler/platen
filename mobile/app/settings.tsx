@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { AppState, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import { api } from '../src/lib/api';
 import { setAmbientViewer, useAmbientViewer } from '../src/lib/ambientSetting';
 import { unregisterBackgroundBackup } from '../src/lib/backgroundTask';
+import { setDockBlur, useDockBlur } from '../src/lib/dockBlur';
 import { COLUMN_CHOICES } from '../src/lib/gridColumns';
 import { setGridColumns, useGridColumns } from '../src/lib/gridSize';
 import { useSession } from '../src/lib/session';
@@ -29,6 +30,7 @@ export default function SettingsScreen() {
   const columns = useGridColumns();
   const stacking = useStacking();
   const ambientViewer = useAmbientViewer();
+  const dockBlur = useDockBlur();
 
   const [stats, setStats] = useState<{ assets: number; usageBytes: number } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -184,6 +186,25 @@ export default function SettingsScreen() {
           />
         </View>
       </View>
+
+      {Platform.OS === 'android' && (
+        <View style={styles.card}>
+          <View style={styles.switchRow}>
+            <View style={styles.switchText}>
+              <Text style={styles.linkTitle}>Blur behind the bottom bar</Text>
+              <Text style={styles.linkSubtitle}>
+                Photos passing under the bar go soft, like frosted glass. Turn it off if scrolling feels less smooth.
+              </Text>
+            </View>
+            <Switch
+              value={dockBlur}
+              onValueChange={setDockBlur}
+              trackColor={{ true: palette.accent, false: palette.surfaceHover }}
+              accessibilityLabel="Blur behind the bottom bar"
+            />
+          </View>
+        </View>
+      )}
 
       <Pressable style={styles.card} onPress={() => router.push('/backup')}>
         <Text style={styles.linkTitle}>Backup settings</Text>

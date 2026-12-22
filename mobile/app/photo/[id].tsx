@@ -5,7 +5,6 @@ import {
   BackHandler,
   Dimensions,
   FlatList,
-  Platform,
   Pressable,
   type GestureResponderEvent,
   type NativeScrollEvent,
@@ -16,7 +15,6 @@ import {
   View,
 } from 'react-native';
 import { Image, type ImageSource } from 'expo-image';
-import { BlurView } from 'expo-blur';
 import { useVideoPlayer, VideoView, type VideoPlayer } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -51,20 +49,25 @@ import { useSession } from '../../src/lib/session';
 import { dark as darkPalette, fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Asset, PhotoSocial } from '../../src/types';
 import { showError, showToast } from '../../src/lib/dialog';
+import { springy } from '../../src/lib/motion';
 import { ensureInPlaten } from '../../src/lib/platenCopies';
+import { PhotoInfo } from '../../src/components/PhotoDetails';
 import { PressableScale } from '../../src/components/PressableScale';
+import { captureWallClock, placeLine } from '../../src/lib/photoFacts';
 import { canTrimVideo, haptic } from '../../src/lib/nativeMedia';
 import Reanimated, {
   FadeIn,
   runOnJS,
+  runOnUI,
   useAnimatedStyle,
   useSharedValue,
+  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { MenuSheet, type MenuItem } from '../../src/components/MenuSheet';
-import { VideoControls, VIDEO_CONTROLS_HEIGHT } from '../../src/components/VideoControls';
+import { VIDEO_CONTROLS_HEIGHT, VideoControls, VideoMuteButton, VideoPlayButton } from '../../src/components/VideoControls';
 import { splitActions, viewerActions, type ViewerActionKey } from '../../src/lib/viewerActions';
 import { pagerCheck, PAGER_REST_MS, settlePage } from '../../src/lib/pager';
 import { autoHideControls, CONTROLS_HIDE_MS } from '../../src/lib/videoChrome';
@@ -85,32 +88,15 @@ import {
   type Opening,
   type Rect,
 } from '../../src/lib/zoomTransition';
-import { FlyingPhoto, useFlightValues, type Flight } from '../../src/components/FlyingPhoto';
+import { createFlights, FlyingPhoto, useFlightValues, type Flight } from '../../src/components/FlyingPhoto';
+import { AlbumPicker } from '../../src/components/AlbumPicker';
+import { launchClose } from '../../src/components/viewerSwipe';
+import { Filmstrip, FILMSTRIP_HEIGHT } from '../../src/components/Filmstrip';
+import { Glass } from '../../src/components/Glass';
+import { GlassButton } from '../../src/components/GlassControls';
 import { AmbientBackdrop } from '../../src/components/AmbientBackdrop';
-import { ambientFor, DEFAULT_AMBIENT, type GlowPage } from '../../src/lib/ambient';
+import { ambientFor, DEFAULT_AMBIENT } from '../../src/lib/ambient';
 import { useAmbientViewer } from '../../src/lib/ambientSetting';
-
-/** The camera's own wall clock, matching the web client. */
-function captureWallClock(takenAt: string, offset: string | null): Date {
-  const instant = new Date(takenAt);
-  if (!offset) return instant;
-  const match = /^([+-])(\d{2}):?(\d{2})$/.exec(offset);
-  if (!match) return instant;
-  const sign = match[1] === '-' ? -1 : 1;
-  return new Date(instant.getTime() + sign * (Number(match[2]) * 60 + Number(match[3])) * 60_000);
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ['KB', 'MB', 'GB'];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
-}
 
 /**
  * One video page, filling the screen like a photo, with the viewer's own
@@ -264,6 +250,51 @@ function openFlight(
   };
 }
 
+/** The photo passing by as the strip is dragged; its own state, so that a fast drag re-renders nothing else. */
+function PassingPhoto({
+  show,
+  auth,
+  width,
+  height,
+}: {
+  show: MutableRefObject<(item: Asset | null) => void>;
+  auth: ReturnType<typeof useMediaAuth>;
+  width: number;
+  height: number;
+}) {
+  const [item, setItem] = useState<Asset | null>(null);
+  show.current = setItem;
+  if (!item) return null;
+  return (
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: '#07060c' }]} pointerEvents="none">
+      <Image
+        source={
+          item.local ? { uri: item.local.uri } : mediaSource(auth, `/assets/${item.id}/thumbnail`, item.updatedAt)
+        }
+        placeholder={thumbhashSource(item.thumbhash, !!item.local)}
+        placeholderContentFit="contain"
+        style={{ width, height }}
+        contentFit="contain"
+        transition={0}
+        cachePolicy="memory-disk"
+      />
+    </View>
+  );
+}
+
+/** Once a close sets off, takes every touch; its own state, so that starts without re-rendering the viewer. */
+function ClosingTouches({
+  start,
+  onPress,
+}: {
+  start: MutableRefObject<() => void>;
+  onPress: (event: GestureResponderEvent) => void;
+}) {
+  const [on, setOn] = useState(false);
+  start.current = () => setOn(true);
+  return on ? <Pressable style={StyleSheet.absoluteFill} onPress={onPress} /> : null;
+}
+
 export default function PhotoScreen() {
   // `from`: the address another app opened this photo by, for when the
   // phone's library cannot be read (no photo access yet).
@@ -275,8 +306,10 @@ export default function PhotoScreen() {
   const styles = stylesFor(palette);
 
   const { width, height } = Dimensions.get('window');
+  const pageWidth = width + PAGE_GAP;
+  const pagerRef = useRef<FlatList<Asset>>(null);
   // The action bar's distance from the bottom of the screen.
-  const barBottom = Math.max(insets.bottom, spacing.lg) + spacing.md;
+  const barBottom = Math.max(insets.bottom, spacing.md) + spacing.sm;
 
   const [assets, setAssets] = useState<Asset[]>(() =>
     indexOfAsset(id) >= 0 ? getViewerAssets() : [],
@@ -296,7 +329,7 @@ export default function PhotoScreen() {
    * was usually hidden, so every photo sat in a letterbox above dead space.
    * Media now fills the screen and everything else floats above it.
    */
-  const [chromeVisible, setChromeVisible] = useState(!opening);
+  const [chromeVisible, setChromeVisible] = useState(true);
   // While a photo is zoomed in, a drag pans it instead of paging.
   const [zoomed, setZoomed] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -310,7 +343,16 @@ export default function PhotoScreen() {
   const dismissProgress = useSharedValue(opening ? 1 : 0);
   const backdropStyle = useAnimatedStyle(() => ({ opacity: 1 - dismissProgress.value }));
   const [swiping, setSwiping] = useState(false);
-  const chromeBeforeSwipe = useRef(true);
+  // The controls go with the first of a drag down, and are gone for as long as
+  // the photo is on its way anywhere: tied to the movement itself, nothing
+  // can bring them back over the grid part way.
+  // Opening, they come in with the photo from its first movement.
+  const arriving = useSharedValue(!!opening);
+  const chromeFollowStyle = useAnimatedStyle(() => ({
+    opacity: arriving.value
+      ? Math.min(1, (1 - dismissProgress.value) * 2.5)
+      : 1 - Math.min(1, dismissProgress.value * 6),
+  }));
   /**
    * The photo moving between its tile and the full screen, drawn above the
    * pages. While it flies the pages are hidden, and it stands in for them.
@@ -319,17 +361,22 @@ export default function PhotoScreen() {
   const openHandlers = useRef({ start: () => {}, landed: () => {} });
   // With the viewer's corner known from last time, the opening flight is
   // part of the very first render, and sets off as that is committed.
-  const [flight, setFlight] = useState<Flight | null>(() => {
+  const [flights] = useState(() => {
     const at = lastViewerOrigin();
-    return opening && at ? openFlight(1, opening, at, assets, openHandlers) : null;
+    return createFlights(opening && at ? openFlight(1, opening, at, assets, openHandlers) : null);
   });
-  const flightKey = useRef(flight ? flight.key : 0);
+  const setFlight = flights.set;
+  const flightKey = useRef(flights.get()?.key ?? 0);
   const flyValues = useFlightValues();
   const [pagesShown, setPagesShown] = useState(!opening);
   // Opening from a tile, the pages are built only once the photo has landed:
   // building them while it moved was work in the middle of the animation,
   // and what made it stutter.
   const [pagesMounted, setPagesMounted] = useState(!opening);
+  // The controls are part of the first render, before the photo sets off, so
+  // building them is no gap in its flight. What is not seen at once follows
+  // when it has landed.
+  const [restMounted, setRestMounted] = useState(!opening);
   // This screen's top-left corner by measureInWindow, to turn tile positions
   // (measured the same way) into its own coordinates.
   // Starts as the last viewer's (it fills the window the same way), so the
@@ -337,9 +384,8 @@ export default function PhotoScreen() {
   const origin = useRef<{ x: number; y: number } | null>(lastViewerOrigin());
   const rootRef = useRef<View>(null);
 
-  // Hidden from the first frame when opening from a tile: starting shown and
-  // fading out flashed the controls over the grid as the photo was tapped.
-  const chrome = useRef(new Animated.Value(opening ? 0 : 1)).current;
+  // Opening from a tile, chromeFollowStyle keeps them clear on the first frame.
+  const chrome = useRef(new Animated.Value(1)).current;
 
   /**
    * The info panel, swiped up from the photo (or opened from Info) and down
@@ -381,6 +427,7 @@ export default function PhotoScreen() {
   const bubbleHit = useRef<BubbleHit | null>(null);
   const onTapPhoto = useCallback(
     (x: number, y: number) => {
+      if (closing.current || dragging.current) return;
       if (infoOpenRef.current) closeInfo();
       else if (bubbleHit.current?.(x, y)) setSocialOpen(true);
       else setChromeVisible((visible) => !visible);
@@ -389,11 +436,14 @@ export default function PhotoScreen() {
   );
 
   const sheetStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: (1 - infoShown.value) * (infoHeight.value + 40) }],
+    transform: [{ translateY: (1 - infoShown.value) * (infoHeight.value + 80) }],
   }));
   const scrimStyle = useAnimatedStyle(() => ({ opacity: infoShown.value }));
-  // The photo lifts as the panel rises, so it stays in view above it.
+  // The photo lifts as the panel rises, so it stays in view above it. Once a
+  // close has set off, the flying photo stands in for it.
+  const pagesGone = useSharedValue(0);
   const liftStyle = useAnimatedStyle(() => ({
+    opacity: 1 - pagesGone.value,
     transform: [{ translateY: -infoShown.value * infoHeight.value * 0.45 }],
   }));
   const sheetDrag = Gesture.Pan()
@@ -490,6 +540,8 @@ export default function PhotoScreen() {
   const [sharedAlbum] = useState(getViewerAlbum);
   const [socials, setSocials] = useState<Record<string, PhotoSocial>>({});
   const [socialOpen, setSocialOpen] = useState(!!comments && !!sharedAlbum);
+  // Opened to write one, with the keyboard up.
+  const [writing, setWriting] = useState(false);
   const [reacting, setReacting] = useState(false);
   const [savingToPhone, setSavingToPhone] = useState(false);
   const inAlbum = !!sharedAlbum && !!asset && !isLocalOnly(asset);
@@ -552,21 +604,25 @@ export default function PhotoScreen() {
   }, [asset, sharedAlbum, savingToPhone]);
 
   // --- opening: the photo grows out of its tile ---------------------------
-  const openStarted = useRef(flight !== null);
+  const passShow = useRef<(item: Asset | null) => void>(() => {});
+  // The photo the strip came to rest on, until its page has drawn; and the pages that have.
+  const awaited = useRef<string | null>(null);
+  const drawnPages = useRef(new Set<string>());
+  const openStarted = useRef(flights.get() !== null);
   const opened = useRef({ landed: false, drawn: false, done: false });
   // The flying photo goes only once it has landed and the page under it has
   // drawn its own copy, two frames on, so there is never a frame of neither.
-  const openKey = useRef(flight?.key ?? -1);
+  const openKey = useRef(flights.get()?.key ?? -1);
   const finishOpen = useCallback(() => {
     const state = opened.current;
     if (!state.landed || !state.drawn || state.done) return;
     state.done = true;
+    setPagesShown(true);
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         // Only the opening's own photo: a close may have been readied since.
         setFlight((current) => (current?.key === openKey.current ? null : current));
         setHiddenTile(null);
-        setChromeVisible(true);
       }),
     );
   }, []);
@@ -583,15 +639,17 @@ export default function PhotoScreen() {
     landed: () => {
       opened.current.landed = true;
       setPagesMounted(true);
-      setPagesShown(true);
-      // The controls come as the photo lands, not once its page has drawn.
-      setChromeVisible(true);
+      arriving.value = false;
+      // What is not on screen yet waits until the photo is still.
+      setTimeout(() => {
+        if (!closing.current) setRestMounted(true);
+      }, 300);
       finishOpen();
       // A page whose photo never loads must not keep the moving photo up.
       setTimeout(() => {
         opened.current.drawn = true;
         finishOpen();
-      }, 1200);
+      }, 500);
     },
   };
 
@@ -629,53 +687,7 @@ export default function PhotoScreen() {
   // While closing, this screen is still on top of the grid and takes every
   // touch: a tap meant for the next photo landed here and was lost until
   // the animation had finished. Now it is passed on (see tapWhileClosing).
-  const [closingNow, setClosingNow] = useState(false);
-  const close = useCallback(async (dragged?: Rect) => {
-    if (closing.current) return;
-    closing.current = true;
-    setClosingNow(true);
-    // Gone at once: fading, the controls were still over the grid after the
-    // photo had landed in its tile.
-    chrome.setValue(0);
-    const current = assets[index];
-    if (!current || !origin.current) {
-      leave();
-      return;
-    }
-    const screen = Dimensions.get('window');
-    const aspect = aspectOf(current.id, current.width, current.height);
-    const from = dragged ?? fitRect(aspect, screen.width, screen.height);
-    const tile = await locateTile(current.id);
-    const to = tile ? relativeTo(tile, origin.current) : null;
-    const source = pageImage(current, auth);
-    // Tapped through to the grid while the tile was being found: gone already.
-    if (left.current) return;
-    setChromeVisible(false);
-    setFlight({
-      key: ++flightKey.current,
-      source: source ?? { uri: '' },
-      aspect,
-      from,
-      to,
-      duration: CLOSE_MS,
-      easing: CLOSE_EASING,
-      onStart: () => {
-        setPagesShown(false);
-        if (to) setHiddenTile(current.id);
-        dismissProgress.value = withTiming(1, { duration: CLOSE_MS, easing: CLOSE_EASING });
-      },
-      // The tile reappears under the landed photo first; this screen goes two
-      // frames later, so the photo and the tile are never both missing.
-      onLanded: () => {
-        if (left.current) return;
-        setHiddenTile(null);
-        requestAnimationFrame(() => requestAnimationFrame(leave));
-      },
-    });
-    // Should the photo never land, do not strand the viewer.
-    setTimeout(leave, CLOSE_MS + 1500);
-  }, [assets, index, auth, leave, dismissProgress, chrome]);
-
+  const takeTouches = useRef<() => void>(() => {});
   /**
    * A tap while closing is for the grid: this screen steps aside at once,
    * cutting its animation short, and the grid opens whatever was tapped.
@@ -690,26 +702,31 @@ export default function PhotoScreen() {
     [leave],
   );
 
-  // Closing by a swipe is made ready while the finger is still down: the
-  // tile is found and the photo that will shrink into it loaded, so letting
-  // go sets it off at once, from the gesture itself (ZoomableImage). Doing it
-  // all after letting go held the photo still for a moment first.
+  // Closing is made ready while the photo is being looked at: the tile is
+  // found and the photo that will shrink into it loaded, so a swipe has
+  // nothing left to build when it starts, and letting go (or the button) sets
+  // it off at once. Done as the drag began, it held the photo still for a
+  // tenth of a second just as the finger moved.
+  const closeRef = useRef<(dragged?: Rect) => Promise<void>>(async () => {});
+  const armedFor = useRef<string | null>(null);
+  const arming = useRef(0);
   const closeArmed = useSharedValue(0);
   const closeTarget = useSharedValue<Rect | null>(null);
   const dragging = useRef(false);
-  const armedKey = useRef(-1);
   const armClose = useCallback(
     async (current: Asset) => {
+      const turn = ++arming.current;
+      armedFor.current = null;
       closeArmed.value = 0;
       const tile = await locateTile(current.id);
-      if (!dragging.current || !origin.current) return;
+      if (turn !== arming.current || closing.current || !origin.current) return;
       const target = tile ? relativeTo(tile, origin.current) : null;
       closeTarget.value = target;
       const screen = Dimensions.get('window');
       const aspect = aspectOf(current.id, current.width, current.height);
-      armedKey.current = ++flightKey.current;
+      armedFor.current = current.id;
       setFlight({
-        key: armedKey.current,
+        key: ++flightKey.current,
         source: pageImage(current, auth) ?? { uri: '' },
         aspect,
         from: fitRect(aspect, screen.width, screen.height),
@@ -721,8 +738,24 @@ export default function PhotoScreen() {
         armed: closeArmed,
       });
     },
-    [auth, closeArmed, closeTarget],
+    [auth, closeArmed, closeTarget, setFlight],
   );
+  // Once a swipe between photos has settled, and the opening is quite over:
+  // until then the flying photo is still the opening's.
+  const looking = assets[index];
+  useEffect(() => {
+    // What was readied for another photo must not be what a quick flick sets off.
+    if (armedFor.current !== looking?.id) closeArmed.value = 0;
+    if (!restMounted || !looking) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const ready = () => {
+      if (closing.current) return;
+      if (dragging.current || (opening && !opened.current.done)) timer = setTimeout(ready, 300);
+      else void armClose(looking);
+    };
+    timer = setTimeout(ready, 250);
+    return () => clearTimeout(timer);
+  }, [restMounted, looking, opening, armClose, closeArmed]);
 
   const leaveAfterLanding = useCallback(() => {
     // Should the photo never land, do not strand the viewer.
@@ -739,29 +772,31 @@ export default function PhotoScreen() {
     () => ({
       progress: dismissProgress,
       onStart: () => {
+        // Nothing here may re-render the viewer: the photo is under a moving finger.
         const current = assets[index];
+        awaited.current = null;
+        passShow.current(null);
         dragging.current = true;
-        setSwiping(true);
-        setChromeVisible((visible) => {
-          chromeBeforeSwipe.current = visible;
-          return false;
-        });
-        if (current) {
-          setHiddenTile(current.id);
+        if (!current) return;
+        setHiddenTile(current.id);
+        if (armedFor.current !== current.id) {
           void armClose(current);
+          return;
         }
+        // Ready already; the grid may have changed since, so its tile is looked up again.
+        void locateTile(current.id).then((tile) => {
+          if (origin.current && !closing.current) closeTarget.value = tile ? relativeTo(tile, origin.current) : null;
+        });
       },
       onCancel: () => {
         dragging.current = false;
-        closeArmed.value = 0;
-        setFlight((current) => (current?.key === armedKey.current ? null : current));
-        setSwiping(false);
-        setChromeVisible(chromeBeforeSwipe.current);
         setHiddenTile(null);
+        // A sideways swipe it cut short may have left the strip between two photos.
+        pagerRef.current?.scrollToOffset({ offset: index * pageWidth, animated: true });
       },
       onDismiss: (from: Rect) => {
         dragging.current = false;
-        void close(from);
+        void closeRef.current(from);
       },
       launch: {
         values: flyValues,
@@ -770,17 +805,74 @@ export default function PhotoScreen() {
         onLaunched: () => {
           dragging.current = false;
           closing.current = true;
-          setClosingNow(true);
-          chrome.setValue(0);
-          setChromeVisible(false);
-          setPagesShown(false);
+          arriving.value = false;
+          takeTouches.current();
           landedRef.current = leaveAfterLanding();
         },
         onLanded: () => landedRef.current(),
       },
     }),
-    [dismissProgress, assets, index, close, armClose, closeArmed, closeTarget, flyValues, leaveAfterLanding, chrome],
+    [dismissProgress, assets, index, armClose, closeArmed, closeTarget, flyValues, leaveAfterLanding, pageWidth],
   );
+
+  const close = useCallback(async (dragged?: Rect) => {
+    if (closing.current) return;
+    closing.current = true;
+    arriving.value = false;
+    takeTouches.current();
+    // Gone at once: fading, the controls were still over the grid after the
+    // photo had landed in its tile.
+    chrome.setValue(0);
+    const current = assets[index];
+    if (!current || !origin.current) {
+      leave();
+      return;
+    }
+    const screen = Dimensions.get('window');
+    const aspect = aspectOf(current.id, current.width, current.height);
+    const from = dragged ?? fitRect(aspect, screen.width, screen.height);
+    const tile = await locateTile(current.id);
+    const to = tile ? relativeTo(tile, origin.current) : null;
+    const source = pageImage(current, auth);
+    // Tapped through to the grid while the tile was being found: gone already.
+    if (left.current) return;
+    if (!dragged && armedFor.current === current.id && closeArmed.value === 1) {
+      // Readied while it was being looked at: off at once, as from a swipe.
+      setHiddenTile(current.id);
+      landedRef.current = leaveAfterLanding();
+      const { launch } = dismiss;
+      runOnUI(() => {
+        'worklet';
+        pagesGone.value = 1;
+        launchClose(launch, from, to, dismissProgress);
+      })();
+      return;
+    }
+    setFlight({
+      key: ++flightKey.current,
+      source: source ?? { uri: '' },
+      aspect,
+      from,
+      to,
+      duration: CLOSE_MS,
+      easing: CLOSE_EASING,
+      onStart: () => {
+        pagesGone.value = 1;
+        if (to) setHiddenTile(current.id);
+        dismissProgress.value = withTiming(1, { duration: CLOSE_MS, easing: CLOSE_EASING });
+      },
+      // The tile reappears under the landed photo first; this screen goes two
+      // frames later, so the photo and the tile are never both missing.
+      onLanded: () => {
+        if (left.current) return;
+        setHiddenTile(null);
+        requestAnimationFrame(() => requestAnimationFrame(leave));
+      },
+    });
+    // Should the photo never land, do not strand the viewer.
+    setTimeout(leave, CLOSE_MS + 1500);
+  }, [assets, index, auth, leave, dismissProgress, chrome, closeArmed, dismiss, leaveAfterLanding, pagesGone, setFlight]);
+  closeRef.current = close;
 
   // Only while this screen is on top: Back in the editor above it is the editor's.
   useFocusEffect(
@@ -800,8 +892,6 @@ export default function PhotoScreen() {
   // Which photo is current, once a swipe has settled. Updating it part way
   // through, as the next photo crossed 60% of the screen, re-rendered the
   // viewer mid-swipe, which is what made paging stutter.
-  const pageWidth = width + PAGE_GAP;
-  const pagerRef = useRef<FlatList<Asset>>(null);
   // Swiping up or down turns paging off for the drag; if a sideways swipe was
   // under way it stopped part way, between two photos. Whenever such a drag
   // ends, the strip settles back onto the current photo.
@@ -820,6 +910,92 @@ export default function PhotoScreen() {
       setIndex(target);
     },
     [positionOf, pageWidth],
+  );
+
+  // Dragging along the photo strip: photos show as they pass, from the
+  // thumbnail the strip already has, over the pages; the pages only move once
+  // it has come to rest, on the one it rests on. That photo stays up until its
+  // own page has drawn, however long that takes to load, so there is never a
+  // gap between the two.
+  const passed = useRef<{ next: Asset | null; timer: ReturnType<typeof setTimeout> | null; last: number }>({
+    next: null,
+    timer: null,
+    last: 0,
+  });
+  const showPassing = useCallback((item: Asset | null) => {
+    const state = passed.current;
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = null;
+    state.last = Date.now();
+    passShow.current(item);
+  }, []);
+  const stopPassing = useCallback(() => {
+    awaited.current = null;
+    showPassing(null);
+  }, [showPassing]);
+  useEffect(
+    () => () => {
+      if (passed.current.timer) clearTimeout(passed.current.timer);
+    },
+    [],
+  );
+  const onPass = useCallback(
+    (at: number) => {
+      const item = assets[at];
+      if (!item) return;
+      awaited.current = null;
+      // On a hard flick, only as many as can be seen.
+      const state = passed.current;
+      state.next = item;
+      if (state.timer) return;
+      const due = PASSING_MS - (Date.now() - state.last);
+      const show = () => {
+        haptic('tick');
+        showPassing(state.next);
+      };
+      if (due <= 0) show();
+      else state.timer = setTimeout(show, due);
+    },
+    [assets, showPassing],
+  );
+  const onPassed = useCallback(
+    (at: number) => {
+      const item = assets[at];
+      if (!item) return stopPassing();
+      if (at !== index) jumpTo(item.id);
+      if (drawnPages.current.has(item.id)) {
+        // Already there underneath; let the pages get to it first.
+        showPassing(item);
+        awaited.current = item.id;
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (awaited.current === item.id) stopPassing();
+          }),
+        );
+        return;
+      }
+      showPassing(item);
+      awaited.current = item.id;
+      // One that cannot be loaded at all must not cover its page for good.
+      passed.current.timer = setTimeout(() => {
+        if (awaited.current === item.id) stopPassing();
+      }, 8000);
+    },
+    [assets, index, jumpTo, showPassing, stopPassing],
+  );
+  const onPageDrawn = useCallback(
+    (assetId: string, drawn: boolean) => {
+      if (!drawn) {
+        drawnPages.current.delete(assetId);
+        return;
+      }
+      drawnPages.current.add(assetId);
+      if (awaited.current !== assetId) return;
+      requestAnimationFrame(() => {
+        if (awaited.current === assetId) stopPassing();
+      });
+    },
+    [stopPassing],
   );
 
   // Wherever the strip comes to rest, it is lined up on a page: Android snaps
@@ -906,15 +1082,15 @@ export default function PhotoScreen() {
     // Not on every page change: a swipe's own scroll events already have it there.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollX, pagesMounted, assets.length, pageWidth]);
-  const glowPages = useMemo<GlowPage[]>(() => {
-    if (!ambientOn) return [];
-    const near: GlowPage[] = [];
-    for (let at = Math.max(0, index - 1); at <= Math.min(assets.length - 1, index + 1); at++) {
-      const item = assets[at]!;
-      near.push({ index: at, id: item.id, glow: ambientFor(item.dominantColor).glow });
-    }
-    return near;
-  }, [ambientOn, assets, index]);
+  const backdropSource = useMemo(
+    () =>
+      asset
+        ? isLocalOnly(asset) && asset.local
+          ? { uri: asset.local.uri }
+          : mediaSource(auth, `/assets/${asset.id}/thumbnail`, asset.updatedAt)
+        : undefined,
+    [asset, auth],
+  );
   const look = ambientOn && asset ? ambientFor(asset.dominantColor) : DEFAULT_AMBIENT;
 
   // The photos either side are fetched ahead, so a swipe lands on a sharp one.
@@ -1040,19 +1216,47 @@ export default function PhotoScreen() {
         info={itemIndex === index ? info : undefined}
         onDrawn={itemIndex === index ? onActiveDrawn : undefined}
         onPlayer={onPlayer}
+        onPageDrawn={onPageDrawn}
       />
     ),
-    [index, width, height, auth, onTapPhoto, dismiss, info, onActiveDrawn, onPlayer],
+    [index, width, height, auth, onTapPhoto, dismiss, info, onActiveDrawn, onPlayer, onPageDrawn],
   );
 
 
 
+  // What the top of the screen says about the photo.
+  const place = asset?.exif ? placeLine(asset.exif) : '';
+  const taken = asset
+    ? captureWallClock(asset.takenAt, asset.takenAtOffset).toLocaleString(undefined, {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'UTC',
+      })
+    : '';
+  const openComments = useCallback(
+    (write: boolean) => {
+      closeInfo();
+      setWriting(write);
+      setSocialOpen(true);
+    },
+    [closeInfo],
+  );
+
   // --- the action bar ----------------------------------------------------------
   const [moreOpen, setMoreOpen] = useState(false);
+  const [albumPick, setAlbumPick] = useState<string[] | null>(null);
   useEffect(() => setMoreOpen(false), [index]);
   const videoControls = asset?.type === 'video' ? activePlayer : null;
   // Where things over the bar start: above the video's controls, over a video.
-  const aboveBar = barBottom + ACTION_BAR_HEIGHT + spacing.sm + (videoControls ? VIDEO_CONTROLS_HEIGHT + spacing.sm : 0);
+  // The photos either side run along just over the bar; a stack's own strip goes over it.
+  // Nor over a video, whose own controls go there.
+  const filmstrip = assets.length > 1 && asset?.type !== 'video';
+  const overBar = barBottom + ACTION_BAR_HEIGHT + spacing.sm;
+  const overStrip = overBar + (filmstrip ? FILMSTRIP_HEIGHT + spacing.sm : 0);
+  const aboveBar = overStrip + (videoControls ? VIDEO_CONTROLS_HEIGHT + spacing.sm : 0);
 
   // While a video plays, the controls step aside after a few seconds
   // untouched; a tap on the video brings them back, and so does its end.
@@ -1107,7 +1311,7 @@ export default function PhotoScreen() {
           icon: 'chatbubble-outline',
           badge: social?.comments.length,
           label: 'Comments',
-          onPress: () => setSocialOpen(true),
+          onPress: () => openComments(false),
         };
       case 'favourite':
         return isLocalOnly(item)
@@ -1120,6 +1324,14 @@ export default function PhotoScreen() {
               active: item.isFavorite,
               onPress: toggleFavourite,
             };
+      case 'album':
+        return {
+          key,
+          icon: 'albums-outline',
+          label: 'Album',
+          menuLabel: 'Add to album',
+          onPress: () => setAlbumPick([item.id]),
+        };
       case 'share':
         return { key, icon: sharing ? 'hourglass-outline' : 'share-outline', label: 'Share', onPress: share };
       case 'save':
@@ -1189,9 +1401,16 @@ export default function PhotoScreen() {
         collapsable={false}
         onLayout={measureRoot}
       />
-      <Reanimated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} pointerEvents="none">
-        {ambientOn && <AmbientBackdrop pages={glowPages} current={index} scrollX={scrollX} pageWidth={pageWidth} />}
+      <Reanimated.View
+        style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]}
+        pointerEvents="none"
+      >
+        {ambientOn && <AmbientBackdrop source={backdropSource} />}
       </Reanimated.View>
+
+      {/* Behind the pages, which are clear while it flies: over them, it lay
+          between the finger and the photos whenever a close was readied. */}
+      <FlyingPhoto flights={flights} values={flyValues} />
 
       {/* ---- Media, edge to edge -------------------------------------- */}
       {/* A little wider than the screen: each page carries a strip of black
@@ -1226,6 +1445,7 @@ export default function PhotoScreen() {
           scrollEventThrottle={16}
           onScrollBeginDrag={(event) => {
             pagerWatch.current.dragging = true;
+            stopPassing();
             watchPager(event.nativeEvent.contentOffset.x);
           }}
           // Let go exactly on a page, nothing moves on and no momentum ends.
@@ -1243,177 +1463,210 @@ export default function PhotoScreen() {
         )}
       </Reanimated.View>
 
-      <FlyingPhoto flight={flight} values={flyValues} />
+      <PassingPhoto show={passShow} auth={auth} width={width} height={height} />
 
-      {/* ---- Top chrome ------------------------------------------------ */}
-      <Animated.View
-        style={[styles.topBar, { opacity: chrome, paddingTop: insets.top + spacing.sm }]}
-        pointerEvents={chromeVisible ? 'auto' : 'none'}
-      >
-        {/* A gradient rather than a flat bar: icons stay legible over a bright
-            photo without stamping a solid slab across the top of it. */}
-        <Scrim from="top" opacity={0.65} />
-        <PressableScale onPress={() => void close()} hitSlop={12} style={styles.iconButton}>
-          <Ionicons name="chevron-back" size={26} color="#fff" />
-        </PressableScale>
+      <Reanimated.View style={[StyleSheet.absoluteFill, chromeFollowStyle]} pointerEvents="box-none">
+        {/* ---- Top chrome ------------------------------------------------ */}
+        <Animated.View
+          style={[styles.topBar, { opacity: chrome, paddingTop: insets.top + spacing.sm }]}
+          pointerEvents={chromeVisible ? 'auto' : 'none'}
+        >
+          {/* A gradient rather than a flat bar: icons stay legible over a bright
+              photo without stamping a solid slab across the top of it. */}
+          <Scrim from="top" opacity={0.65} />
+          <GlassButton icon="chevron-down" label="Close" overPhoto onPress={() => void close()} />
 
-        <View style={styles.pills}>
-          {stack && asset && (
-            <View
-              style={styles.stackPill}
-              accessibilityLabel={`Photo ${stack.indexOf(asset.id) + 1} of ${stack.length} in a stack of lookalikes`}
-            >
-              <Ionicons name="layers-outline" size={14} color="#fff" />
-              <Text style={styles.stackPillText}>
-                {stack.indexOf(asset.id) + 1} of {stack.length}
+          <View style={styles.when} pointerEvents="none">
+            {place.length > 0 && (
+              <Text style={styles.whenPlace} numberOfLines={1}>
+                {place}
               </Text>
-            </View>
-          )}
+            )}
+            <Text style={place ? styles.whenTime : styles.whenPlace} numberOfLines={1}>
+              {taken}
+            </Text>
+          </View>
 
-          {/* A photo with a clip in it says so; holding the photo plays it. */}
-          {asset?.type === 'image' && asset.motionPhoto && !isLocalOnly(asset) && (
-            <View style={styles.stackPill} accessibilityLabel="Motion photo. Press and hold the photo to play it.">
-              <Ionicons name="radio-button-on-outline" size={14} color="#fff" />
-              <Text style={styles.stackPillText}>Motion</Text>
-            </View>
-          )}
-        </View>
+          <View style={styles.pills}>
+            {videoControls && asset && <VideoMuteButton key={asset.id} player={videoControls} onActivity={onControlsActivity} />}
+            {stack && asset && (
+              <View
+                style={styles.stackPill}
+                accessible
+                accessibilityLabel={`Photo ${stack.indexOf(asset.id) + 1} of ${stack.length} in a stack of lookalikes`}
+              >
+                <Ionicons name="layers-outline" size={14} color="#fff" />
+                <Text style={styles.stackPillText}>
+                  {stack.indexOf(asset.id) + 1}/{stack.length}
+                </Text>
+              </View>
+            )}
 
-        {assets.length > 1 && (
-          <Text style={styles.counter}>
-            {index + 1} / {assets.length}
-          </Text>
-        )}
-      </Animated.View>
+            {/* A photo with a clip in it says so; holding the photo plays it. */}
+            {asset?.type === 'image' && asset.motionPhoto && !isLocalOnly(asset) && (
+              <View style={styles.stackPill} accessibilityLabel="Motion photo. Press and hold the photo to play it.">
+                <Ionicons name="radio-button-on-outline" size={14} color="#fff" />
+              </View>
+            )}
+          </View>
 
-      {/* ---- A shared album: what was said about the photo, and reacting --- */}
-      {inAlbum && (
-        <Animated.View style={[StyleSheet.absoluteFill, { opacity: bubblesOpacity }]} pointerEvents="none">
-          <PhotoBubbles
-            assetId={asset.id}
-            social={social}
-            self={user?.id}
-            visible={pagesShown && chromeVisible && !zoomed && !infoOpen && !reacting && !socialOpen}
-            bottom={aboveBar + (stack ? STACK_STRIP_HEIGHT + spacing.sm : 0)}
-            hit={bubbleHit}
-          />
         </Animated.View>
-      )}
-      {inAlbum && reacting && (
-        <View style={[styles.tray, { bottom: aboveBar }]}>
-          {REACTIONS.map((emoji) => (
-            <PressableScale
-              key={emoji}
-              scaleTo={0.85}
-              style={[styles.trayItem, social?.reactions.some((r) => r.mine && r.emoji === emoji) && styles.trayItemMine]}
-              onPress={() => void react(emoji)}
-              accessibilityLabel={`React ${emoji}`}
-            >
-              <Text style={styles.trayEmoji}>{emoji}</Text>
-            </PressableScale>
-          ))}
-        </View>
-      )}
 
-      {/* ---- A stack's photos ------------------------------------------ */}
-      {stack && asset && (
+        {/* ---- A shared album: what was said about the photo, and reacting --- */}
+        {inAlbum && (
+          <Animated.View style={[StyleSheet.absoluteFill, { opacity: bubblesOpacity }]} pointerEvents="none">
+            <PhotoBubbles
+              assetId={asset.id}
+              social={social}
+              self={user?.id}
+              visible={pagesShown && chromeVisible && !zoomed && !infoOpen && !reacting && !socialOpen}
+              bottom={aboveBar + (stack ? STACK_STRIP_HEIGHT + spacing.sm : 0)}
+              hit={bubbleHit}
+            />
+          </Animated.View>
+        )}
+        {inAlbum && reacting && (
+          <View style={[styles.tray, { bottom: aboveBar }]}>
+            {REACTIONS.map((emoji) => (
+              <PressableScale
+                key={emoji}
+                scaleTo={0.85}
+                style={[styles.trayItem, social?.reactions.some((r) => r.mine && r.emoji === emoji) && styles.trayItemMine]}
+                onPress={() => void react(emoji)}
+                accessibilityLabel={`React ${emoji}`}
+              >
+                <Text style={styles.trayEmoji}>{emoji}</Text>
+              </PressableScale>
+            ))}
+          </View>
+        )}
+
+        {/* ---- The photos either side ------------------------------------- */}
+        {filmstrip && (
+          <Animated.View
+            style={[styles.filmstrip, { opacity: chrome, bottom: overBar }]}
+            pointerEvents={chromeVisible ? 'auto' : 'none'}
+          >
+            <Reanimated.View entering={FadeIn.duration(220)}>
+              <Filmstrip assets={assets} index={index} auth={auth} width={width} onPick={jumpTo} onPass={onPass} onSettle={onPassed} />
+            </Reanimated.View>
+          </Animated.View>
+        )}
+
+        {/* ---- A stack's photos ------------------------------------------ */}
+        {stack && asset && (
+          <Animated.View
+            style={[
+              styles.stackStrip,
+              { opacity: chrome, maxWidth: width - spacing.md * 2, bottom: aboveBar },
+            ]}
+            pointerEvents={chromeVisible ? 'auto' : 'none'}
+          >
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stackStripRow}>
+              {stack.map((memberId) => {
+                const member = assets[positionOf.get(memberId) ?? -1];
+                if (!member) return null;
+                const current = memberId === asset.id;
+                return (
+                  <PressableScale
+                    key={memberId}
+                    onPress={() => jumpTo(memberId)}
+                    style={[styles.stackThumb, current && styles.stackThumbCurrent]}
+                    accessibilityLabel={current ? 'This photo' : 'Show this photo'}
+                  >
+                    <Image
+                      source={
+                        member.local
+                          ? { uri: member.local.uri }
+                          : mediaSource(auth, `/assets/${member.id}/thumbnail`, member.updatedAt)
+                      }
+                      placeholder={thumbhashSource(member.thumbhash, !!member.local)}
+                      placeholderContentFit="cover"
+                      style={StyleSheet.absoluteFill}
+                      contentFit="cover"
+                      transition={120}
+                      cachePolicy="memory-disk"
+                      recyclingKey={member.id}
+                    />
+                  </PressableScale>
+                );
+              })}
+              <PressableScale
+                onPress={() => void unstack()}
+                style={styles.unstackButton}
+                accessibilityLabel="Unstack: show these photos on their own in Photos"
+              >
+                <Ionicons name="albums-outline" size={16} color="#fff" />
+                <Text style={styles.stackPillText}>Unstack</Text>
+              </PressableScale>
+            </ScrollView>
+          </Animated.View>
+        )}
+
+        {/* ---- Play and pause, in the middle of a video --------------------- */}
+        {videoControls && asset && (
+          <Animated.View
+            style={[StyleSheet.absoluteFill, styles.playCentre, { opacity: chrome }]}
+            pointerEvents={chromeVisible ? 'box-none' : 'none'}
+          >
+            <VideoPlayButton key={asset.id} player={videoControls} onActivity={onControlsActivity} />
+          </Animated.View>
+        )}
+
+        {/* ---- A video's controls, over its bottom ------------------------ */}
+        {videoControls && asset && (
+          <Animated.View
+            style={[styles.videoControls, { opacity: chrome, bottom: overStrip }]}
+            pointerEvents={chromeVisible ? 'box-none' : 'none'}
+          >
+            <VideoControls
+              key={asset.id}
+              player={videoControls}
+              width={Math.min(width - spacing.md * 2, ACTION_BAR_MAX_WIDTH)}
+              onActivity={onControlsActivity}
+              accent={look.accent}
+              storyboard={asset.storyboard ?? null}
+              storyboardSource={storyboardSource}
+            />
+          </Animated.View>
+        )}
+
+        {/* ---- Bottom actions -------------------------------------------- */}
+        {/* Frosted glass like the tab bar, icons alone to stay slim; past five,
+            the rest are under More, in a sheet. */}
         <Animated.View
           style={[
-            styles.stackStrip,
-            { opacity: chrome, maxWidth: width - spacing.md * 2, bottom: aboveBar },
+            styles.bottomBar,
+            { opacity: chrome, bottom: barBottom, maxWidth: width - spacing.md * 2 },
           ]}
           pointerEvents={chromeVisible ? 'auto' : 'none'}
         >
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stackStripRow}>
-            {stack.map((memberId) => {
-              const member = assets[positionOf.get(memberId) ?? -1];
-              if (!member) return null;
-              const current = memberId === asset.id;
-              return (
-                <PressableScale
-                  key={memberId}
-                  onPress={() => jumpTo(memberId)}
-                  style={[styles.stackThumb, current && styles.stackThumbCurrent]}
-                  accessibilityLabel={current ? 'This photo' : 'Show this photo'}
-                >
-                  <Image
-                    source={
-                      member.local
-                        ? { uri: member.local.uri }
-                        : mediaSource(auth, `/assets/${member.id}/thumbnail`, member.updatedAt)
-                    }
-                    placeholder={thumbhashSource(member.thumbhash, !!member.local)}
-                    placeholderContentFit="cover"
-                    style={StyleSheet.absoluteFill}
-                    contentFit="cover"
-                    transition={120}
-                    cachePolicy="memory-disk"
-                    recyclingKey={member.id}
-                  />
-                </PressableScale>
-              );
-            })}
-            <PressableScale
-              onPress={() => void unstack()}
-              style={styles.unstackButton}
-              accessibilityLabel="Unstack: show these photos on their own in Photos"
-            >
-              <Ionicons name="albums-outline" size={16} color="#fff" />
-              <Text style={styles.stackPillText}>Unstack</Text>
-            </PressableScale>
-          </ScrollView>
+          <Glass radius={ACTION_BAR_HEIGHT / 2} overPhoto />
+          {actions.bar.map(({ key, ...action }) => (
+            <Action key={key} {...action} palette={palette} accent={look.accent} onAccent={look.onAccent} />
+          ))}
+          {actions.more.length > 0 && (
+            <Action
+              icon="ellipsis-horizontal"
+              label="More"
+              onPress={() => setMoreOpen(true)}
+              palette={palette}
+              accent={look.accent}
+              onAccent={look.onAccent}
+            />
+          )}
         </Animated.View>
+      </Reanimated.View>
+      {albumPick && (
+        <AlbumPicker
+          assetIds={albumPick}
+          onClose={() => setAlbumPick(null)}
+          onAdded={(name) => {
+            setAlbumPick(null);
+            showToast(`Added to ${name}`, { tone: 'success' });
+          }}
+        />
       )}
-
-      {/* ---- A video's controls, over its bottom ------------------------ */}
-      {videoControls && asset && (
-        <Animated.View
-          style={[styles.videoControls, { opacity: chrome, bottom: barBottom + ACTION_BAR_HEIGHT + spacing.sm }]}
-          pointerEvents={chromeVisible ? 'box-none' : 'none'}
-        >
-          <VideoControls
-            key={asset.id}
-            player={videoControls}
-            width={Math.min(width - spacing.md * 2, ACTION_BAR_MAX_WIDTH)}
-            onActivity={onControlsActivity}
-            accent={look.accent}
-            storyboard={asset.storyboard ?? null}
-            storyboardSource={storyboardSource}
-          />
-        </Animated.View>
-      )}
-
-      {/* ---- Bottom actions -------------------------------------------- */}
-      {/* Frosted glass like the tab bar, every action labelled; past five,
-          the rest are under More, in a sheet. */}
-      <Animated.View
-        style={[
-          styles.bottomBar,
-          { opacity: chrome, bottom: barBottom, width: Math.min(width - spacing.md * 2, ACTION_BAR_MAX_WIDTH) },
-        ]}
-        pointerEvents={chromeVisible ? 'auto' : 'none'}
-      >
-        {Platform.OS === 'ios' ? (
-          <BlurView style={StyleSheet.absoluteFill} intensity={40} tint="dark" />
-        ) : (
-          // Android's blur is still experimental: a deeper tint and a light top edge instead.
-          <View style={[StyleSheet.absoluteFill, styles.barSheen]} />
-        )}
-        <View style={[StyleSheet.absoluteFill, styles.barTint]} />
-        {actions.bar.map(({ key, ...action }) => (
-          <Action key={key} {...action} palette={palette} accent={look.accent} onAccent={look.onAccent} />
-        ))}
-        {actions.more.length > 0 && (
-          <Action
-            icon="ellipsis-horizontal"
-            label="More"
-            onPress={() => setMoreOpen(true)}
-            palette={palette}
-            accent={look.accent}
-            onAccent={look.onAccent}
-          />
-        )}
-      </Animated.View>
       {moreOpen && (
         <MenuSheet
           items={actions.more.map(
@@ -1432,42 +1685,53 @@ export default function PhotoScreen() {
       <Reanimated.View style={[styles.scrim, scrimStyle]} pointerEvents={infoOpen ? 'auto' : 'none'}>
         <Pressable style={StyleSheet.absoluteFill} onPress={closeInfo} accessibilityLabel="Close info" />
       </Reanimated.View>
-      <Reanimated.View
-        style={[styles.sheet, { paddingBottom: insets.bottom + spacing.lg }, sheetStyle]}
-        onLayout={(event) => {
-          infoHeight.value = event.nativeEvent.layout.height;
-        }}
-        pointerEvents={infoOpen ? 'auto' : 'none'}
-      >
-        {/* The top of the panel is its handle: drag it down to put it away. */}
-        <GestureDetector gesture={sheetDrag}>
-          <View style={styles.grabArea} collapsable={false}>
-            <View style={styles.grabber} />
-          </View>
-        </GestureDetector>
-        <InfoContent asset={asset} palette={palette} />
-      </Reanimated.View>
+      {restMounted && (
+        <Reanimated.View
+          style={[styles.sheet, { bottom: Math.max(insets.bottom, SHEET_INSET) }, sheetStyle]}
+          onLayout={(event) => {
+            infoHeight.value = event.nativeEvent.layout.height;
+          }}
+          pointerEvents={infoOpen ? 'auto' : 'none'}
+        >
+          <Glass radius={SHEET_RADIUS} deep />
+          {/* The top of the panel is its handle: drag it down to put it away. */}
+          <GestureDetector gesture={sheetDrag}>
+            <View style={styles.grabArea} collapsable={false}>
+              <View style={styles.grabber} />
+            </View>
+          </GestureDetector>
+          <PhotoInfo asset={asset} shared={inAlbum} social={social} onComment={openComments} />
+        </Reanimated.View>
+      )}
 
       {socialOpen && sharedAlbum && asset && !isLocalOnly(asset) && (
         <PhotoSocialSheet
           albumId={sharedAlbum.id}
           albumOwnerId={sharedAlbum.ownerId}
-          assetId={asset.id}
+          asset={asset}
+          loaded={social}
+          write={writing}
           onClose={() => setSocialOpen(false)}
           onChanged={(next) => setSocials((current) => ({ ...current, [asset.id]: next }))}
         />
       )}
 
       {/* Closing: every touch goes through to the grid underneath. */}
-      {closingNow && <Pressable style={StyleSheet.absoluteFill} onPress={tapWhileClosing} />}
+      <ClosingTouches start={takeTouches} onPress={tapWhileClosing} />
     </Reanimated.View>
   );
 }
 
+/** The strip flying past, a new photo shows at most this often. */
+const PASSING_MS = 60;
 /** Room left black between two photos while swiping. */
 const PAGE_GAP = 20;
 /** The action bar along the bottom: as tall as the tab bar's, and no wider than this on a tablet. */
-const ACTION_BAR_HEIGHT = 60;
+const ACTION_BAR_HEIGHT = 46;
+const ACTION_WIDTH = 58;
+/** The info panel floats this far in from the edges. */
+const SHEET_INSET = 8;
+const SHEET_RADIUS = 36;
 const ACTION_BAR_MAX_WIDTH = 520;
 /** The strip of a stack's photos, over the bar. */
 const STACK_STRIP_HEIGHT = 52;
@@ -1509,6 +1773,7 @@ const ViewerPage = memo(function ViewerPage({
   info,
   onDrawn,
   onPlayer,
+  onPageDrawn,
 }: {
   item: Asset;
   active: boolean;
@@ -1524,7 +1789,14 @@ const ViewerPage = memo(function ViewerPage({
   info: InfoHandlers | undefined;
   /** This page's photo has loaded (only the current page is told). */
   onDrawn: (() => void) | undefined;
+  /** Any page is: its photo has loaded, or it has gone. */
+  onPageDrawn: (assetId: string, drawn: boolean) => void;
 }) {
+  const loaded = useCallback(() => {
+    onPageDrawn(item.id, true);
+    onDrawn?.();
+  }, [onPageDrawn, onDrawn, item.id]);
+  useEffect(() => () => onPageDrawn(item.id, false), [onPageDrawn, item.id]);
   // The phone's own file when it has one: full quality, no download.
   const onPhone = !!item.local;
   const aspect = aspectOf(item.id, item.width, item.height);
@@ -1551,7 +1823,7 @@ const ViewerPage = memo(function ViewerPage({
           height={height}
           aspect={aspect}
           onTap={onTap}
-          onReady={onDrawn}
+          onReady={loaded}
           onPlayer={onPlayer}
           dismiss={dismiss}
           info={info}
@@ -1573,7 +1845,7 @@ const ViewerPage = memo(function ViewerPage({
           onTap={onTap}
           onZoomedChange={onZoomedChange}
           onError={item.local ? undefined : retryMediaAuth}
-          onLoad={onDrawn}
+          onLoad={loaded}
           dismiss={dismiss}
           info={info}
           onHold={motion.onHold}
@@ -1586,70 +1858,6 @@ const ViewerPage = memo(function ViewerPage({
 });
 
 /** What the info panel says about a photo. Memoised: it changes only with the photo. */
-const InfoContent = memo(function InfoContent({
-  asset,
-  palette,
-}: {
-  asset: Asset;
-  palette: ReturnType<typeof useSession>['palette'];
-}) {
-  const styles = stylesFor(palette);
-  const wallClock = captureWallClock(asset.takenAt, asset.takenAtOffset);
-  return (
-    <ScrollView contentContainerStyle={styles.sheetContent}>
-      <Text style={styles.sheetTitle} numberOfLines={1}>
-        {asset.originalFilename}
-      </Text>
-
-      <Text style={styles.sheetDate}>
-        {wallClock.toLocaleDateString(undefined, {
-          weekday: 'long',
-          day: 'numeric',
-          month: 'long',
-          year: 'numeric',
-          timeZone: 'UTC',
-        })}
-      </Text>
-
-      {(asset.exif?.fNumber || asset.exif?.iso || asset.exif?.focalLength) && (
-        <View style={styles.chips}>
-          {asset.exif.fNumber ? <Text style={styles.chip}>ƒ/{asset.exif.fNumber}</Text> : null}
-          {asset.exif.exposureTime ? <Text style={styles.chip}>{asset.exif.exposureTime}s</Text> : null}
-          {asset.exif.iso ? <Text style={styles.chip}>ISO {asset.exif.iso}</Text> : null}
-          {asset.exif.focalLength ? <Text style={styles.chip}>{Math.round(asset.exif.focalLength)}mm</Text> : null}
-        </View>
-      )}
-
-      <View style={styles.divider} />
-
-      {asset.exif?.make && (
-        <Detail
-          icon="camera-outline"
-          primary={`${asset.exif.make} ${asset.exif.model ?? ''}`.trim()}
-          secondary={asset.exif.lens ?? undefined}
-          palette={palette}
-        />
-      )}
-
-      <Detail
-        icon="document-outline"
-        primary={formatBytes(asset.fileSize)}
-        secondary={asset.width && asset.height ? `${asset.width} × ${asset.height}` : undefined}
-        palette={palette}
-      />
-
-      {asset.exif?.latitude != null && asset.exif?.longitude != null && (
-        <Detail
-          icon="location-outline"
-          primary={[asset.exif.city, asset.exif.country].filter(Boolean).join(', ') || 'Location'}
-          secondary={`${asset.exif.latitude.toFixed(4)}, ${asset.exif.longitude.toFixed(4)}`}
-          palette={palette}
-        />
-      )}
-    </ScrollView>
-  );
-});
-
 function Action({
   icon,
   label,
@@ -1669,6 +1877,14 @@ function Action({
 }) {
   const styles = stylesFor(palette);
   const color = active ? accent : '#fff';
+  // Just switched on (a favourite, say), the icon pops.
+  const pop = useSharedValue(1);
+  const wasActive = useRef(active);
+  useEffect(() => {
+    if (active && !wasActive.current) pop.value = withSequence(withTiming(1.35, { duration: 130 }), withTiming(1, springy));
+    wasActive.current = active;
+  }, [active, pop]);
+  const popStyle = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
   return (
     <PressableScale
       style={styles.action}
@@ -1677,41 +1893,15 @@ function Action({
       accessibilityRole="button"
       accessibilityLabel={label}
     >
-      <View style={styles.actionIcon}>
+      <Reanimated.View style={[styles.actionIcon, popStyle]}>
         {emoji ? <Text style={styles.actionEmoji}>{emoji}</Text> : <Ionicons name={icon} size={22} color={color} />}
         {!!badge && (
           <View style={[styles.actionBadge, { backgroundColor: accent }]}>
             <Text style={[styles.actionBadgeText, { color: onAccent }]}>{badge > 99 ? '99+' : badge}</Text>
           </View>
         )}
-      </View>
-      <Text style={[styles.actionLabel, active && { color }]} numberOfLines={1}>
-        {label}
-      </Text>
+      </Reanimated.View>
     </PressableScale>
-  );
-}
-
-function Detail({
-  icon,
-  primary,
-  secondary,
-  palette,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  primary: string;
-  secondary?: string;
-  palette: ReturnType<typeof useSession>['palette'];
-}) {
-  const styles = stylesFor(palette);
-  return (
-    <View style={styles.detail}>
-      <Ionicons name={icon} size={19} color={palette.textTertiary} />
-      <View style={styles.detailText}>
-        <Text style={styles.detailPrimary}>{primary}</Text>
-        {secondary && <Text style={styles.detailSecondary}>{secondary}</Text>}
-      </View>
-    </View>
   );
 }
 
@@ -1745,30 +1935,34 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       right: 0,
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: spacing.sm,
-      paddingBottom: spacing.lg,
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingBottom: spacing.xl,
     },
-    iconButton: { padding: spacing.xs },
+    when: { flex: 1, alignItems: 'center', gap: 1 },
+    whenPlace: { fontSize: fontSize.md, fontWeight: '600', letterSpacing: -0.2, color: '#fff' },
+    whenTime: { fontSize: fontSize.xs + 1, color: 'rgba(255,255,255,0.75)' },
     stackPill: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      height: 30,
-      paddingHorizontal: spacing.md,
+      gap: 5,
+      height: 32,
+      paddingHorizontal: 10,
       borderRadius: radius.full,
-      backgroundColor: 'rgba(22,22,26,0.7)',
+      backgroundColor: 'rgba(30,23,50,0.8)',
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: 'rgba(255,255,255,0.14)',
     },
     stackPillText: { color: '#fff', fontSize: fontSize.xs, fontWeight: '600' },
-    pills: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    // As wide as the button across from it at least, so the date between them is in the middle.
+    pills: { minWidth: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 },
+    filmstrip: { position: 'absolute', left: 0, right: 0, height: FILMSTRIP_HEIGHT },
     stackStrip: {
       position: 'absolute',
       alignSelf: 'center',
       padding: 4,
       borderRadius: radius.lg,
-      backgroundColor: 'rgba(22,22,26,0.78)',
+      backgroundColor: 'rgba(30,23,50,0.85)',
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: 'rgba(255,255,255,0.14)',
     },
@@ -1791,12 +1985,6 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       paddingHorizontal: spacing.sm,
       marginLeft: 2,
     },
-    counter: {
-      color: 'rgba(255,255,255,0.9)',
-      fontSize: fontSize.sm,
-      fontVariant: ['tabular-nums'],
-      paddingRight: spacing.md,
-    },
 
     // Frosted glass, as the tab bar is, with every action labelled. Over a
     // photo on black whatever the theme, so dark glass and white text.
@@ -1809,31 +1997,18 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       paddingHorizontal: spacing.xs,
       borderRadius: ACTION_BAR_HEIGHT / 2,
       overflow: 'hidden',
-      borderWidth: StyleSheet.hairlineWidth * 2,
-      borderColor: 'rgba(255,255,255,0.14)',
-      elevation: 12,
     },
+    playCentre: { alignItems: 'center', justifyContent: 'center' },
     videoControls: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
-    barTint: { backgroundColor: Platform.OS === 'ios' ? 'rgba(20,20,24,0.5)' : 'rgba(24,24,30,0.88)' },
-    barSheen: {
-      borderTopWidth: 1,
-      borderTopColor: 'rgba(255,255,255,0.10)',
-      borderRadius: ACTION_BAR_HEIGHT / 2,
-    },
     action: {
-      flex: 1,
+      width: ACTION_WIDTH,
+      flexShrink: 1,
       height: ACTION_BAR_HEIGHT,
       alignItems: 'center',
       justifyContent: 'center',
       gap: 3,
     },
     actionIcon: { width: 32, height: 24, alignItems: 'center', justifyContent: 'center' },
-    actionLabel: {
-      fontSize: 10,
-      fontWeight: '600',
-      letterSpacing: 0.2,
-      color: 'rgba(255,255,255,0.88)',
-    },
     actionEmoji: { fontSize: 19 },
     actionBadge: {
       position: 'absolute',
@@ -1857,7 +2032,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       gap: 2,
       padding: 4,
       borderRadius: radius.full,
-      backgroundColor: 'rgba(22,22,26,0.92)',
+      backgroundColor: 'rgba(30,23,50,0.94)',
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: 'rgba(255,255,255,0.18)',
     },
@@ -1868,39 +2043,19 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
     scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
     sheet: {
       position: 'absolute',
-      left: 0,
-      right: 0,
-      bottom: 0,
+      left: SHEET_INSET,
+      right: SHEET_INSET,
       maxHeight: '62%',
-      backgroundColor: p.surfaceRaised,
-      borderTopLeftRadius: radius.xl,
-      borderTopRightRadius: radius.xl,
+      borderRadius: SHEET_RADIUS,
+      overflow: 'hidden',
     },
     grabArea: { paddingTop: spacing.sm, paddingBottom: spacing.xs, alignItems: 'center' },
     grabber: {
       alignSelf: 'center',
       width: 36,
-      height: 4,
+      height: 5,
       marginTop: spacing.sm,
       borderRadius: radius.full,
-      backgroundColor: p.borderDefault,
+      backgroundColor: p.grabber,
     },
-    sheetContent: { padding: spacing.lg, gap: spacing.md },
-    sheetTitle: { fontSize: fontSize.lg, fontWeight: '600', color: p.textPrimary },
-    sheetDate: { fontSize: fontSize.sm, color: p.textSecondary, marginTop: -spacing.sm },
-    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-    chip: {
-      paddingHorizontal: spacing.md,
-      paddingVertical: 5,
-      borderRadius: radius.full,
-      backgroundColor: p.surfaceOverlay,
-      color: p.textSecondary,
-      fontSize: fontSize.xs,
-      overflow: 'hidden',
-    },
-    divider: { height: 1, backgroundColor: p.borderSubtle },
-    detail: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-    detailText: { flex: 1 },
-    detailPrimary: { fontSize: fontSize.sm, color: p.textPrimary },
-    detailSecondary: { fontSize: fontSize.xs, color: p.textTertiary, marginTop: 1 },
   });

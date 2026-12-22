@@ -419,6 +419,34 @@ export interface SearchHit {
   score: number;
 }
 
+/** Something a search took from the words typed, shown so it can be taken back. */
+export interface SearchFilter {
+  kind: 'person' | 'group' | 'place' | 'date' | 'video';
+  /** How it was understood: "Sam Smith", "Summer 2025", "Without Anna". */
+  label: string;
+  /** The words it came from, as typed. Sent back as `literal` to undo it. */
+  source: string;
+  /** A person's avatar, when it is one person and they have one. */
+  coverFaceId: string | null;
+}
+
+/** What POST /search/combined answers: "Sam at the beach last summer". */
+export interface CombinedSearch {
+  filters: SearchFilter[];
+  /** What was left to look for in the photos; empty when the filters said it all. */
+  text: string;
+  /**
+   * Nothing (or nothing yet) matched `text`, so these are all the photos the
+   * filters fit.
+   */
+  textIgnored: boolean;
+  assets: Asset[];
+  /** Best match first, or newest first. */
+  order: 'relevance' | 'date';
+  /** There are more than were sent. */
+  hasMore: boolean;
+}
+
 export interface ExternalLibrary {
   id: string;
   name: string;

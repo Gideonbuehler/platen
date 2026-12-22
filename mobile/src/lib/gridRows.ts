@@ -1,6 +1,7 @@
 /**
- * Lays a photo grid out as fixed-height rows, so the list can be virtualised
+ * Lays a photo grid out as rows of known height, so the list can be virtualised
  * row by row and every row's position is known without measuring.
+ * Every photo is the same square.
  *
  * Kept free of React Native imports so it can be unit-tested.
  */
@@ -9,11 +10,51 @@ export interface GridAsset {
   id: string;
   takenAt: string;
   takenAtOffset: string | null;
+  exif?: { city?: string | null; state?: string | null; country?: string | null } | null;
 }
 
 export type GridRow<T> =
-  | { kind: 'header'; key: string; label: string }
-  | { kind: 'photos'; key: string; label: string; assets: T[] };
+  | { kind: 'header'; key: string; label: string; place: string }
+  | {
+      kind: 'photos';
+      key: string;
+      label: string;
+      place: string;
+      assets: T[];
+    };
+
+/** Where most of these photos were taken: the city, or failing that the wider place. */
+export function placeOf(assets: readonly GridAsset[]): string {
+  const counts = new Map<string, number>();
+  let best = '';
+  for (const { exif } of assets) {
+    const place = exif?.city || exif?.state || exif?.country;
+    if (!place) continue;
+    const count = (counts.get(place) ?? 0) + 1;
+    counts.set(place, count);
+    if (count > (counts.get(best) ?? 0)) best = place;
+  }
+  return best;
+}
+
+/** The camera's wall clock when it was taken, in the date's UTC fields. */
+function wallClock(takenAt: string, offset: string | null): Date {
+  const instant = new Date(takenAt);
+  const match = offset ? /^([+-])(\d{2}):?(\d{2})$/.exec(offset) : null;
+  if (!match) return instant;
+  const sign = match[1] === '-' ? -1 : 1;
+  return new Date(instant.getTime() + sign * (Number(match[2]) * 60 + Number(match[3])) * 60_000);
+}
+
+/** "Jun", or "Jun 2024" in another year: the scrollbar's handle. */
+export function monthLabel(takenAt: string, offset: string | null, today = new Date()): string {
+  const date = wallClock(takenAt, offset);
+  return date.toLocaleDateString(undefined, {
+    month: 'short',
+    year: date.getUTCFullYear() === today.getFullYear() ? undefined : 'numeric',
+    timeZone: 'UTC',
+  });
+}
 
 /**
  * The camera's wall-clock date, matching what the web client shows.
@@ -24,17 +65,7 @@ export type GridRow<T> =
  * timezone.
  */
 export function dayLabel(takenAt: string, offset: string | null, today = new Date()): string {
-  const instant = new Date(takenAt);
-  let date = instant;
-
-  if (offset) {
-    const match = /^([+-])(\d{2}):?(\d{2})$/.exec(offset);
-    if (match) {
-      const sign = match[1] === '-' ? -1 : 1;
-      const minutes = sign * (Number(match[2]) * 60 + Number(match[3]));
-      date = new Date(instant.getTime() + minutes * 60_000);
-    }
-  }
+  const date = wallClock(takenAt, offset);
 
   const isToday =
     date.getUTCFullYear() === today.getFullYear() &&
@@ -58,14 +89,14 @@ export function buildRows<T extends GridAsset>(
   today = new Date(),
 ): GridRow<T>[] {
   const rows: GridRow<T>[] = [];
-  const pushRows = (label: string, items: T[], keyPrefix: string) => {
+  const pushRows = (label: string, place: string, items: T[], keyPrefix: string) => {
     for (let i = 0; i < items.length; i += columns) {
-      rows.push({ kind: 'photos', key: `${keyPrefix}:${i}`, label, assets: items.slice(i, i + columns) });
+      rows.push({ kind: 'photos', key: `${keyPrefix}:${i}`, label, place, assets: items.slice(i, i + columns) });
     }
   };
 
   if (!groupByDate) {
-    pushRows('', assets, 'all');
+    pushRows('', '', assets, 'all');
     return rows;
   }
 
@@ -73,8 +104,9 @@ export function buildRows<T extends GridAsset>(
   let day: T[] = [];
   const flush = () => {
     if (label === null || day.length === 0) return;
-    rows.push({ kind: 'header', key: `h:${label}:${rows.length}`, label });
-    pushRows(label, day, `${label}:${rows.length}`);
+    const place = placeOf(day);
+    rows.push({ kind: 'header', key: `h:${label}:${rows.length}`, label, place });
+    pushRows(label, place, day, `${label}:${rows.length}`);
   };
   for (const asset of assets) {
     const next = dayLabel(asset.takenAt, asset.takenAtOffset, today);
@@ -122,6 +154,22 @@ export interface DayCount {
   /** YYYY-MM-DD. */
   date: string;
   count: number;
+}
+
+/**
+ * The days (newest first) still to load, past the photos already here. Those
+ * are laid out exactly; only what comes after them has to be guessed at.
+ */
+export function daysToCome(days: DayCount[], loaded: readonly GridAsset[]): DayCount[] {
+  const key = (asset: GridAsset) => wallClock(asset.takenAt, asset.takenAtOffset).toISOString().slice(0, 10);
+  const last = loaded[loaded.length - 1];
+  if (!last) return days;
+  const reached = key(last);
+  let there = 0;
+  while (there < loaded.length && key(loaded[loaded.length - 1 - there]!) === reached) there++;
+  return days
+    .filter((day) => day.date <= reached)
+    .map((day) => (day.date === reached ? { ...day, count: Math.max(0, day.count - there) } : day));
 }
 
 /**

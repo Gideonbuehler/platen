@@ -1,6 +1,16 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
-import { buildRows, dayLabel, rowAt, rowOffsets, expectedDayAt, expectedHeight } from './gridRows';
+import {
+  buildRows,
+  dayLabel,
+  daysToCome,
+  expectedDayAt,
+  expectedHeight,
+  monthLabel,
+  placeOf,
+  rowAt,
+  rowOffsets,
+} from './gridRows';
 
 const today = new Date(2026, 10, 28, 12, 0, 0);
 const at = (iso: string, id: string) => ({ id, takenAt: iso, takenAtOffset: null });
@@ -31,7 +41,7 @@ describe('grid rows', () => {
 
   it('knows where every row is and which row is at an offset', () => {
     const rows = buildRows(['a', 'b', 'c', 'd', 'e'].map((id) => at('2026-06-04T12:00:00.000Z', id)), 2, true, today);
-    const { offsets, total } = rowOffsets(rows, 44, 100, );
+    const { offsets, total } = rowOffsets(rows, 44, 100);
     assert.deepEqual(offsets, [0, 44, 144, 244]);
     assert.equal(total, 344);
     assert.equal(rowAt(offsets, 0), 0);
@@ -44,6 +54,24 @@ describe('grid rows', () => {
 
   it('calls today Today', () => {
     assert.equal(dayLabel(new Date(Date.UTC(2026, 10, 28, 12)).toISOString(), null, today), 'Today');
+  });
+});
+
+describe('what a day is called', () => {
+  const day = '2026-06-04T12:00:00.000Z';
+
+  it('names the place most of a day was taken in', () => {
+    const from = (city: string | null, country: string | null = null) => ({ ...at(day, 'x'), exif: { city, country } });
+    assert.equal(placeOf([from('Porto'), from('Lisbon'), from('Lisbon')]), 'Lisbon');
+    assert.equal(placeOf([from(null, 'Portugal'), at(day, 'y')]), 'Portugal');
+    assert.equal(placeOf([at(day, 'z')]), '');
+  });
+
+  it('names months, with the year when it is another one', () => {
+    assert.ok(!monthLabel('2026-06-04T12:00:00.000Z', null, today).includes('2026'));
+    assert.ok(monthLabel('2024-06-04T12:00:00.000Z', null, today).includes('2024'));
+    // 23:30 UTC on 31 May is already June where it was taken.
+    assert.equal(monthLabel('2026-05-31T23:30:00.000Z', '+02:00', today), monthLabel('2026-06-10T12:00:00.000Z', null, today));
   });
 });
 
@@ -64,5 +92,14 @@ describe('the whole timeline, before it has loaded', () => {
     assert.equal(expectedDayAt(days, 4, 40, 100, 239), '2024-06-02');
     assert.equal(expectedDayAt(days, 4, 40, 100, 240), '2024-06-01');
     assert.equal(expectedDayAt(days, 4, 40, 100, 380), null);
+  });
+
+  it('counts only what is still to load past the photos already here', () => {
+    const loaded = [at('2024-06-02T12:00:00.000Z', 'a'), at('2024-06-01T12:00:00.000Z', 'b')];
+    assert.deepEqual(daysToCome(days, loaded), [
+      { date: '2024-06-01', count: 2 },
+      { date: '2024-05-30', count: 0 },
+    ]);
+    assert.deepEqual(daysToCome(days, []), days);
   });
 });

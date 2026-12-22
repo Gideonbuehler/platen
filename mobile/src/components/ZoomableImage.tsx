@@ -15,6 +15,9 @@ import { useViewerSwipe, type DismissHandlers, type InfoHandlers } from './viewe
 import { PhotoBlur } from './PhotoBlur';
 import { HOLD_MS, useHoldGesture } from './holdGesture';
 
+/** Further than this is not a tap. */
+const TAP_SLOP = 10;
+
 export { INFO_SPRING, type CloseLaunch, type DismissHandlers, type InfoHandlers } from './viewerSwipe';
 
 /**
@@ -148,6 +151,7 @@ export function ZoomableImage({
 
   const doubleTap = Gesture.Tap()
     .numberOfTaps(2)
+    .maxDistance(TAP_SLOP)
     .onEnd((event, success) => {
       if (!success) return;
       if (scale.value > 1.02) {
@@ -167,6 +171,9 @@ export function ZoomableImage({
   // A press long enough to be a hold is not also a tap when it lifts.
   const singleTap = Gesture.Tap()
     .maxDuration(onHold ? HOLD_MS : 500)
+    // Without this a quick swipe down was a tap as well, and brought the
+    // controls back over the grid as the photo closed.
+    .maxDistance(TAP_SLOP)
     .onEnd((event, success) => {
       if (success) runOnJS(onTap)(event.x, event.y);
     });

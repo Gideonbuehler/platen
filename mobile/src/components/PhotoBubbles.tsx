@@ -159,7 +159,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth * 2,
     borderColor: 'rgba(255,255,255,0.14)',
   },
-  tint: { backgroundColor: Platform.OS === 'ios' ? 'rgba(20,20,24,0.42)' : 'rgba(24,24,30,0.82)' },
+  tint: { backgroundColor: Platform.OS === 'ios' ? 'rgba(74,54,158,0.42)' : 'rgba(58,42,122,0.86)' },
   sheen: { borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.10)', borderRadius: 23 },
   words: { flexShrink: 1 },
   name: { fontSize: 12, lineHeight: 15, fontWeight: '600', color: 'rgba(255,255,255,0.8)' },

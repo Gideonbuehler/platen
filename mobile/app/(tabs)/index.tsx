@@ -14,7 +14,11 @@ import type { Stack } from '../../src/lib/stackPlan';
 import { warmThumbnails } from '../../src/lib/thumbnailCache';
 import { fontSize, radius, spacing } from '../../src/lib/theme';
 import type { Asset } from '../../src/types';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AccountButton } from '../../src/components/AccountButton';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
+import { TabPage } from '../../src/components/TabPage';
+import { ScreenTitle } from '../../src/components/ScreenTitle';
 import { PressableScale } from '../../src/components/PressableScale';
 
 /**
@@ -28,6 +32,7 @@ const BACKGROUND_FLUSH = 3000;
 
 export default function TimelineScreen() {
   const tabBarSpace = useTabBarSpace();
+  const insets = useSafeAreaInsets();
   const { palette, user, serverUrl } = useSession();
   const styles = useMemo(() => makeStyles(palette), [palette]);
   // A saved timeline belongs to one account on one server.
@@ -251,44 +256,50 @@ export default function TimelineScreen() {
   const [filter, setFilter] = useState<PhotoFilter>('all');
   const shown = useMemo(() => applyPhotoFilter(assets, filter), [assets, filter]);
   const filterInfo = PHOTO_FILTERS.find((item) => item.key === filter)!;
-  const chips = useMemo(
+  // Everything above the photos scrolls away with them.
+  const header = useMemo(
     () => (
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.chips}
-        accessibilityRole="tablist"
-      >
-        {PHOTO_FILTERS.map((item) => {
-          const active = item.key === filter;
-          return (
-            <PressableScale
-              key={item.key}
-              style={[styles.chip, active && styles.chipActive]}
-              onPress={() => setFilter(item.key)}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-            >
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>{item.label}</Text>
-            </PressableScale>
-          );
-        })}
-      </ScrollView>
+      <>
+        <ScreenTitle title="Photos">
+          <AccountButton />
+        </ScreenTitle>
+        {!online && (
+          <Text style={styles.notice}>
+            Can’t reach your server. Showing the photos on this phone, and the ones seen before.
+          </Text>
+        )}
+        {error && <Text style={styles.error}>{error}</Text>}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chips}
+          accessibilityRole="tablist"
+        >
+          {PHOTO_FILTERS.map((item) => {
+            const active = item.key === filter;
+            return (
+              <PressableScale
+                key={item.key}
+                style={[styles.chip, active && styles.chipActive]}
+                onPress={() => setFilter(item.key)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+              >
+                <Text style={[styles.chipText, active && styles.chipTextActive]}>{item.label}</Text>
+              </PressableScale>
+            );
+          })}
+        </ScrollView>
+      </>
     ),
-    [filter, styles],
+    [filter, styles, online, error],
   );
 
   return (
-    <View style={styles.root}>
-      {!online && (
-        <Text style={styles.notice}>
-          Can’t reach your server. Showing the photos on this phone, and the ones seen before.
-        </Text>
-      )}
-      {error && <Text style={styles.error}>{error}</Text>}
-
+    <TabPage index={0}>
       <PhotoGrid
         bottomSpace={tabBarSpace}
+        topSpace={insets.top}
         preferPhoneFiles={!online}
         assets={shown}
         // Only for the whole timeline while it fills; a filter shows part of it.
@@ -299,7 +310,7 @@ export default function TimelineScreen() {
         onRefresh={onRefresh}
         onEndReached={onEndReached}
         loadingMore={loadingMore}
-        header={chips}
+        header={header}
         empty={
           filter === 'all' ? (
             <View style={styles.empty}>
@@ -316,26 +327,26 @@ export default function TimelineScreen() {
           )
         }
       />
-    </View>
+    </TabPage>
   );
 }
 
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
-    root: { flex: 1, backgroundColor: p.surfaceBase },
     empty: { alignItems: 'center', padding: spacing.xxl, gap: spacing.sm },
-    chips: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: spacing.sm },
+    chips: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, gap: spacing.sm },
     chip: {
-      paddingHorizontal: spacing.md,
-      paddingVertical: 6,
+      paddingHorizontal: spacing.lg,
+      height: 38,
+      justifyContent: 'center',
       borderRadius: radius.full,
-      backgroundColor: p.surfaceRaised,
+      backgroundColor: p.chip,
       borderWidth: 1,
       borderColor: p.borderSubtle,
     },
-    chipActive: { backgroundColor: p.accent, borderColor: p.accent },
+    chipActive: { backgroundColor: p.selected, borderColor: p.glassEdge },
     chipText: { fontSize: fontSize.sm, color: p.textSecondary, fontWeight: '500' },
-    chipTextActive: { color: '#fff' },
+    chipTextActive: { color: p.textPrimary },
     emptyTitle: { fontSize: fontSize.lg, fontWeight: '600', color: p.textPrimary },
     emptyBody: {
       fontSize: fontSize.sm,
@@ -344,18 +355,21 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       lineHeight: 20,
     },
     notice: {
-      margin: spacing.md,
-      marginBottom: 0,
+      marginHorizontal: spacing.lg,
+      marginBottom: spacing.md,
       padding: spacing.md,
-      borderRadius: 10,
-      backgroundColor: p.surfaceRaised,
+      borderRadius: radius.lg,
+      overflow: 'hidden',
+      backgroundColor: p.chip,
       color: p.textSecondary,
       fontSize: fontSize.sm,
     },
     error: {
-      margin: spacing.md,
+      marginHorizontal: spacing.lg,
+      marginBottom: spacing.md,
       padding: spacing.md,
-      borderRadius: 10,
+      borderRadius: radius.lg,
+      overflow: 'hidden',
       backgroundColor: p.dangerMuted,
       color: p.danger,
       fontSize: fontSize.sm,

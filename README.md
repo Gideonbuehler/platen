@@ -43,6 +43,13 @@ platen/
   your own photos, never ones a collaborator added to the album.
 - **Natural-language search** — CLIP embeddings in pgvector, so "beach at
   sunset" finds the photo without you ever having tagged it. Optional.
+- **Search that combines things** — "Sam at the beach in Spain last summer" is a
+  person, a description, a place and a date at once. Works with groups, "Sam and
+  Anna", "without Anna", "since 2020", "two years ago" and "videos of…". Each
+  part it understood shows as a label you can tap to take back.
+- **Place names** — the city and country a photo was taken in, worked out on your
+  server from a list that comes with it. Your photos' locations are never sent
+  anywhere to look them up.
 - **People** — faces are detected, grouped, and named. Off by default; turn on
   with `ENABLE_FACES=true`. Optional.
 - **Multi-user** — each person's library is private to them; an admin manages
@@ -680,6 +687,10 @@ app's logo shows the generated `web/public/favicon.svg`, so it follows along.
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+Place names come from [GeoNames](https://www.geonames.org/), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); see
+[server/places](server/places/README.md).
 
 ## Releases
 

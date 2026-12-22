@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { ImageSource } from 'expo-image';
 import { Easing } from 'react-native-reanimated';
+import { easeSpringSoft } from './motion';
 
 /**
  * Opening a photo from the grid, and closing it again, as one movement: the
@@ -18,11 +19,11 @@ import { Easing } from 'react-native-reanimated';
  * the viewer what it needs to open a photo from its tile (setOpening).
  */
 
-export const OPEN_MS = 300;
-export const OPEN_EASING = Easing.bezier(0.3, 0, 0, 1);
+export const OPEN_MS = 380;
+export const OPEN_EASING = easeSpringSoft;
 /** How long closing takes, and its curve: decelerating all the way into the tile. */
-export const CLOSE_MS = 260;
-export const CLOSE_EASING = Easing.bezier(0.2, 0, 0, 1);
+export const CLOSE_MS = 300;
+export const CLOSE_EASING = Easing.bezier(0.3, 0.9, 0.3, 1);
 
 export { fitRect, type Rect } from './flightMath';
 import type { Rect } from './flightMath';
