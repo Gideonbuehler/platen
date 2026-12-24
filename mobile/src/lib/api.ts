@@ -1,10 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
+import { localDay } from './searchWords';
 import { normaliseServerUrl } from './url';
 import type {
   AlbumMirrorResult,
   Album,
   Asset,
+  CombinedSearch,
   AuthResponse,
   AuthTokens,
   FaceStatus,
@@ -357,6 +359,12 @@ export const api = {
 
   // --- search ---
   searchStatus: () => request<SearchStatus>('/search/status'),
+  /** People, dates and content at once. Servers from before it answer 404. */
+  searchCombined: (query: string, literal: string[]) =>
+    request<CombinedSearch>('/search/combined', {
+      method: 'POST',
+      body: { query, literal, today: localDay(new Date()) },
+    }),
   search: (query: string) => request<SearchHit[]>('/search', { method: 'POST', body: { query } }),
   searchMetadata: (query: string) =>
     request<Asset[]>(`/search/metadata?q=${encodeURIComponent(query)}`),

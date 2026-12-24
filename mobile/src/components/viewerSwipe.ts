@@ -27,6 +27,37 @@ export interface CloseLaunch {
   onLanded: () => void;
 }
 
+/**
+ * Sets a readied close off from where the photo is now. Every value here
+ * reaches the screen in the same frame (FlyingPhoto moves by transforms
+ * only), so the page and the flying photo swap places without a frame of
+ * either in the wrong spot. Closing by a swipe and by the button are both this.
+ */
+export function launchClose(launch: CloseLaunch, from: Rect, to: Rect | null, progress?: SharedValue<number>): void {
+  'worklet';
+  const fly = launch.values;
+  const timing = { duration: CLOSE_MS, easing: CLOSE_EASING };
+  const landed = launch.onLanded;
+  fly.x.value = from.x;
+  fly.y.value = from.y;
+  fly.width.value = from.width;
+  fly.height.value = from.height;
+  fly.opacity.value = 1;
+  if (progress) progress.value = withTiming(1, timing);
+  if (to) {
+    fly.x.value = withTiming(to.x, timing);
+    fly.y.value = withTiming(to.y, timing);
+    fly.width.value = withTiming(to.width, timing);
+    fly.height.value = withTiming(to.height, timing, (finished) => {
+      if (finished) runOnJS(landed)();
+    });
+  } else {
+    fly.opacity.value = withTiming(0, timing, (finished) => {
+      if (finished) runOnJS(landed)();
+    });
+  }
+}
+
 /** Swiping down to close: what the viewer around the photo needs to follow along. */
 export interface DismissHandlers {
   /** 0 at rest, 1 when dragged well down; the viewer fades its backdrop with it. */
@@ -52,9 +83,9 @@ export interface InfoHandlers {
   onClose: () => void;
 }
 
-const SPRING_BACK = { damping: 22, stiffness: 260 };
+const SPRING_BACK = { damping: 20, stiffness: 240 };
 /** The info panel settling open: quick, with no bounce past the top. */
-export const INFO_SPRING = { damping: 26, stiffness: 300, overshootClamping: true };
+export const INFO_SPRING = { damping: 24, stiffness: 260 };
 
 /**
  * Swiping a viewer page up or down: down closes the viewer (the page follows
@@ -104,19 +135,21 @@ export function useViewerSwipe({
   const onInfoClose = info?.onClose;
   const onInfoDragStart = info?.onDragStart;
   // What a vertical drag is doing: 1 closing the viewer, 2 moving the info
-  // panel, 0 nothing, -1 not decided yet. Decided on its first movement, not
-  // as it starts: on some Android versions the start event still reports no
-  // movement, so nothing was ever chosen and neither swipe did anything.
+  // panel, 0 nothing, -1 not decided yet. Decided on its first movement.
   const mode = useSharedValue(0);
   const infoFrom = useSharedValue(0);
 
   const gesture = Gesture.Pan()
     .enabled((!!dismiss || !!info) && enabled)
-    // A clearly vertical start before it takes over, and it gives way early
-    // to a sideways one: a slightly diagonal swipe pages, as it should, and
-    // dragging a video's progress bar scrubs it.
-    .activeOffsetY([-20, 20])
-    .failOffsetX([-10, 10])
+    // Down is taken before the photo strip takes sideways (Android gives it a
+    // swipe 8 points across): a thumb swinging a little to one side on its way
+    // down still closes. Up asks for more, and a clearly sideways start is
+    // left to the strip.
+    //
+    // Thresholds, not a decision made by hand in touch callbacks
+    // (manualActivation): with that, swiping stopped working after the first.
+    .activeOffsetY([-12, 6])
+    .failOffsetX([-14, 14])
     .maxPointers(1)
     .onStart(() => {
       mode.value = -1;
@@ -166,33 +199,9 @@ export function useViewerSwipe({
       if (success && shouldDismiss(dragY.value, event.velocityY, height)) {
         const from = draggedRect(rest, width, height, dragX.value, dragY.value, dragScale.value);
         if (launch && launch.armed.value === 1) {
-          // Straight from where the finger left it, this frame. Every value
-          // here reaches the screen in the same frame (FlyingPhoto moves by
-          // transforms only), so the page and the flying photo swap places
-          // without a frame of either in the wrong spot.
-          const fly = launch.values;
-          const timing = { duration: CLOSE_MS, easing: CLOSE_EASING };
-          const landed = launch.onLanded;
-          fly.x.value = from.x;
-          fly.y.value = from.y;
-          fly.width.value = from.width;
-          fly.height.value = from.height;
-          fly.opacity.value = 1;
+          // Straight from where the finger left it, this frame.
           shown.value = 0;
-          if (progress) progress.value = withTiming(1, timing);
-          const to = launch.target.value;
-          if (to) {
-            fly.x.value = withTiming(to.x, timing);
-            fly.y.value = withTiming(to.y, timing);
-            fly.width.value = withTiming(to.width, timing);
-            fly.height.value = withTiming(to.height, timing, (finished) => {
-              if (finished) runOnJS(landed)();
-            });
-          } else {
-            fly.opacity.value = withTiming(0, timing, (finished) => {
-              if (finished) runOnJS(landed)();
-            });
-          }
+          launchClose(launch, from, launch.target.value, progress);
           runOnJS(launch.onLaunched)();
           return;
         }

@@ -1,26 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import type { Asset } from '@platen/shared';
-import { IconSearch, IconSpinner, IconUsers } from '../components/Icons';
+import type { Asset, SearchFilter } from '@platen/shared';
+import { IconCalendar, IconClose, IconPin, IconSearch, IconSpinner, IconUsers, IconVideo } from '../components/Icons';
 import { Lightbox } from '../components/Lightbox';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { api, faceThumbnailUrl } from '../lib/api';
+import { ignoredNotice, searchIdeas, stillTyped } from '../lib/searchWords';
 import './Search.css';
 
-/** Example prompts, to teach what semantic search can actually do. */
-const SUGGESTIONS = [
-  'sunset over water',
-  'snow covered mountains',
-  'birthday cake and candles',
-  'dog on a beach',
-  'city street at night',
-  'plate of food',
-];
+const FILTER_ICONS: Record<SearchFilter['kind'], typeof IconUsers> = {
+  person: IconUsers,
+  group: IconUsers,
+  place: IconPin,
+  date: IconCalendar,
+  video: IconVideo,
+};
 
 export function SearchPage() {
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
+  /** Words the person said are not a person or a date after all. */
+  const [literal, setLiteral] = useState<string[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [selection, setSelection] = useState<Set<string>>(new Set());
 
@@ -48,25 +49,26 @@ export function SearchPage() {
 
   // Debounce so a fast typist does not queue a CLIP text encode per keystroke.
   useEffect(() => {
-    const timer = setTimeout(() => setQuery(input.trim()), 350);
+    const timer = setTimeout(() => {
+      setQuery(input.trim());
+      setLiteral((words) => stillTyped(words, input));
+    }, 350);
     return () => clearTimeout(timer);
   }, [input]);
 
   const semantic = status?.enabled ?? false;
 
-  const { data: results, isFetching, error } = useQuery({
-    queryKey: ['search', query, semantic],
-    queryFn: async () => {
-      if (semantic) {
-        const hits = await api.search(query);
-        return hits.map((hit) => hit.asset);
-      }
-      return api.searchMetadata(query);
-    },
+  const { data: found, isFetching, error } = useQuery({
+    queryKey: ['search', query, literal],
+    queryFn: () => api.searchCombined(query, literal),
     enabled: query.length > 0,
+    // The last results stay up while the next are found, rather than blinking.
+    placeholderData: keepPreviousData,
   });
 
-  const assets = useMemo(() => results ?? [], [results]);
+  const assets = useMemo(() => found?.assets ?? [], [found]);
+  const filters = found?.filters ?? [];
+  const ideas = useMemo(() => searchIdeas(people ?? [], semantic), [people, semantic]);
 
   const openAt = useCallback(
     (asset: Asset) => setLightboxIndex(assets.findIndex((a) => a.id === asset.id)),
@@ -86,7 +88,7 @@ export function SearchPage() {
           <input
             className="search-input"
             placeholder={
-              semantic ? 'Describe a photo — “red umbrella in the rain”' : 'Filename, camera, place…'
+              semantic ? 'People, places, dates, or what’s in the photo' : 'People, places, dates, or a filename'
             }
             value={input}
             onChange={(event) => setInput(event.target.value)}
@@ -105,8 +107,8 @@ export function SearchPage() {
 
         {!semantic && (
           <p className="search-indexing">
-            Semantic search is off, so this searches filenames and camera details only. Enable it by
-            setting <code>ENABLE_ML=true</code> on the server.
+            This server doesn’t search by what photos show, so use people, places, dates, filenames or
+            cameras. Set <code>ENABLE_ML=true</code> on the server to turn it on.
           </p>
         )}
       </header>
@@ -115,7 +117,7 @@ export function SearchPage() {
         <div className="search-suggestions">
           <p>Try searching for…</p>
           <div className="search-chips">
-            {SUGGESTIONS.map((suggestion) => (
+            {ideas.map((suggestion) => (
               <button
                 key={suggestion}
                 type="button"
@@ -129,6 +131,31 @@ export function SearchPage() {
         </div>
       ) : (
         <>
+          {filters.length > 0 && (
+            <div className="search-filters">
+              {filters.map((filter) => {
+                const Icon = FILTER_ICONS[filter.kind];
+                return (
+                  <button
+                    key={`${filter.kind} ${filter.source}`}
+                    type="button"
+                    className="search-filter"
+                    title={`Search for the words “${filter.source}” instead`}
+                    onClick={() => setLiteral((words) => [...words, filter.source])}
+                  >
+                    {filter.coverFaceId ? (
+                      <img src={faceThumbnailUrl(filter.coverFaceId)} alt="" />
+                    ) : (
+                      <Icon size={15} />
+                    )}
+                    <span>{filter.label}</span>
+                    <IconClose size={13} />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {(peopleFound.length > 0 || groupsFound.length > 0) && (
             <div className="search-people">
               {peopleFound.map((person) => (
@@ -152,7 +179,11 @@ export function SearchPage() {
 
           {assets.length > 0 && (
             <p className="search-count">
-              {assets.length} {assets.length === 1 ? 'result' : 'results'}
+              {found?.textIgnored
+                ? ignoredNotice(found.text)
+                : found?.hasMore
+                  ? `First ${assets.length.toLocaleString()} results`
+                  : `${assets.length.toLocaleString()} ${assets.length === 1 ? 'result' : 'results'}`}
             </p>
           )}
 
@@ -181,9 +212,11 @@ export function SearchPage() {
                   <IconSearch size={38} />
                   <h2>No matches</h2>
                   <p>
-                    {semantic
-                      ? 'Try describing the scene differently — colours, objects, or the place.'
-                      : 'Try part of a filename, or a camera model.'}
+                    {filters.length > 0
+                      ? 'No photos fit all of that. Click one of the labels above to search for its words instead.'
+                      : semantic
+                        ? 'Try describing the scene differently — colours, objects, or the place.'
+                        : 'Try part of a filename, or a camera model.'}
                   </p>
                 </div>
               )

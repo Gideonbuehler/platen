@@ -62,10 +62,10 @@ export const ACCENT_MAX_SATURATION = 0.8;
 /** WCAG AA for normal text. */
 export const MIN_CONTRAST = 4.5;
 /**
- * The controls' glass as it typically looks: the bar's tint, rgba(24,24,30,0.88),
+ * The controls' glass as it typically looks: the bar's tint, rgba(30,23,50,0.9),
  * over a mid-tone photo. Over black it is darker still, which only helps.
  */
-export const GLASS = '#26262c';
+export const GLASS = '#28223a';
 /** How long the glow takes to cross-fade when the photo changes other than by a swipe. */
 export const AMBIENT_FADE_MS = 500;
 

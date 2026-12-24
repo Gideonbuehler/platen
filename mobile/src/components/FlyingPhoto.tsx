@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { StyleSheet, useWindowDimensions } from 'react-native';
 import { Image, type ImageSource } from 'expo-image';
 import Reanimated, {
@@ -41,6 +41,38 @@ export interface Flight {
   armed?: SharedValue<number>;
 }
 
+/**
+ * The flight under way or readied, kept outside React's state: only the
+ * flying photo draws again when it changes. As the viewer's own state, readying
+ * a close re-rendered all of the viewer just as a drag began, which held the
+ * photo still for a tenth of a second.
+ */
+export interface Flights {
+  get: () => Flight | null;
+  set: (next: Flight | null | ((current: Flight | null) => Flight | null)) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+export function createFlights(initial: Flight | null): Flights {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set: (next) => {
+      const value = typeof next === 'function' ? next(current) : next;
+      if (value === current) return;
+      current = value;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
 /** Where the flying photo is and how visible: shared, so a gesture can move it directly. */
 export interface FlightValues {
   x: SharedValue<number>;
@@ -81,7 +113,8 @@ export function useFlightValues(): FlightValues {
  *
  * Always mounted, so its position is never a stale one for a frame.
  */
-export function FlyingPhoto({ flight, values }: { flight: Flight | null; values: FlightValues }) {
+export const FlyingPhoto = memo(function FlyingPhoto({ flights, values }: { flights: Flights; values: FlightValues }) {
+  const flight = useSyncExternalStore(flights.subscribe, flights.get, flights.get);
   const { x, y, width, height, opacity } = values;
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const flightRef = useRef(flight);
@@ -226,7 +259,7 @@ export function FlyingPhoto({ flight, values }: { flight: Flight | null; values:
       )}
     </Reanimated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   frame: { position: 'absolute', left: 0, top: 0, overflow: 'hidden' },

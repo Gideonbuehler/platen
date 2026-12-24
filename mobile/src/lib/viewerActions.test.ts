@@ -12,14 +12,24 @@ const base: ViewerContext = {
 };
 
 describe('viewer actions', () => {
-  it('offers a photo in Platen favourite, share, edit, info and delete', () => {
-    assert.deepEqual(viewerActions(base), ['favourite', 'share', 'edit', 'info', 'delete']);
+  it('offers your own photo favourite, an album, share and info, then edit and delete', () => {
+    assert.deepEqual(viewerActions(base), ['favourite', 'album', 'share', 'delete', 'info', 'edit']);
   });
 
   it('leaves out trimming where the phone cannot trim videos', () => {
-    assert.deepEqual(viewerActions({ ...base, video: true, canTrim: false }), ['favourite', 'share', 'info', 'delete']);
+    assert.deepEqual(viewerActions({ ...base, video: true, canTrim: false }), [
+      'favourite',
+      'album',
+      'share',
+      'delete',
+      'info',
+    ]);
     assert.ok(viewerActions({ ...base, video: true, canTrim: true }).includes('edit'));
     assert.ok(viewerActions({ ...base, video: false, canTrim: false }).includes('edit'), 'photos are always editable');
+  });
+
+  it('offers an album only for your own photos', () => {
+    assert.ok(!viewerActions({ ...base, ownPhoto: false }).includes('album'));
   });
 
   it('shows a photo only on the phone with its backup state, and no info', () => {
@@ -33,7 +43,7 @@ describe('viewer actions', () => {
   });
 
   it("puts what people say first in a shared album, and only lets you delete your own", () => {
-    assert.deepEqual(viewerActions({ ...base, inAlbum: true }), ['react', 'comments', 'share', 'save', 'info', 'delete']);
+    assert.deepEqual(viewerActions({ ...base, inAlbum: true }), ['react', 'comments', 'share', 'delete', 'save', 'info']);
     assert.deepEqual(viewerActions({ ...base, inAlbum: true, ownPhoto: false, onPhone: true }), [
       'react',
       'comments',
@@ -43,17 +53,27 @@ describe('viewer actions', () => {
   });
 
   it('keeps every action on the bar when they fit', () => {
-    const keys = viewerActions(base);
+    const keys = viewerActions({ ...base, localOnly: true });
     assert.ok(keys.length <= BAR_MAX);
     assert.deepEqual(splitActions(keys), { bar: keys, more: [] });
   });
 
   it('turns the last place into More when they do not', () => {
-    const keys = viewerActions({ ...base, inAlbum: true });
-    const { bar, more } = splitActions(keys);
-    assert.deepEqual(bar, ['react', 'comments', 'share', 'save']);
-    assert.deepEqual(more, ['info', 'delete']);
-    assert.equal(bar.length + 1, BAR_MAX, 'four actions and More');
+    const { bar, more } = splitActions([1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(bar, [1, 2, 3, 4, 5]);
+    assert.deepEqual(more, [6, 7]);
+    assert.equal(bar.length + 1, BAR_MAX, 'five actions and More');
+  });
+
+  it('never puts delete under More', () => {
+    for (const localOnly of [true, false])
+      for (const inAlbum of [true, false])
+        for (const onPhone of [true, false])
+          for (const video of [true, false])
+            for (const canTrim of [true, false]) {
+              const { bar } = splitActions(viewerActions({ localOnly, inAlbum, ownPhoto: true, onPhone, video, canTrim }));
+              assert.ok(bar.includes('delete'));
+            }
   });
 
   it('splits to any size', () => {

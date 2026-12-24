@@ -1,21 +1,28 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
-import { BlurView } from 'expo-blur';
-import { useEffect } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import Reanimated, { interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { duration, easeInOut, easeOut } from '../lib/motion';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Reanimated, {
+  interpolate,
+  useAnimatedStyle,
+  useDerivedValue,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { dockCompact, tabAt } from '../lib/dock';
+import { useDockBlur, useDockBlurTrial } from '../lib/dockBlur';
+import { duration, easeInOut, easeOut, springy } from '../lib/motion';
 import { useAnyGridSelecting } from '../lib/selectionMode';
 import { useSession } from '../lib/session';
+import { Glass } from './Glass';
 
 /**
- * The bottom tabs as a floating, frosted pill.
- *
- * iOS gets a real blur. Android gets the frosted look from a deeper tint and
- * a light edge instead: Expo's Android blur (dimezisBlurView) is still
- * experimental, works by capturing the whole window, and arrived in the same
- * build as a white screen on leaving the photo viewer.
+ * The bottom tabs as a dock: a floating, frosted pill that draws in to its
+ * icons while you scroll down, and opens out again as you scroll back up
+ * (lib/dock). A light slides along it to the tab you are on.
  *
  * Android 15 draws apps edge to edge, so a bar pinned to the bottom sat under
  * the gesture handle. This one floats above it: the safe-area inset when the
@@ -23,10 +30,14 @@ import { useSession } from '../lib/session';
  * on the versions that report 0.
  */
 
-const BAR_HEIGHT = 54;
-const SIDE_MARGIN = 20;
+const BAR_HEIGHT = 52;
+const BAR_HEIGHT_SMALL = 44;
+const SLOT = 78;
+const SLOT_SMALL = 58;
+const PADDING = 4;
+const LABEL_HEIGHT = 13;
+const SIDE_MARGIN = 14;
 const MIN_BOTTOM_CLEARANCE = 24;
-const GAP_ABOVE_SYSTEM = 6;
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -38,7 +49,7 @@ const ICONS: Record<string, { idle: IconName; active: IconName }> = {
 };
 
 function bottomOffset(insetBottom: number): number {
-  return Math.max(insetBottom, MIN_BOTTOM_CLEARANCE) + GAP_ABOVE_SYSTEM;
+  return Math.max(insetBottom, MIN_BOTTOM_CLEARANCE);
 }
 
 /**
@@ -47,7 +58,7 @@ function bottomOffset(insetBottom: number): number {
  */
 export function useTabBarSpace(): number {
   const insets = useSafeAreaInsets();
-  return bottomOffset(insets.bottom) + BAR_HEIGHT + 8;
+  return bottomOffset(insets.bottom) + BAR_HEIGHT + 12;
 }
 
 /** Where the bar sits, from the bottom of the screen: the selection bar takes its place. */
@@ -56,70 +67,70 @@ export function useTabBarBottom(): number {
   return bottomOffset(insets.bottom);
 }
 
-const SETTLE = { duration: duration.base, easing: easeOut };
-
-/** One tab. The active one's pill fades in behind its icon, and the icon gives a little when pressed. */
+/** One tab: its icon gives a little when pressed, and its label goes as the dock draws in. */
 function TabItem({
   focused,
   icon,
   label,
   color,
+  small,
+  slot,
   onPress,
   onLongPress,
-  styles,
 }: {
   focused: boolean;
   icon: { idle: IconName; active: IconName };
   label: string;
   color: string;
+  small: SharedValue<number>;
+  slot: number;
   onPress: () => void;
   onLongPress: () => void;
-  styles: ReturnType<typeof makeStyles>;
 }) {
-  const active = useSharedValue(focused ? 1 : 0);
   const pressed = useSharedValue(0);
-  useEffect(() => {
-    active.value = withTiming(focused ? 1 : 0, SETTLE);
-  }, [focused, active]);
-
-  const pillStyle = useAnimatedStyle(() => ({
-    opacity: active.value,
-    transform: [{ scaleX: interpolate(active.value, [0, 1], [0.85, 1]) }],
-  }));
+  const slotStyle = useAnimatedStyle(() => ({ width: interpolate(small.value, [0, 1], [slot, SLOT_SMALL]) }));
   const iconStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: interpolate(pressed.value, [0, 1], [1, 0.94]) }],
+    transform: [{ scale: interpolate(pressed.value, [0, 1], [1, 0.88]) }],
+  }));
+  const labelStyle = useAnimatedStyle(() => ({
+    height: Math.max(0, LABEL_HEIGHT * (1 - small.value)),
+    opacity: Math.max(0, 1 - small.value * 1.6),
   }));
 
   return (
-    <Pressable
-      onPress={onPress}
-      onLongPress={onLongPress}
-      onPressIn={() => {
-        pressed.value = withTiming(1, { duration: 110, easing: easeOut });
-      }}
-      onPressOut={() => {
-        pressed.value = withTiming(0, SETTLE);
-      }}
-      style={styles.item}
-      accessibilityRole="tab"
-      accessibilityState={{ selected: focused }}
-      accessibilityLabel={label}
-    >
-      <Reanimated.View style={[styles.iconPill, iconStyle]}>
-        <Reanimated.View style={[StyleSheet.absoluteFill, styles.iconPillActive, pillStyle]} />
-        <Ionicons name={focused ? icon.active : icon.idle} size={20} color={color} />
-      </Reanimated.View>
-      <Text style={[styles.label, { color }]} numberOfLines={1}>
-        {label}
-      </Text>
-    </Pressable>
+    <Reanimated.View style={slotStyle}>
+      <Pressable
+        onPress={onPress}
+        onLongPress={onLongPress}
+        onPressIn={() => {
+          pressed.value = withTiming(1, { duration: 110, easing: easeOut });
+        }}
+        onPressOut={() => {
+          pressed.value = withTiming(0, springy);
+        }}
+        style={styles.item}
+        accessibilityRole="tab"
+        accessibilityState={{ selected: focused }}
+        accessibilityLabel={label}
+      >
+        <Reanimated.View style={iconStyle}>
+          <Ionicons name={focused ? icon.active : icon.idle} size={20} color={color} />
+        </Reanimated.View>
+        <Reanimated.View style={[styles.labelRow, labelStyle]}>
+          <Text style={[styles.label, { color }]} numberOfLines={1} maxFontSizeMultiplier={1.1}>
+            {label}
+          </Text>
+        </Reanimated.View>
+      </Pressable>
+    </Reanimated.View>
   );
 }
 
 export function GlassTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const { palette, isDark } = useSession();
   const insets = useSafeAreaInsets();
-  const styles = makeStyles(palette, isDark);
+  const { width } = useWindowDimensions();
+  const slot = Math.min(SLOT, (width - SIDE_MARGIN * 2 - PADDING * 2) / Math.max(1, state.routes.length));
 
   // Fades out while photos are being selected, as the selection bar fades in
   // in its place.
@@ -133,107 +144,90 @@ export function GlassTabBar({ state, descriptors, navigation }: BottomTabBarProp
     transform: [{ translateY: away.value * 10 }],
   }));
 
+  // Blurred only while the tabs are what is on screen: behind an open photo
+  // it would be redrawing the screen on every frame of the photo's movement.
+  const [onTop, setOnTop] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      setOnTop(true);
+      return () => setOnTop(false);
+    }, []),
+  );
+  const blur = useDockBlur() && onTop;
+  useDockBlurTrial(blur);
+
+  const small = useDerivedValue(() => withTiming(dockCompact.value, springy));
+  useEffect(() => {
+    tabAt.value = withTiming(state.index, springy);
+    // Each tab starts with the dock open, wherever the last one was scrolled to.
+    dockCompact.value = 0;
+  }, [state.index]);
+
+  const barStyle = useAnimatedStyle(() => ({
+    height: interpolate(small.value, [0, 1], [BAR_HEIGHT, BAR_HEIGHT_SMALL]),
+  }));
+  const lightStyle = useAnimatedStyle(() => {
+    const across = interpolate(small.value, [0, 1], [slot, SLOT_SMALL]);
+    return { width: across, transform: [{ translateX: tabAt.value * across }] };
+  });
+  const colors = useMemo(() => (isDark ? { on: '#ffffff', off: blur && Platform.OS === 'android' ? '#efebf9' : '#bdb7cf' } : { on: palette.textPrimary, off: palette.textSecondary }), [palette, isDark, blur]);
+
   return (
     <Reanimated.View
       style={[styles.wrap, { bottom: bottomOffset(insets.bottom) }, wrapStyle]}
       pointerEvents={selecting ? 'none' : 'box-none'}
     >
-      <View style={styles.bar}>
-        {Platform.OS === 'ios' ? (
-          <BlurView style={StyleSheet.absoluteFill} intensity={isDark ? 50 : 60} tint={isDark ? 'dark' : 'light'} />
-        ) : (
-          // A soft sheen across the top edge stands in for the blur's glow.
-          <View style={[StyleSheet.absoluteFill, styles.sheen]} />
-        )}
-        {/* A tint over the blur: what makes it read as glass rather than fog,
-            and what keeps labels legible over a bright photo. */}
-        <View style={[StyleSheet.absoluteFill, styles.tint]} />
+      <View style={styles.shadow}>
+        <Reanimated.View style={[styles.bar, barStyle]} accessibilityRole="tablist">
+          <Glass radius={BAR_HEIGHT / 2} deep androidBlur={blur} />
+          <Reanimated.View style={[styles.light, { backgroundColor: palette.selected }, lightStyle]} />
 
-        {state.routes.map((route, index) => {
-          const focused = state.index === index;
-          const options = descriptors[route.key]?.options;
-          const label = typeof options?.title === 'string' ? options.title : route.name;
-          const icon = ICONS[route.name] ?? { idle: 'ellipse-outline', active: 'ellipse' };
-          const color = focused ? palette.accent : palette.textSecondary;
+          {state.routes.map((route, index) => {
+            const focused = state.index === index;
+            const options = descriptors[route.key]?.options;
+            const label = typeof options?.title === 'string' ? options.title : route.name;
 
-          const onPress = () => {
-            const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-            if (!focused && !event.defaultPrevented) navigation.navigate(route.name, route.params);
-          };
-
-          return (
-            <TabItem
-              key={route.key}
-              focused={focused}
-              icon={icon}
-              label={label}
-              color={color}
-              onPress={onPress}
-              onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
-              styles={styles}
-            />
-          );
-        })}
+            return (
+              <TabItem
+                key={route.key}
+                focused={focused}
+                icon={ICONS[route.name] ?? { idle: 'ellipse-outline', active: 'ellipse' }}
+                label={label}
+                color={focused ? colors.on : colors.off}
+                small={small}
+                slot={slot}
+                onPress={() => {
+                  const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+                  if (!focused && !event.defaultPrevented) navigation.navigate(route.name, route.params);
+                }}
+                onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
+              />
+            );
+          })}
+        </Reanimated.View>
       </View>
     </Reanimated.View>
   );
 }
 
-const makeStyles = (p: ReturnType<typeof useSession>['palette'], isDark: boolean) =>
-  StyleSheet.create({
-    wrap: {
-      position: 'absolute',
-      left: SIDE_MARGIN,
-      right: SIDE_MARGIN,
-    },
-    bar: {
-      height: BAR_HEIGHT,
-      flexDirection: 'row',
-      alignItems: 'center',
-      borderRadius: BAR_HEIGHT / 2,
-      overflow: 'hidden',
-      borderWidth: StyleSheet.hairlineWidth * 2,
-      borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.08)',
-      // The shadow lifts it off the photos; elevation is Android's version.
-      shadowColor: '#000',
-      shadowOpacity: isDark ? 0.45 : 0.18,
-      shadowRadius: 18,
-      shadowOffset: { width: 0, height: 8 },
-      elevation: 12,
-    },
-    tint: {
-      backgroundColor:
-        Platform.OS === 'ios'
-          ? isDark
-            ? 'rgba(20,20,24,0.55)'
-            : 'rgba(255,255,255,0.6)'
-          : isDark
-            ? 'rgba(24,24,30,0.86)'
-            : 'rgba(250,250,248,0.9)',
-    },
-    sheen: {
-      borderTopWidth: 1,
-      borderTopColor: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.9)',
-      borderRadius: BAR_HEIGHT / 2,
-    },
-    item: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 1,
-      height: BAR_HEIGHT,
-    },
-    iconPill: {
-      paddingHorizontal: 12,
-      paddingVertical: 2,
-      borderRadius: 999,
-    },
-    iconPillActive: {
-      backgroundColor: p.accentMuted,
-      borderRadius: 999,
-    },
-    label: {
-      fontSize: 10,
-      fontWeight: '600',
-    },
-  });
+const styles = StyleSheet.create({
+  wrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+  // Apart from the bar itself, which clips to its rounded corners and would clip a shadow too.
+  shadow: {
+    borderRadius: BAR_HEIGHT / 2,
+    shadowColor: '#06020f',
+    shadowOpacity: 0.42,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 12 },
+  },
+  bar: {
+    flexDirection: 'row',
+    paddingHorizontal: PADDING,
+    borderRadius: BAR_HEIGHT / 2,
+    overflow: 'hidden',
+  },
+  light: { position: 'absolute', left: PADDING, top: PADDING, bottom: PADDING, borderRadius: 999 },
+  item: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  labelRow: { justifyContent: 'flex-end', overflow: 'hidden' },
+  label: { fontSize: 10, lineHeight: 12, fontWeight: '500' },
+});

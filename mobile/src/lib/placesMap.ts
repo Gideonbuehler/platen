@@ -13,6 +13,8 @@ export interface PlacesMapOptions {
   /** The colour behind the tiles while they load. */
   background: string;
   accent: string;
+  /** A picture of the map: nothing on it moves or answers a touch. */
+  still?: boolean;
 }
 
 /** Messages the page sends to the app. */
@@ -36,7 +38,7 @@ export function showPlacesScript(points: unknown, base: string, token: string): 
   return `window.showPlaces(${JSON.stringify(points)}, ${JSON.stringify(base)}, ${JSON.stringify(token)}); true;`;
 }
 
-export function placesMapHtml({ dark, background, accent }: PlacesMapOptions): string {
+export function placesMapHtml({ dark, background, accent, still = false }: PlacesMapOptions): string {
   const tiles = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   const darken = dark ? '.leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85); }' : '';
   return `<!doctype html>
@@ -49,9 +51,9 @@ export function placesMapHtml({ dark, background, accent }: PlacesMapOptions): s
 <style>
   html, body, #map { height: 100%; margin: 0; background: ${background}; }
   .leaflet-container { background: ${background}; font: 12px system-ui, sans-serif; }
-  .pin { position: relative; width: 52px; height: 52px; border-radius: 12px; overflow: visible;
+  .pin { position: relative; width: 52px; height: 52px; border-radius: 18px; overflow: visible;
          box-shadow: 0 2px 8px rgba(0,0,0,0.35); border: 2px solid #fff; background: #333; }
-  .pin img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; display: block; }
+  .pin img { width: 100%; height: 100%; object-fit: cover; border-radius: 16px; display: block; }
   .pin span { position: absolute; top: -8px; right: -8px; min-width: 20px; height: 20px; padding: 0 5px;
               box-sizing: border-box; border-radius: 10px; background: ${accent}; color: #fff;
               font-weight: 700; font-size: 11px; line-height: 20px; text-align: center; }
@@ -66,7 +68,7 @@ export function placesMapHtml({ dark, background, accent }: PlacesMapOptions): s
 <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 <script>
   var send = function (message) { window.ReactNativeWebView.postMessage(JSON.stringify(message)); };
-  var map = L.map('map', { zoomControl: false, worldCopyJump: true }).setView([20, 0], 2);
+  var map = L.map('map', { zoomControl: false, worldCopyJump: true${still ? ', dragging: false, touchZoom: false, doubleClickZoom: false, tap: false, keyboard: false' : ''} }).setView([20, 0], 2);
   L.tileLayer(${JSON.stringify(tiles)}, {
     maxZoom: 19,
     // OpenStreetMap turns away tile requests that do not say where they come from.

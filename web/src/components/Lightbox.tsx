@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Asset } from '@platen/shared';
+import type { Asset, AssetExif } from '@platen/shared';
 import { assetDownloadUrl, assetOriginalUrl, assetPreviewUrl } from '../lib/api';
 import { captureWallClock, formatCaptureTime } from '../lib/justified';
 import { usePhotoSocial } from '../hooks/usePhotoSocial';
@@ -44,6 +44,11 @@ interface LightboxProps {
   album?: { id: string; ownsAlbum: boolean; self: string | undefined };
   /** Open with the comments showing (from a comment in the album's feed). */
   startWithComments?: boolean;
+}
+
+/** "Lisbon, Portugal"; Singapore is its own city, and is said once. */
+function placeLine({ city, state, country }: AssetExif): string {
+  return [...new Set([city, state, country])].filter(Boolean).join(', ');
 }
 
 function formatBytes(bytes: number): string {
@@ -646,9 +651,12 @@ export function Lightbox({
               <div>
                 <dt>Location</dt>
                 <dd>
-                  {asset.exif.city ? `${asset.exif.city}, ` : ''}
-                  {asset.exif.country ?? ''}
-                  <br />
+                  {asset.exif.country && (
+                    <>
+                      {placeLine(asset.exif)}
+                      <br />
+                    </>
+                  )}
                   <a
                     className="lightbox-link"
                     href={`https://www.openstreetmap.org/?mlat=${asset.exif.latitude}&mlon=${asset.exif.longitude}#map=15/${asset.exif.latitude}/${asset.exif.longitude}`}

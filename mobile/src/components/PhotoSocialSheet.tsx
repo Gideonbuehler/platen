@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -17,32 +17,39 @@ import { REACTIONS } from '../lib/reactions';
 import { useSession } from '../lib/session';
 import { fontSize, radius, spacing } from '../lib/theme';
 import { timeAgo } from '../lib/timeAgo';
-import type { PhotoSocial, ReactionSummary } from '../types';
-import { Avatar } from './Avatar';
+import type { Asset, PhotoSocial, ReactionSummary } from '../types';
+import { Comments, PhotoFacts } from './PhotoDetails';
 import { PressableScale } from './PressableScale';
 import { Sheet } from './Sheet';
 
 /**
- * A photo's life in a shared album: who added it and what they said with it,
- * everyone's reactions, and the comments on it, with a box to add one.
+ * A photo's life in a shared album: where and when it was taken, who added it,
+ * everyone's reactions, and what people said about it, with a box to answer in.
  */
 export function PhotoSocialSheet({
   albumId,
   albumOwnerId,
-  assetId,
+  asset,
+  loaded,
+  write = false,
   onClose,
   onChanged,
 }: {
   albumId: string;
   albumOwnerId: string;
-  assetId: string;
+  asset: Asset;
+  /** What the viewer already has of it, shown until the latest arrives. */
+  loaded?: PhotoSocial;
+  /** Opened to write a comment: the keyboard comes up with it. */
+  write?: boolean;
   onClose: () => void;
   /** Reactions or comments changed: the viewer's own counts follow. */
   onChanged?: (social: PhotoSocial) => void;
 }) {
+  const assetId = asset.id;
   const { palette, user } = useSession();
   const styles = useMemo(() => makeStyles(palette), [palette]);
-  const [social, setSocial] = useState<PhotoSocial | null>(null);
+  const [social, setSocial] = useState<PhotoSocial | null>(loaded ?? null);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -52,6 +59,17 @@ export function PhotoSocialSheet({
       .then(setSocial)
       .catch((err: unknown) => showError('Could not load the comments', err));
   }, [albumId, assetId]);
+
+  // Once the sheet is up; asked for sooner, Android brings no keyboard.
+  const input = useRef<TextInput>(null);
+  const scroller = useRef<ScrollView>(null);
+  const ready = social !== null;
+  useEffect(() => {
+    if (!write || !ready) return;
+    const timer = setTimeout(() => input.current?.focus(), 380);
+    return () => clearTimeout(timer);
+  }, [write, ready]);
+  const toNewest = () => setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 120);
 
   const update = useCallback(
     (next: PhotoSocial) => {
@@ -81,6 +99,7 @@ export function PhotoSocialSheet({
       const comment = await api.comment(albumId, body, assetId);
       setDraft('');
       update({ ...social, comments: [...social.comments, comment] });
+      toNewest();
     } catch (err) {
       showError('Could not send that', err);
     } finally {
@@ -113,85 +132,66 @@ export function PhotoSocialSheet({
     .join('   ');
 
   return (
-    <Sheet onClosed={onClose}>
+    <Sheet onClosed={onClose} style={styles.sheet}>
       {() => (
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.body}>
           {!social ? (
             <ActivityIndicator color={palette.accent} style={{ margin: spacing.xl }} />
           ) : (
             <>
-              {social.addedBy && (
-                <View style={styles.header}>
-                  <Avatar name={social.addedBy.name} id={social.addedBy.id} size={36} />
-                  <View style={styles.headerText}>
-                    <Text style={styles.meta}>
-                      <Text style={styles.name}>{social.addedBy.id === user?.id ? 'You' : social.addedBy.name}</Text>{' '}
-                      added this{social.addedAt ? ` · ${timeAgo(social.addedAt)}` : ''}
-                    </Text>
-                    {social.caption ? <Text style={styles.caption}>“{social.caption}”</Text> : null}
-                  </View>
-                </View>
-              )}
-
-              <View style={styles.reactions}>
-                {REACTIONS.map((emoji) => {
-                  const entry = counts.get(emoji);
-                  return (
-                    <PressableScale
-                      key={emoji}
-                      scaleTo={0.9}
-                      style={[styles.reaction, entry?.mine && styles.reactionMine]}
-                      onPress={() => void react(emoji)}
-                      accessibilityLabel={`React ${emoji}${entry ? `, ${entry.count} so far` : ''}`}
-                    >
-                      <Text style={styles.reactionEmoji}>{emoji}</Text>
-                      {entry && <Text style={styles.reactionCount}>{entry.count}</Text>}
-                    </PressableScale>
-                  );
-                })}
-              </View>
-              {who ? <Text style={styles.who}>{who}</Text> : null}
-
-              <ScrollView style={styles.comments} contentContainerStyle={styles.commentsBody} keyboardShouldPersistTaps="handled">
-                {social.comments.length === 0 ? (
-                  <Text style={styles.none}>No comments yet. Say what you think.</Text>
-                ) : (
-                  social.comments.map((comment) => {
-                    const mine = comment.user?.id === user?.id;
-                    const canDelete = mine || albumOwnerId === user?.id;
+              <ScrollView
+                ref={scroller}
+                contentContainerStyle={styles.content}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
+                <PhotoFacts asset={asset} />
+                {social.addedBy && (
+                  <Text style={styles.added}>
+                    Added by {social.addedBy.id === user?.id ? 'you' : social.addedBy.name}
+                    {social.addedAt ? ` · ${timeAgo(social.addedAt)}` : ''}
+                  </Text>
+                )}
+                <View style={styles.reactions}>
+                  {REACTIONS.map((emoji) => {
+                    const entry = counts.get(emoji);
                     return (
                       <PressableScale
-                        key={comment.id}
-                        scaleTo={0.99}
-                        style={styles.comment}
-                        onLongPress={canDelete ? () => remove(comment.id) : undefined}
+                        key={emoji}
+                        scaleTo={0.9}
+                        style={[styles.reaction, entry?.mine && styles.reactionMine]}
+                        onPress={() => void react(emoji)}
+                        accessibilityLabel={`React ${emoji}${entry ? `, ${entry.count} so far` : ''}`}
                       >
-                        <Avatar name={comment.user?.name} id={comment.user?.id} size={28} />
-                        <View style={styles.commentBody}>
-                          <Text style={styles.meta}>
-                            <Text style={styles.name}>{mine ? 'You' : (comment.user?.name ?? 'Someone')}</Text> ·{' '}
-                            {timeAgo(comment.createdAt)}
-                          </Text>
-                          <Text style={styles.commentText}>{comment.body}</Text>
-                        </View>
+                        <Text style={styles.reactionEmoji}>{emoji}</Text>
+                        {entry && <Text style={styles.reactionCount}>{entry.count}</Text>}
                       </PressableScale>
                     );
-                  })
-                )}
+                  })}
+                </View>
+                {who ? <Text style={styles.added}>{who}</Text> : null}
+                <Comments
+                  social={social}
+                  onHold={(id, by) =>
+                    by?.id === user?.id || albumOwnerId === user?.id ? () => remove(id) : undefined
+                  }
+                />
               </ScrollView>
 
-              <View style={styles.inputRow}>
+              <View style={styles.field}>
                 <TextInput
+                  ref={input}
                   value={draft}
                   onChangeText={setDraft}
-                  placeholder="Add a comment…"
-                  placeholderTextColor={palette.textTertiary}
+                  onFocus={toNewest}
+                  placeholder="Add a comment"
+                  placeholderTextColor={palette.textSecondary}
                   style={styles.input}
                   multiline
                   maxLength={2000}
                 />
                 <PressableScale
-                  style={[styles.send, (!draft.trim() || sending) && styles.sendOff]}
+                  style={styles.send}
                   onPress={() => void send()}
                   disabled={!draft.trim() || sending}
                   accessibilityLabel="Send comment"
@@ -213,49 +213,56 @@ export function PhotoSocialSheet({
 
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
-    body: { paddingHorizontal: spacing.lg, gap: spacing.md },
-    header: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
-    headerText: { flex: 1, gap: 4 },
-    meta: { fontSize: fontSize.xs, color: p.textTertiary },
-    name: { color: p.textPrimary, fontWeight: '600' },
-    caption: { fontSize: fontSize.md, color: p.textPrimary, lineHeight: 21 },
-    reactions: { flexDirection: 'row', justifyContent: 'space-between' },
+    sheet: { paddingBottom: 0 },
+    body: { flexShrink: 1 },
+    content: { paddingHorizontal: 20, paddingBottom: 20 },
+    added: { marginTop: spacing.md, fontSize: 13, color: p.textSecondary },
+    reactions: { flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.md },
     reaction: {
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'center',
       gap: 3,
       height: 40,
       minWidth: 44,
       paddingHorizontal: spacing.sm,
       borderRadius: radius.full,
-      justifyContent: 'center',
-      backgroundColor: p.surfaceRaised,
-      borderWidth: 1,
-      borderColor: 'transparent',
+      backgroundColor: p.chipOnGlass,
     },
-    reactionMine: { backgroundColor: p.accentMuted, borderColor: p.accent },
+    reactionMine: { backgroundColor: p.selected },
     reactionEmoji: { fontSize: 20 },
-    reactionCount: { fontSize: fontSize.xs, color: p.textSecondary, fontWeight: '600' },
-    who: { fontSize: fontSize.xs, color: p.textTertiary },
-    comments: { maxHeight: 280 },
-    commentsBody: { gap: spacing.md, paddingVertical: spacing.xs },
-    none: { fontSize: fontSize.sm, color: p.textTertiary, textAlign: 'center', paddingVertical: spacing.md },
-    comment: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
-    commentBody: { flex: 1, gap: 2 },
-    commentText: { fontSize: fontSize.md, color: p.textPrimary, lineHeight: 21 },
-    inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm, paddingBottom: spacing.sm },
+    reactionCount: { fontSize: fontSize.xs, color: p.textPrimary, fontWeight: '600' },
+    // The same box as PhotoInfo's, with somewhere to type.
+    field: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      minHeight: 52,
+      margin: 12,
+      marginTop: 0,
+      paddingLeft: 18,
+      paddingRight: 3,
+      paddingVertical: 3,
+      borderRadius: 26,
+      borderWidth: 1,
+      borderColor: p.glassEdge,
+      backgroundColor: p.surfaceHover,
+    },
     input: {
       flex: 1,
-      minHeight: 42,
       maxHeight: 110,
-      paddingHorizontal: spacing.md,
-      paddingTop: 10,
-      paddingBottom: 10,
-      borderRadius: 21,
-      backgroundColor: p.surfaceRaised,
+      paddingHorizontal: 0,
+      paddingTop: 12,
+      paddingBottom: 12,
+      fontSize: 15,
+      lineHeight: 20,
       color: p.textPrimary,
-      fontSize: fontSize.md,
     },
-    send: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: p.accent },
-    sendOff: { opacity: 0.4 },
+    send: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: p.accentStrong,
+    },
   });

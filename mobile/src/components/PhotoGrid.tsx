@@ -38,6 +38,7 @@ import Reanimated, {
   useSharedValue,
   withSequence,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
@@ -46,13 +47,16 @@ import { atPinchLimit, pinchStep, tileSizeFor, wantsPreview } from '../lib/gridC
 import {
   buildRows,
   dayLabel,
+  daysToCome,
   expectedDayAt,
   expectedHeight,
+  monthLabel,
   rowAt,
   rowOffsets,
   type DayCount,
   type GridRow,
 } from '../lib/gridRows';
+import { dockFollows } from '../lib/dock';
 import { setGridColumns, useGridColumns } from '../lib/gridSize';
 import { isLocalOnly } from '../lib/gallery';
 import { onGalleryChange } from '../lib/galleryChanges';
@@ -78,14 +82,14 @@ import { applyStacks, expandStacks, type Stack } from '../lib/stackPlan';
 import { setViewerAlbum, setViewerAssets, setViewerStacks, type ViewerAlbum } from '../lib/viewer';
 import { fontSize, radius, spacing } from '../lib/theme';
 import type { Asset } from '../types';
-import { GridScrubber } from './GridScrubber';
+import { GridScrubber, HIDDEN_ABOVE, NO_LABEL, type ScrubLabel } from './GridScrubber';
 import { useTabBarBottom } from './GlassTabBar';
 import { SelectionBar } from './SelectionBar';
 import { duration, easeOut } from '../lib/motion';
 
 const GAP = 2;
 /** Day headers have a fixed height too, so every row's position is known. */
-const HEADER_HEIGHT = 44;
+const HEADER_HEIGHT = 52;
 /** The scrollbar appears once the grid is this many screens long. */
 const SCRUBBER_MIN_SCREENS = 3;
 /** How far the grid stretches with the fingers while the next layout is on its way. */
@@ -129,6 +133,10 @@ export interface PhotoGridProps {
   groupByDate?: boolean;
   /** Room at the bottom for the floating tab bar, on screens that have one. */
   bottomSpace?: number;
+  /** Room at the top for the status bar, on screens whose photos scroll under it. */
+  topSpace?: number;
+  /** Told how far it is scrolled, on the UI thread, for something that moves with it. */
+  scroll?: SharedValue<number>;
   /** Long-press to select is on unless a screen turns it off. */
   selectable?: boolean;
   /** Showing an album the person can change: selecting offers taking photos out of it. */
@@ -346,7 +354,7 @@ function makeGridScroller(hooks: { current: ScrollHooks }) {
  *
  * Virtualised by row, not by day. A day used to be one list item holding all
  * of its photos, so a busy day mounted hundreds of images at once and the list
- * rendered whole days in bursts whenever scrolling paused. Rows have fixed
+ * rendered whole days in bursts whenever scrolling paused. Rows have known
  * heights, so positions are computed rather than measured, which is also what
  * lets the scrollbar jump to any date exactly.
  *
@@ -366,6 +374,8 @@ export function PhotoGrid({
   header,
   groupByDate = true,
   bottomSpace = 0,
+  topSpace = 0,
+  scroll,
   selectable = true,
   album,
   preferPhoneFiles = false,
@@ -466,13 +476,20 @@ export function PhotoGrid({
   };
   const [GridScroller] = useState(() => makeGridScroller(scrollHooks));
 
-  // A new row height leaves every row FlashList has measured the wrong size:
-  // it starts its layout afresh rather than placing rows from stale sizes,
-  // which would put the scrollbar's dates and the viewer's tiles off.
-  const laidOutRowHeight = useRef(rowHeight);
-  if (laidOutRowHeight.current !== rowHeight) {
-    laidOutRowHeight.current = rowHeight;
-    listRef.current?.clearLayoutCacheOnUpdate();
+  // A row of another height where FlashList had already measured one leaves it
+  // placing rows from stale sizes, which would put the scrollbar's dates and
+  // the viewer's tiles off: it starts its layout afresh. Rows only added at
+  // the end leave what is above them alone.
+  const laidOut = useRef(layout);
+  if (laidOut.current !== layout) {
+    const before = laidOut.current.offsets;
+    laidOut.current = layout;
+    const both = Math.min(before.length, layout.offsets.length);
+    for (let i = 0; i < both; i++) {
+      if (before[i] === layout.offsets[i]) continue;
+      listRef.current?.clearLayoutCacheOnUpdate();
+      break;
+    }
   }
 
   useEffect(() => {
@@ -489,10 +506,13 @@ export function PhotoGrid({
   // useScrollViewOffset asks its ref for the view on first render, and while
   // a grid is still loading there is no view yet: it threw, and the app
   // closed as it opened.
+  const movesDock = bottomSpace > 0;
   const scrollEvents = useEvent<{ contentOffset: { y: number } }>(
     (event) => {
       'worklet';
+      if (movesDock) dockFollows(event.contentOffset.y, scrollY.value);
       scrollY.value = event.contentOffset.y;
+      if (scroll) scroll.value = event.contentOffset.y;
     },
     SCROLL_EVENTS,
   ) as unknown as {
@@ -521,15 +541,14 @@ export function PhotoGrid({
   // Worked out from the layout rather than measured, so it is right for a row
   // that is not drawn; a tile out of view is scrolled into it first.
   const gridView = useRef<View>(null);
-  const placement = useRef({ rows, offsets: layout.offsets, tileSize, rowHeight, listHeaderHeight: 0, viewport: 0, maxScroll: 0 });
+  const placement = useRef({ rows, offsets: layout.offsets, tileSize, listHeaderHeight: 0, viewport: 0, maxScroll: 0 });
   placement.current = {
     rows,
     offsets: layout.offsets,
     tileSize,
-    rowHeight,
     listHeaderHeight,
     // The part not under the floating tab bar.
-    viewport: Math.max(rowHeight, viewportHeight - bottomSpace),
+    viewport: Math.max(tileSize, viewportHeight - bottomSpace),
     maxScroll: Math.max(0, contentHeight - viewportHeight),
   };
   /** Where the grid's top-left corner is on screen, as last measured. */
@@ -558,7 +577,7 @@ export function PhotoGrid({
     const top = now.listHeaderHeight + (now.offsets[rowIndex] ?? 0);
 
     let scroll = scrollY.value;
-    if (top < scroll || top + now.rowHeight > scroll + now.viewport) {
+    if (top < scroll || top + now.tileSize > scroll + now.viewport) {
       scroll = Math.min(now.maxScroll, Math.max(0, top - now.viewport / 3));
       listRef.current?.scrollToOffset({ offset: scroll, animated: false });
       scrollY.value = scroll;
@@ -760,8 +779,8 @@ export function PhotoGrid({
 
   // The gesture is built once: a new one mid-pinch would end the pinch at the
   // first step. What it needs from the latest render, it reads from here.
-  const latest = useRef({ rows, layout, rowHeight, listHeaderHeight, tileSize });
-  latest.current = { rows, layout, rowHeight, listHeaderHeight, tileSize };
+  const latest = useRef({ rows, layout, listHeaderHeight, tileSize });
+  latest.current = { rows, layout, listHeaderHeight, tileSize };
   const startTile = useRef(tileSize);
 
   const pending = useRef<{
@@ -789,7 +808,7 @@ export function PhotoGrid({
     const top = now.layout.offsets[index] ?? 0;
     pending.current = {
       assetId: row && row.kind === 'photos' ? (row.assets[0]?.id ?? null) : null,
-      fraction: Math.min(1, Math.max(0, (contentY - top) / now.rowHeight)),
+      fraction: Math.min(1, Math.max(0, (contentY - top) / now.tileSize)),
       focal,
       shownTile: now.tileSize * shown,
     };
@@ -810,7 +829,7 @@ export function PhotoGrid({
       : -1;
     if (index >= 0) {
       const top = listHeaderHeight + (layout.offsets[index] ?? 0);
-      const offset = Math.max(0, top + anchor.fraction * rowHeight - anchor.focal);
+      const offset = Math.max(0, top + anchor.fraction * tileSize - anchor.focal);
       listRef.current?.scrollToOffset({ offset, animated: false });
     }
 
@@ -886,7 +905,7 @@ export function PhotoGrid({
   dragInfo.current = { rows, offsets: layout.offsets, tileSize, listHeaderHeight, order, positionOf };
   const edgeInfo = useRef({ top: 0, bottom: 0, maxScroll: 0 });
   edgeInfo.current = {
-    top: EDGE_ZONE,
+    top: topSpace + EDGE_ZONE,
     bottom: viewportHeight - Math.max(bottomSpace, SELECTION_BAR_SPACE) - EDGE_ZONE,
     maxScroll: Math.max(0, contentHeight - viewportHeight),
   };
@@ -1041,6 +1060,7 @@ export function PhotoGrid({
           <View style={styles.header}>
             <Text style={styles.headerText} numberOfLines={1}>
               {item.label}
+              {item.place ? <Text style={styles.headerPlace}>{`  ${item.place}`}</Text> : null}
             </Text>
           </View>
         );
@@ -1090,7 +1110,7 @@ export function PhotoGrid({
       const moved = Math.abs(offset - lastScrub.current.offset);
       const elapsed = Math.max(1, now - lastScrub.current.at);
       lastScrub.current = { offset, at: now };
-      const screen = Math.max(rowHeight, viewportHeight);
+      const screen = Math.max(tileSize, viewportHeight);
       // More than two screens per tenth of a second is skimming, not looking.
       if (!settled && (moved / elapsed) * 100 > screen * 2) return;
 
@@ -1113,7 +1133,7 @@ export function PhotoGrid({
       if (scrubFetched.current.size > 5000) scrubFetched.current.clear();
       if (urls.length > 0) void Image.prefetch(urls, { headers, cachePolicy: 'memory-disk' }).catch(() => {});
     },
-    [rows, layout, listHeaderHeight, rowHeight, viewportHeight, fromPhoneFor, auth, derivative],
+    [rows, layout, listHeaderHeight, tileSize, viewportHeight, fromPhoneFor, auth, derivative],
   );
 
   // The scrollbar's position, set through the list itself: React Native's own
@@ -1124,23 +1144,32 @@ export function PhotoGrid({
     [listRef],
   );
 
-  // As tall as the whole timeline will be, while it is still loading.
-  const expectedTotal = useMemo(
-    () => (expectedDays && groupByDate ? expectedHeight(expectedDays, columns, HEADER_HEIGHT, rowHeight) : 0),
-    [expectedDays, groupByDate, columns, rowHeight],
+  // What the server says is still to load.
+  const toCome = useMemo(
+    () => (expectedDays && groupByDate ? daysToCome(expectedDays, visible) : null),
+    [expectedDays, groupByDate, visible],
   );
+  const stillToCome = toCome ? expectedHeight(toCome, columns, HEADER_HEIGHT, rowHeight) : 0;
 
   const labelAt = useCallback(
-    (offset: number) => {
+    (offset: number): ScrubLabel => {
       const inRows = offset - listHeaderHeight;
       // Past what has loaded: name the day the server says will be there.
-      if (expectedDays && inRows >= layout.total) {
-        const day = expectedDayAt(expectedDays, columns, HEADER_HEIGHT, rowHeight, inRows);
-        if (day) return dayLabel(`${day}T12:00:00Z`, null);
+      if (toCome && inRows >= layout.total) {
+        const day = expectedDayAt(toCome, columns, HEADER_HEIGHT, rowHeight, inRows - layout.total);
+        if (day) {
+          const noon = `${day}T12:00:00Z`;
+          return { day: dayLabel(noon, null), place: '', month: monthLabel(noon, null) };
+        }
       }
-      return rows[Math.max(0, rowAt(layout.offsets, inRows))]?.label ?? '';
+      const at = Math.max(0, rowAt(layout.offsets, inRows));
+      const row = rows[at];
+      if (!row || !row.label) return NO_LABEL;
+      const photos = row.kind === 'photos' ? row : rows[at + 1];
+      const first = photos?.kind === 'photos' ? photos.assets[0] : undefined;
+      return { day: row.label, place: row.place, month: first ? monthLabel(first.takenAt, first.takenAtOffset) : '' };
     },
-    [rows, layout, listHeaderHeight, expectedDays, columns, rowHeight],
+    [rows, layout, listHeaderHeight, toCome, columns, rowHeight],
   );
 
   const listHeader = useMemo(
@@ -1153,12 +1182,11 @@ export function PhotoGrid({
   const refreshControl = useMemo(
     () =>
       onRefresh ? (
-        <RefreshControl refreshing={refreshing ?? false} onRefresh={onRefresh} tintColor={palette.accent} />
+        <RefreshControl refreshing={refreshing ?? false} onRefresh={onRefresh} tintColor={palette.accentText} progressViewOffset={topSpace} />
       ) : undefined,
-    [onRefresh, refreshing, palette.accent],
+    [onRefresh, refreshing, palette.accentText, topSpace],
   );
   // Below what has loaded, room for what the server says is still coming.
-  const stillToCome = Math.max(0, expectedTotal - layout.total);
   const footer = useMemo(
     () =>
       loadingMore || stillToCome > 0 ? (
@@ -1203,7 +1231,7 @@ export function PhotoGrid({
             // Rows re-render when anything they draw from changes, not only their data.
             extraData={renderItem}
             getItemType={rowType}
-            estimatedItemSize={rowHeight}
+            estimatedItemSize={tileSize}
             overrideItemLayout={overrideItemLayout}
             estimatedListSize={{ width, height: windowHeight }}
             drawDistance={DRAW_DISTANCE}
@@ -1229,6 +1257,9 @@ export function PhotoGrid({
       {showScrubber && (
         <GridScrubber
           bottomInset={bottomSpace}
+          topInset={topSpace}
+          // Not over the header, nor under what an album lays over it.
+          hiddenAbove={Math.max(HIDDEN_ABOVE, listHeaderHeight - topSpace)}
           scrollY={scrollY}
           maxOffset={maxOffset}
           labelAt={labelAt}
@@ -1280,7 +1311,6 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: p.surfaceBase,
       paddingVertical: spacing.xxl,
     },
     fill: { flex: 1 },
@@ -1288,15 +1318,17 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       height: HEADER_HEIGHT,
       justifyContent: 'flex-end',
       paddingHorizontal: spacing.md,
-      paddingBottom: spacing.sm,
+      paddingBottom: 10,
     },
     headerSelecting: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm },
     headerLabel: { flex: 1 },
     headerText: {
-      fontSize: fontSize.md,
+      fontSize: fontSize.md + 1,
       fontWeight: '600',
+      letterSpacing: -0.2,
       color: p.textPrimary,
     },
+    headerPlace: { fontSize: fontSize.sm, fontWeight: '400', letterSpacing: 0, color: p.textSecondary },
     row: { flexDirection: 'row' },
     tile: { width: '100%', height: '100%', backgroundColor: p.surfaceRaised },
     videoBadge: {

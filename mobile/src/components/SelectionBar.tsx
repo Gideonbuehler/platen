@@ -12,9 +12,10 @@ import { duration } from '../lib/motion';
 import { ensureInPlaten } from '../lib/platenCopies';
 import { useSession } from '../lib/session';
 import { shareAssets } from '../lib/shareMedia';
-import { fontSize, radius, spacing } from '../lib/theme';
+import { fontSize, spacing } from '../lib/theme';
 import type { Asset } from '../types';
 import { AlbumPicker } from './AlbumPicker';
+import { Glass } from './Glass';
 import { PressableScale } from './PressableScale';
 import { markSaved, saveToPhone } from '../lib/sharedSave';
 
@@ -156,6 +157,7 @@ export function SelectionBar({
         exiting={FadeOut.duration(duration.quick)}
         style={[styles.bar, { bottom }]}
       >
+        <Glass radius={BAR_HEIGHT / 2} deep />
         <PressableScale onPress={onClose} hitSlop={10} style={styles.button} accessibilityLabel="Clear selection">
           <Ionicons name="close" size={20} color={palette.textPrimary} />
         </PressableScale>
@@ -257,25 +259,20 @@ function BarButton({
   );
 }
 
+const BAR_HEIGHT = 58;
+
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
     bar: {
       position: 'absolute',
       left: spacing.md,
       right: spacing.md,
-      height: 50,
+      height: BAR_HEIGHT,
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: spacing.sm,
-      borderRadius: radius.full,
-      backgroundColor: p.surfaceOverlay,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: p.borderSubtle,
-      elevation: 6,
-      shadowColor: '#000',
-      shadowOpacity: 0.18,
-      shadowRadius: 12,
-      shadowOffset: { width: 0, height: 4 },
+      paddingHorizontal: spacing.md,
+      borderRadius: BAR_HEIGHT / 2,
+      overflow: 'hidden',
     },
     count: { flex: 1, fontSize: fontSize.sm + 1, fontWeight: '600', color: p.textPrimary, marginLeft: spacing.xs },
     button: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },

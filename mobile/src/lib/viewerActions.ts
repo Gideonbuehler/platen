@@ -2,16 +2,15 @@
  * Which actions the photo viewer offers for a photo, in order, and which of
  * them fit on its bar.
  *
- * The bar labels every action, so it holds at most five; past that the last
- * place becomes More, which opens the rest in a sheet. Icons alone had fitted
- * six, but nobody could tell a reaction from a favourite or info from
- * comments without trying them.
+ * The bar holds six; past that the last place becomes More, which opens the
+ * rest in a sheet. Delete is always on the bar, never under More.
  */
 
 export type ViewerActionKey =
   | 'react'
   | 'comments'
   | 'favourite'
+  | 'album'
   | 'share'
   | 'save'
   | 'edit'
@@ -45,16 +44,23 @@ export function viewerActions(context: ViewerContext): ViewerActionKey[] {
       'react',
       'comments',
       'share',
+      ...(context.ownPhoto ? (['delete'] as const) : []),
       ...(context.onPhone ? [] : (['save'] as const)),
       'info',
-      ...(context.ownPhoto ? (['delete'] as const) : []),
     ];
   }
-  return ['favourite', 'share', ...(editable ? (['edit'] as const) : []), 'info', 'delete'];
+  return [
+    'favourite',
+    ...(context.ownPhoto ? (['album'] as const) : []),
+    'share',
+    'delete',
+    'info',
+    ...(editable ? (['edit'] as const) : []),
+  ];
 }
 
 /** The most the bar holds, More included. */
-export const BAR_MAX = 5;
+export const BAR_MAX = 6;
 
 /** What goes on the bar and what goes under More. */
 export function splitActions<T>(actions: readonly T[], max: number = BAR_MAX): { bar: T[]; more: T[] } {

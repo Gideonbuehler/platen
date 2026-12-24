@@ -1,6 +1,7 @@
 import { config } from '../config.js';
 import { sql } from '../db/index.js';
 import { MOTION_PHOTO_MIME_TYPES } from '../services/media.js';
+import { nameMissingPlaces } from '../services/places.js';
 import { enqueueMany } from './queue.js';
 
 /**
@@ -123,6 +124,8 @@ export async function backfillEnabledFeatures(log: (message: string) => void): P
   if (unboarded > 0) log(`Queued ${unboarded} video(s) for scrubbing previews.`);
   const unscanned = await queueUnscannedMotionPhotos();
   if (unscanned > 0) log(`Queued ${unscanned} photo(s) to look for motion-photo clips.`);
+  const placed = await nameMissingPlaces();
+  if (placed > 0) log(`Found where ${placed} photo(s) were taken.`);
   if (config.ENABLE_ML) {
     const queued = await queueMissingEmbeddings();
     if (queued > 0) log(`Queued ${queued} photo(s) for the search index.`);
