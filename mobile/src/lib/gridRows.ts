@@ -49,12 +49,16 @@ function wallClock(takenAt: string, offset: string | null): Date {
 /** "Jun", or "Jun 2024" in another year: the scrollbar's handle. */
 export function monthLabel(takenAt: string, offset: string | null, today = new Date()): string {
   const date = wallClock(takenAt, offset);
-  return date.toLocaleDateString(undefined, {
-    month: 'short',
-    year: date.getUTCFullYear() === today.getFullYear() ? undefined : 'numeric',
-    timeZone: 'UTC',
-  });
+  // Asked for on every scroll update while the scrollbar shows, so the
+  // formatters are made once rather than by toLocaleDateString each time.
+  const format =
+    date.getUTCFullYear() === today.getFullYear()
+      ? (monthOnly ??= new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' }))
+      : (monthYear ??= new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' }));
+  return format.format(date);
 }
+let monthOnly: Intl.DateTimeFormat | null = null;
+let monthYear: Intl.DateTimeFormat | null = null;
 
 /**
  * The camera's wall-clock date, matching what the web client shows.
@@ -65,20 +69,36 @@ export function monthLabel(takenAt: string, offset: string | null, today = new D
  * timezone.
  */
 export function dayLabel(takenAt: string, offset: string | null, today = new Date()): string {
+  return labelForDay(cameraDay(takenAt, offset), today);
+}
+
+/** The camera's wall-clock date as one number, yyyymmdd: cheap to compare and to key a cache by. */
+function cameraDay(takenAt: string, offset: string | null): number {
   const date = wallClock(takenAt, offset);
+  return date.getUTCFullYear() * 10_000 + (date.getUTCMonth() + 1) * 100 + date.getUTCDate();
+}
 
-  const isToday =
-    date.getUTCFullYear() === today.getFullYear() &&
-    date.getUTCMonth() === today.getMonth() &&
-    date.getUTCDate() === today.getDate();
-  if (isToday) return 'Today';
+// Made once: building a formatter is most of what toLocaleDateString costs on
+// Hermes, and a grid used to pay it for every photo on every rebuild.
+let withYear: Intl.DateTimeFormat | null = null;
+let withoutYear: Intl.DateTimeFormat | null = null;
 
-  return date.toLocaleDateString(undefined, {
-    month: 'long',
-    day: 'numeric',
-    year: date.getUTCFullYear() === today.getFullYear() ? undefined : 'numeric',
-    timeZone: 'UTC',
-  });
+function labelForDay(day: number, today: Date): string {
+  if (!Number.isFinite(day)) return 'Invalid Date';
+  const year = Math.floor(day / 10_000);
+  const month = Math.floor(day / 100) % 100;
+  const date = day % 100;
+
+  if (year === today.getFullYear() && month === today.getMonth() + 1 && date === today.getDate()) return 'Today';
+
+  const sameYear = year === today.getFullYear();
+  const format = sameYear
+    ? (withoutYear ??= new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', timeZone: 'UTC' }))
+    : (withYear ??= new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }));
+  const noon = new Date(0);
+  noon.setUTCFullYear(year, month - 1, date);
+  noon.setUTCHours(12);
+  return format.format(noon);
 }
 
 /** Days as headers with their photos in rows of `columns`; or, ungrouped, rows only. */
@@ -108,8 +128,17 @@ export function buildRows<T extends GridAsset>(
     rows.push({ kind: 'header', key: `h:${label}:${rows.length}`, label, place });
     pushRows(label, place, day, `${label}:${rows.length}`);
   };
+  // Each day is labelled once, not once per photo: this runs for the whole
+  // library whenever it grows or the column count changes.
+  let lastDay = -1;
   for (const asset of assets) {
-    const next = dayLabel(asset.takenAt, asset.takenAtOffset, today);
+    const dayNumber = cameraDay(asset.takenAt, asset.takenAtOffset);
+    if (dayNumber === lastDay) {
+      day.push(asset);
+      continue;
+    }
+    lastDay = dayNumber;
+    const next = labelForDay(dayNumber, today);
     if (next !== label) {
       flush();
       label = next;
