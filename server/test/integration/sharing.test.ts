@@ -129,6 +129,37 @@ describe('a shared album', () => {
     assert.equal(original.statusCode, 200);
   });
 
+  it('gathers photos filed while they upload into one post, and tells people once', async () => {
+    const me = api(member.token);
+    const batch = 'b7a1c0de-0000-4000-8000-000000000001';
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await upload(h.app, member.token, uniqueBytes())).asset.id);
+    const file = (assetIds: string[], done: boolean) =>
+      me.post(`/api/albums/${albumId}/assets`, { assetIds, batch: { id: batch, done } });
+
+    const pushes = await capturePushes(async () => {
+      assert.equal((await file([ids[0]!], false)).statusCode, 200);
+      assert.equal((await file([ids[1]!], false)).statusCode, 200);
+      assert.equal((await file([ids[2]!], true)).statusCode, 200);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }, 1);
+    assert.equal(pushes.length, 1);
+    assert.match(pushes[0]!.body, /3 photos/);
+
+    const feed = (await api(owner.token).get(`/api/albums/${albumId}/activity`)).json() as {
+      items: { id: string; assetCount: number }[];
+    };
+    assert.deepEqual(feed.items.filter((item) => item.id === batch).map((item) => item.assetCount), [3]);
+
+    // Someone else's batch cannot be written into, or announced.
+    const mine = (await upload(h.app, owner.token, uniqueBytes())).asset.id;
+    await api(owner.token).post(`/api/albums/${albumId}/assets`, { assetIds: [mine], batch: { id: batch, done: false } });
+    const after = (await api(owner.token).get(`/api/albums/${albumId}/activity`)).json() as typeof feed;
+    assert.deepEqual(after.items.filter((item) => item.id === batch).map((item) => item.assetCount), [3]);
+    await me.del(`/api/albums/${albumId}/assets`, { assetIds: ids });
+    await api(owner.token).del(`/api/albums/${albumId}/assets`, { assetIds: [mine] });
+  });
+
   it('takes comments and reactions on a photo', async () => {
     const memberPhoto = (
       (await api(owner.token).get(`/api/albums/${albumId}/assets`)).json() as { items: { id: string; ownerId: string }[] }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconAlbums, IconPlus, IconSpinner, IconUsers } from '../components/Icons';
 import type { Album } from '@platen/shared';
@@ -9,6 +9,7 @@ import './Albums.css';
 
 export function AlbumsPage() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
 
@@ -20,10 +21,10 @@ export function AlbumsPage() {
 
   const createAlbum = useMutation({
     mutationFn: (albumName: string) => api.createAlbum({ name: albumName }),
-    onSuccess: () => {
+    // Opened at once: the next thing is to put photos in it.
+    onSuccess: (album) => {
       void queryClient.invalidateQueries({ queryKey: ['albums'] });
-      setCreating(false);
-      setName('');
+      navigate(`/albums/${album.id}`);
     },
   });
 

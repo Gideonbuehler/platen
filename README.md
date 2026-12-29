@@ -34,9 +34,16 @@ platen/
   keeps its aspect ratio. Panoramas stay panoramas.
 - **Videos** — stored, thumbnailed via ffmpeg, and streamed with byte-range
   requests so seeking works.
+- **Upload into an album** — on the web, **Add photos** inside an album, or
+  **Upload** and pick one. Files dropped on an open album go into it too. They
+  join as they arrive, also ones already in your library, and people in a
+  shared album hear of it once. On an iPhone, keep Platen open while it uploads.
 - **iPhone photos** — HEIC is decoded on the server, so it shows everywhere. A
   Live Photo's still and .mov are put back together as one photo that plays,
   however and in whatever order the two files arrive; both originals are kept.
+  Downloading one on the web gives both files in a zip. Import the two together
+  into Photos on a Mac to have the Live Photo back; a website cannot save one to
+  an iPhone's Photos, only an app can.
 - **Camera RAW** — .ARW, .CR2/.CR3, .NEF, .DNG and friends are stored untouched.
   libvips cannot decode RAW, so previews come from the full-size JPEG the camera
   embeds, extracted with exiftool. You get a real thumbnail and the untouched

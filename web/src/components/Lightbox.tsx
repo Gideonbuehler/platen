@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Asset, AssetExif } from '@platen/shared';
-import { assetDownloadUrl, assetMotionUrl, assetOriginalUrl, assetPreviewUrl } from '../lib/api';
+import { assetDownloadUrl, assetLiveDownloadUrl, assetMotionUrl, assetOriginalUrl, assetPreviewUrl } from '../lib/api';
 import { LivePhoto } from './LivePhoto';
 import { captureWallClock, formatCaptureTime } from '../lib/justified';
 import { usePhotoSocial } from '../hooks/usePhotoSocial';
@@ -73,7 +73,10 @@ export function Lightbox({
   onDelete,
   previewUrl = (asset) => assetPreviewUrl(asset.id, asset.updatedAt),
   originalUrl = (asset) => assetOriginalUrl(asset.id, asset.updatedAt),
-  downloadUrl = (asset) => assetDownloadUrl(asset.id, asset.updatedAt),
+  downloadUrl = (asset) =>
+    asset.motionPhoto
+      ? assetLiveDownloadUrl(asset.id, asset.updatedAt)
+      : assetDownloadUrl(asset.id, asset.updatedAt),
   readOnly = false,
   allowDownload = true,
   album,
@@ -312,9 +315,13 @@ export function Lightbox({
         </button>
 
         <div className="lightbox-title">
-          <span className="lightbox-filename">{asset.originalFilename}</span>
+          <span className="lightbox-filename">
+            {wallClock.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}
+          </span>
           <span className="lightbox-position">
-            {index + 1} of {assets.length}
+            {wallClock.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })}
+            {' · '}
+            {(index + 1).toLocaleString()} of {assets.length.toLocaleString()}
             {zoom.isZoomed && ` · ${Math.round(zoom.state.scale * 100)}%`}
           </span>
         </div>
@@ -600,7 +607,12 @@ export function Lightbox({
 
       {showInfo && (
         <aside className="lightbox-info">
-          <h3>Details</h3>
+          <div className="lightbox-info-head">
+            <h3>Details</h3>
+            <button type="button" className="btn btn-icon btn-ghost" onClick={() => setShowInfo(false)} aria-label="Close details">
+              <IconClose size={18} />
+            </button>
+          </div>
 
           <dl>
             {!readOnly && <FacesPanel assetId={asset.id} />}
@@ -629,8 +641,13 @@ export function Lightbox({
                 {asset.motionPhoto && !readOnly && (
                   <>
                     <br />
+                    Download only the{' '}
+                    <a href={assetDownloadUrl(asset.id, asset.updatedAt)} download>
+                      photo
+                    </a>{' '}
+                    or the{' '}
                     <a href={assetMotionUrl(asset.id, true)} download>
-                      Download its video
+                      video
                     </a>
                   </>
                 )}

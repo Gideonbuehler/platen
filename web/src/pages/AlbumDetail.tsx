@@ -7,6 +7,7 @@ import type { Asset } from '@platen/shared';
 import {
   IconAlbums,
   IconChevronLeft,
+  IconPlus,
   IconShare,
   IconSpinner,
   IconTrash,
@@ -15,7 +16,8 @@ import { Lightbox } from '../components/Lightbox';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { SelectionBar } from '../components/SelectionBar';
 import { useAuth } from '../hooks/useAuth';
-import { api } from '../lib/api';
+import { useUploads, useUploadTarget } from '../hooks/useUploads';
+import { api, assetPreviewUrl } from '../lib/api';
 import { inviteMessage, isShared, smsHref } from '../lib/invite';
 import './Albums.css';
 
@@ -41,6 +43,9 @@ export function AlbumDetailPage() {
     queryFn: () => api.album(id!),
     enabled: Boolean(id),
   });
+
+  const { pickFiles } = useUploads();
+  useUploadTarget(album?.canEdit ? album : null);
 
   const { data: page } = useQuery({
     queryKey: ['album-assets', id],
@@ -140,8 +145,11 @@ export function AlbumDetailPage() {
         Albums
       </Link>
 
-      <header className="album-detail-header">
-        <div>
+      <header className={`album-hero${album.coverAssetId ? ' has-cover' : ''}`}>
+        {album.coverAssetId && (
+          <img className="album-hero-cover" src={assetPreviewUrl(album.coverAssetId, album.updatedAt)} alt="" />
+        )}
+        <div className="album-hero-title">
           <h1>{album.name}</h1>
           <p className="albums-subtitle">
             {album.assetCount} {album.assetCount === 1 ? 'item' : 'items'}
@@ -150,7 +158,12 @@ export function AlbumDetailPage() {
         </div>
 
         <div className="album-detail-actions">
-          {album.assetCount > 0 && view === 'photos' && <GridSizeControl />}
+          {album.canEdit && (
+            <button type="button" className="btn btn-primary" onClick={() => pickFiles(album)}>
+              <IconPlus size={17} />
+              Add photos
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary"
@@ -335,6 +348,12 @@ export function AlbumDetailPage() {
         </div>
       )}
 
+      {album.assetCount > 0 && view === 'photos' && (
+        <div className="album-grid-tools">
+          <GridSizeControl />
+        </div>
+      )}
+
       {view === 'activity' ? (
         <AlbumActivity album={album} assets={assets} self={user?.id} onOpenPhoto={openPhoto} />
       ) : (
@@ -349,9 +368,15 @@ export function AlbumDetailPage() {
               <h2>This album is empty</h2>
               <p>
                 {album.canEdit
-                  ? 'Select photos in your timeline and choose “Add to album”.'
+                  ? 'Upload photos straight into it, or select some in your timeline and choose “Add to album”.'
                   : 'Photos people add will show here.'}
               </p>
+              {album.canEdit && (
+                <button type="button" className="btn btn-primary" onClick={() => pickFiles(album)}>
+                  <IconPlus size={17} />
+                  Add photos
+                </button>
+              )}
             </div>
           }
         />

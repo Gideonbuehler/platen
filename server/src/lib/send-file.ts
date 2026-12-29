@@ -41,6 +41,12 @@ export function parseRange(
   return { start, end };
 }
 
+/** Has the browser save the response under this name. */
+export function attachAs(reply: FastifyReply, name: string): void {
+  const safe = basename(name).replace(/["\\\r\n]/g, '');
+  reply.header('Content-Disposition', `attachment; filename="${safe}"`);
+}
+
 /** Sends a file with range support — required for seekable <video>. */
 export async function sendFile(
   reply: FastifyReply,
@@ -60,10 +66,7 @@ export async function sendFile(
   reply.header('Cache-Control', options.cacheControl);
   reply.header('ETag', `"${info.size}-${info.mtimeMs}"`);
 
-  if (options.downloadName) {
-    const safe = basename(options.downloadName).replace(/["\\\r\n]/g, '');
-    reply.header('Content-Disposition', `attachment; filename="${safe}"`);
-  }
+  if (options.downloadName) attachAs(reply, options.downloadName);
 
   const range = parseRange(options.rangeHeader, info.size);
   if (range === 'unsatisfiable') {

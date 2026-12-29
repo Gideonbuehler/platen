@@ -14,9 +14,9 @@ const PHASES = {
 /** The corner panel that follows an upload. */
 export function UploadPanel() {
   const { summary, notices, retryFailed, dismiss } = useUploads();
-  const { total, uploaded, duplicates, failed, current, active } = summary;
+  const { total, uploaded, duplicates, failed, unfiled, album, current, active } = summary;
   const finished = uploaded + duplicates + failed.length;
-  const needsReading = failed.length > 0 || notices.length > 0;
+  const needsReading = failed.length > 0 || unfiled.length > 0 || notices.length > 0;
 
   // Leaves by itself after a clean run. With something to read it waits for
   // Dismiss: an overnight import's failures must still be there in the morning.
@@ -50,6 +50,12 @@ export function UploadPanel() {
         )}
       </div>
 
+      {album && (
+        <p className="shell-uploads-note">
+          {active ? 'Going to' : 'In'} <strong>{album.name}</strong>
+        </p>
+      )}
+
       {active && current && (
         <div className="shell-uploads-current">
           <span className="shell-uploads-name">
@@ -81,12 +87,20 @@ export function UploadPanel() {
               <li>and {(failed.length - MAX_LISTED).toLocaleString()} more</li>
             )}
           </ul>
-          {!active && (
-            <button type="button" className="btn shell-uploads-retry" onClick={retryFailed}>
-              Try the failed files again
-            </button>
-          )}
         </>
+      )}
+
+      {unfiled.map(({ album: missed, count, error }) => (
+        <p key={missed.id} className="shell-uploads-note is-error">
+          {count.toLocaleString()} {count === 1 ? 'photo is' : 'photos are'} in your library but could not be added to{' '}
+          {missed.name}: {error}
+        </p>
+      ))}
+
+      {!active && (failed.length > 0 || unfiled.length > 0) && (
+        <button type="button" className="btn btn-secondary shell-uploads-retry" onClick={retryFailed}>
+          Try again
+        </button>
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -207,11 +208,17 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
   app.post('/:id/assets', async (request) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const { assetIds, caption } = z
+    const { assetIds, caption, batch } = z
       .object({
         assetIds: z.array(z.string().uuid()).min(1).max(5000),
         /** Said with the photos: shown with them in the album's feed and on each photo. */
         caption: z.string().trim().max(2000).optional(),
+        /**
+         * Photos filed a few at a time while they upload. Calls with the same
+         * id share one post in the feed, and people hear of it once, when
+         * `done` comes with the last of them.
+         */
+        batch: z.object({ id: z.string().uuid(), done: z.boolean() }).optional(),
       })
       .parse(request.body);
 
@@ -225,13 +232,24 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       RETURNING asset_id
     `;
 
-    if (added.length > 0) {
-      const addedIds = added.map((row) => row.asset_id);
-      const text = caption || null;
+    let addedIds = added.map((row) => row.asset_id);
+    const text = caption || null;
+    if (addedIds.length > 0) {
       await sql`
-        INSERT INTO album_activity (album_id, user_id, kind, body, asset_ids)
-        VALUES (${id}, ${userId}, 'added', ${text}, ${addedIds}::uuid[])
+        INSERT INTO album_activity (id, album_id, user_id, kind, body, asset_ids)
+        VALUES (${batch?.id ?? randomUUID()}, ${id}, ${userId}, 'added', ${text}, ${addedIds}::uuid[])
+        ON CONFLICT (id) DO UPDATE SET asset_ids = album_activity.asset_ids || EXCLUDED.asset_ids
+        WHERE album_activity.album_id = ${id} AND album_activity.user_id = ${userId}
       `;
+    }
+    if (batch?.done) {
+      const [post] = await sql<{ asset_ids: string[] }[]>`
+        SELECT asset_ids FROM album_activity WHERE id = ${batch.id} AND album_id = ${id} AND user_id = ${userId}
+      `;
+      addedIds = post?.asset_ids ?? [];
+    }
+
+    if (addedIds.length > 0 && batch?.done !== false) {
       const [me] = await sql<{ name: string }[]>`SELECT name FROM users WHERE id = ${userId}`;
       notifyAlbum(id, userId, {
         title: album.name,

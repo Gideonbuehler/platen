@@ -12,10 +12,7 @@
   margin: 0 auto;
   max-width: 720px;
   padding: var(--space-2) var(--space-3);
-  background: var(--surface-overlay);
-  border: 1px solid var(--border-default);
   border-radius: var(--radius-full);
-  box-shadow: var(--shadow-lg), var(--ring-inset);
   animation: rise-in var(--duration-base) var(--ease);
 }
 
@@ -51,7 +48,7 @@
 }
 
 .selection-action {
-  height: 34px;
+  height: 40px;
   padding: 0 var(--space-3);
   border-radius: var(--radius-full);
   font-size: var(--text-sm);
@@ -73,7 +70,7 @@
   .selection-bar {
     left: calc(var(--space-3) + var(--safe-left));
     right: calc(var(--space-3) + var(--safe-right));
-    bottom: calc(var(--space-3) + var(--safe-bottom));
+    bottom: max(var(--space-4), var(--safe-bottom));
   }
 
   /* Below this width the labels are what overflow first; the icons still
@@ -83,6 +80,6 @@
   }
 
   .selection-action {
-    padding: 0 var(--space-2);
+    padding: 0 var(--space-3);
   }
 }

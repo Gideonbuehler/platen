@@ -3,33 +3,34 @@
  *
  * Dark is the primary theme, not an afterthought: photographs carry their own
  * colour, and a near-black surround keeps the UI from competing with them.
- * The base is a very slightly blue-shifted charcoal rather than pure black —
+ * The colours are the phone app's (mobile/src/lib/theme.ts), so the two feel
+ * like one app. The base is near-black with purple in it rather than pure black —
  * pure #000 makes dark image edges disappear into the page and makes the whole
  * interface look like an OLED test card.
  */
 
 :root {
   /* --- Surfaces (dark, default) ------------------------------------------ */
-  --surface-base: #0b0b0e;
-  --surface-raised: #141418;
-  --surface-overlay: #1c1c22;
-  --surface-hover: #24242b;
-  --surface-active: #2d2d36;
+  --surface-base: #08070d;
+  --surface-raised: #15111f;
+  --surface-overlay: #1e1832;
+  --surface-hover: #2b2341;
+  --surface-active: #372d54;
 
   /* Scrims sit over photography, so they are pure black at low alpha rather
      than a tinted grey, which would cast a colour over the image. */
-  --scrim-soft: rgba(0, 0, 0, 0.4);
+  --scrim-soft: rgba(5, 3, 10, 0.55);
   --scrim-strong: rgba(0, 0, 0, 0.82);
 
   /* --- Text -------------------------------------------------------------- */
-  --text-primary: #f4f4f6;
-  --text-secondary: #a1a1ad;
-  --text-tertiary: #6e6e7a;
+  --text-primary: #f3f1fa;
+  --text-secondary: #aaa4be;
+  --text-tertiary: #8f88a6;
   --text-inverse: #0b0b0e;
 
   /* --- Lines ------------------------------------------------------------- */
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border-default: rgba(255, 255, 255, 0.12);
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-default: rgba(255, 255, 255, 0.14);
   --border-strong: rgba(255, 255, 255, 0.2);
 
   /* --- Accent -------------------------------------------------------------
@@ -43,6 +44,24 @@
   --accent-muted: rgba(139, 124, 246, 0.16);
   --accent-border: rgba(139, 124, 246, 0.4);
   --accent-contrast: #0f0a2a;
+
+  /* Text and icons in purple, and purple deep enough for white text on it. */
+  --accent-text: #b9adff;
+  --accent-strong: #6a4fd8;
+  --accent-strong-hover: #7b61ea;
+  /* What is selected: a tab, a segment. */
+  --selected: rgba(104, 78, 214, 0.42);
+
+  /* --- Glass --------------------------------------------------------------
+     The sidebar, the dock, sheets and bars: a translucent purple with a fine
+     edge and light along the top. Blurred only where few of them are on screen
+     at once; a blur is redrawn whenever anything behind it moves. */
+  --glass: rgba(30, 23, 50, 0.62);
+  --glass-solid: rgba(30, 23, 50, 0.94);
+  --glass-edge: rgba(255, 255, 255, 0.13);
+  --glass-shine: rgba(255, 255, 255, 0.16);
+  --chip: rgba(255, 255, 255, 0.07);
+  --chip-hover: rgba(255, 255, 255, 0.12);
 
   --danger: #f2555a;
   --danger-muted: rgba(242, 85, 90, 0.14);
@@ -62,14 +81,14 @@
   --text-md: 0.9375rem;   /* 15px — body */
   --text-lg: 1.125rem;    /* 18px — section titles */
   --text-xl: 1.5rem;      /* 24px — page titles */
-  --text-2xl: 2rem;       /* 32px — display */
+  --text-2xl: 2.125rem;       /* 32px — display */
 
   --weight-normal: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
 
   /* Negative tracking on large type; positive on small caps-ish labels. */
-  --tracking-tight: -0.02em;
+  --tracking-tight: -0.03em;
   --tracking-normal: 0;
   --tracking-wide: 0.04em;
 
@@ -89,8 +108,8 @@
   /* --- Radii --------------------------------------------------------------- */
   --radius-sm: 6px;
   --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 20px;
+  --radius-lg: 18px;
+  --radius-xl: 26px;
   --radius-full: 999px;
 
   /* --- Elevation ----------------------------------------------------------
@@ -98,19 +117,21 @@
      shadow alone — shadow on near-black is nearly invisible. */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.5);
-  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.6);
+  --shadow-lg: 0 16px 44px rgba(6, 2, 15, 0.55);
   --ring-inset: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 
   /* --- Motion -------------------------------------------------------------
      One easing curve throughout. It decelerates hard, which reads as
      "settling into place" rather than "sliding". */
   --ease: cubic-bezier(0.2, 0, 0, 1);
+  /* Goes a little past and comes back: for things you press and move. */
+  --spring: cubic-bezier(0.3, 1.45, 0.5, 1);
   --duration-fast: 120ms;
   --duration-base: 200ms;
   --duration-slow: 320ms;
 
   /* --- Layout -------------------------------------------------------------- */
-  --sidebar-width: 232px;
+  --sidebar-width: 248px;
   --sidebar-width-collapsed: 68px;
   --header-height: 60px;
   --grid-gap: 3px;
@@ -155,6 +176,17 @@
   --accent-muted: rgba(91, 75, 214, 0.12);
   --accent-border: rgba(91, 75, 214, 0.35);
   --accent-contrast: #ffffff;
+
+  --accent-text: #5b4bd6;
+  --accent-strong: #5b4bd6;
+  --accent-strong-hover: #4a3bc2;
+  --selected: rgba(91, 75, 214, 0.16);
+  --glass: rgba(250, 249, 253, 0.72);
+  --glass-solid: rgba(250, 249, 253, 0.97);
+  --glass-edge: rgba(0, 0, 0, 0.08);
+  --glass-shine: rgba(255, 255, 255, 0.9);
+  --chip: rgba(40, 20, 90, 0.05);
+  --chip-hover: rgba(40, 20, 90, 0.09);
 
   --danger: #cf2f37;
   --danger-muted: rgba(207, 47, 55, 0.1);

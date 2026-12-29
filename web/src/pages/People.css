@@ -36,8 +36,8 @@
   gap: var(--space-2);
   margin-bottom: var(--space-4);
   padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
+  border-radius: 18px;
+  background: var(--chip);
   border: 1px solid var(--border-subtle);
   font-size: var(--text-sm);
   color: var(--text-secondary);
@@ -55,7 +55,7 @@
   gap: var(--space-4);
   margin-bottom: var(--space-4);
   padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
+  border-radius: 18px;
   background: var(--accent-muted);
   border: 1px solid var(--accent-border);
   font-size: var(--text-sm);
@@ -86,7 +86,7 @@
 }
 
 .person-card:hover {
-  background: var(--surface-raised);
+  background: var(--chip);
   transform: translateY(-2px);
 }
 

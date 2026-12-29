@@ -260,6 +260,10 @@ export const assetOriginalUrl = (id: string, version?: string) =>
 export const assetDownloadUrl = (id: string, version?: string) =>
   `${mediaUrl(`/assets/${id}/original`, version)}&download=true`;
 
+/** Both files of a Live Photo, zipped; any other photo comes as it is. */
+export const assetLiveDownloadUrl = (id: string, version?: string) =>
+  `${assetDownloadUrl(id, version)}&live=true`;
+
 /** A Live or motion photo's clip; `download` gives the iPhone's own .mov. */
 export const assetMotionUrl = (id: string, download = false) =>
   `${mediaUrl(`/assets/${id}/motion`)}${download ? '&download=true' : ''}`;
@@ -481,11 +485,12 @@ export const api = {
     request<UploadCheckResponse>('/assets/check', { method: 'POST', body: { checksums } }),
 
   /** Which of these files need no upload: stored, and not sitting in the trash. */
-  alreadyStored: async (checksums: string[]): Promise<Set<string>> => {
+  /** The library's copy of each of these files it already has, by checksum. */
+  alreadyStored: async (checksums: string[]): Promise<Map<string, string>> => {
     const { existing, trashed = [] } = await api.checkUploads(checksums);
     // Uploading a trashed photo again is what brings it back, so send those.
     const inTrash = new Set(trashed);
-    return new Set(Object.keys(existing).filter((checksum) => !inTrash.has(checksum)));
+    return new Map(Object.entries(existing).filter(([checksum]) => !inTrash.has(checksum)));
   },
 
   uploadFile: async (
@@ -544,6 +549,9 @@ export const api = {
       method: 'POST',
       body: { assetIds, ...(caption ? { caption } : {}) },
     }),
+  /** Files photos into an album as they upload; see the route for `batch`. */
+  fileInAlbum: (id: string, assetIds: string[], batch: { id: string; done: boolean }) =>
+    request<{ added: number }>(`/albums/${id}/assets`, { method: 'POST', body: { assetIds, batch } }),
   removeFromAlbum: (id: string, assetIds: string[]) =>
     request<void>(`/albums/${id}/assets`, { method: 'DELETE', body: { assetIds }, raw: true }),
   shareAlbumWith: (id: string, email: string, canEdit = false) =>
