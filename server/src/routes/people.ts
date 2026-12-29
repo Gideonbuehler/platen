@@ -70,7 +70,7 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
            JOIN assets fa ON fa.id = f.asset_id
           WHERE fa.owner_id = ${userId}) AS faces
       FROM assets a
-      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL
+      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
     `;
 
     return {
@@ -132,7 +132,7 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
       FROM faces f
       JOIN assets a ON a.id = f.asset_id
       LEFT JOIN asset_exif e ON e.asset_id = a.id
-      WHERE f.person_id = ${id} AND a.deleted_at IS NULL AND a.owner_id = ${userId}
+      WHERE f.person_id = ${id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND a.owner_id = ${userId}
       ORDER BY a.taken_at DESC, a.id DESC
     `;
     return { items: rows.map(toAssetDto), nextCursor: null };

@@ -95,7 +95,8 @@ type Filters = z.infer<typeof filterSchema>;
 
 /** Builds the shared WHERE clause for every timeline-ish query. */
 function buildWhere(userId: string, f: Filters) {
-  const parts = [sql`a.owner_id = ${userId}`];
+  // A Live Photo's video is part of its still, never an item of its own.
+  const parts = [sql`a.owner_id = ${userId}`, sql`a.live_photo_id IS NULL`];
 
   parts.push(f.trashed ? sql`a.deleted_at IS NOT NULL` : sql`a.deleted_at IS NULL`);
 
@@ -283,15 +284,20 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     // Buffers as a single bytea rather than a bytea[], and decoding in SQL keeps
     // the (owner_id, checksum) index usable for the lookup.
     const lowered = checksums.map((c) => c.toLowerCase());
-    const rows = await sql<{ id: string; checksum: Buffer }[]>`
-      SELECT id, checksum FROM assets
+    const rows = await sql<{ id: string; checksum: Buffer; trashed: boolean }[]>`
+      SELECT id, checksum, deleted_at IS NOT NULL AS trashed FROM assets
       WHERE owner_id = ${userId}
         AND checksum IN (SELECT decode(hex, 'hex') FROM unnest(${lowered}::text[]) AS t(hex))
     `;
 
     const existing: Record<string, string> = {};
-    for (const row of rows) existing[Buffer.from(row.checksum).toString('hex')] = row.id;
-    return { existing } satisfies UploadCheckResponse;
+    const trashed: string[] = [];
+    for (const row of rows) {
+      const checksum = Buffer.from(row.checksum).toString('hex');
+      existing[checksum] = row.id;
+      if (row.trashed) trashed.push(checksum);
+    }
+    return { existing, trashed } satisfies UploadCheckResponse;
   });
 
   /**
@@ -518,7 +524,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       FROM assets a
       JOIN asset_exif e ON e.asset_id = a.id
       WHERE a.owner_id = ${userId}
-        AND a.deleted_at IS NULL
+        AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
         AND a.is_archived = false
         AND e.latitude IS NOT NULL
         AND e.longitude IS NOT NULL
@@ -583,11 +589,11 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     >`
       SELECT id, fingerprint, width, height, type, duration_ms
       FROM assets
-      WHERE owner_id = ${userId} AND deleted_at IS NULL AND is_archived = false AND fingerprint IS NOT NULL
+      WHERE owner_id = ${userId} AND deleted_at IS NULL AND live_photo_id IS NULL AND is_archived = false AND fingerprint IS NOT NULL
     `;
     const [waiting] = await sql<{ count: number }[]>`
       SELECT COUNT(*)::int AS count FROM assets
-      WHERE owner_id = ${userId} AND deleted_at IS NULL AND is_archived = false
+      WHERE owner_id = ${userId} AND deleted_at IS NULL AND live_photo_id IS NULL AND is_archived = false
         AND fingerprint IS NULL AND thumb_status <> 'failed'
     `;
     const pending = waiting?.count ?? 0;
@@ -714,7 +720,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       SELECT EXTRACT(YEAR FROM ${localTaken})::int AS year, COUNT(*)::int AS count
       FROM assets a
       WHERE a.owner_id = ${userId}
-        AND a.deleted_at IS NULL
+        AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
         AND a.is_archived = false
         AND EXTRACT(MONTH FROM ${localTaken}) = ${month}
         AND EXTRACT(DAY FROM ${localTaken}) = ${day}
@@ -730,7 +736,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         SELECT ${sql.unsafe(assetColumns())}
         FROM assets a
         WHERE a.owner_id = ${userId}
-          AND a.deleted_at IS NULL
+          AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
           AND a.is_archived = false
           AND EXTRACT(YEAR FROM ${localTaken}) = ${year}
           AND EXTRACT(MONTH FROM ${localTaken}) = ${month}
@@ -864,13 +870,36 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
    * A motion photo's clip, copied out of the original when its thumbnail was
    * made. Not cached like the previews: players ask for ranges of it, and it
    * is fetched once per hold rather than once per tile.
+   *
+   * `download` gives a Live Photo's own .mov, as the iPhone wrote it.
    */
   app.get('/:id/motion', MEDIA_ROUTE, async (request, reply) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const query = z.object({ download: queryBoolean.optional() }).parse(request.query);
     const row = await loadMediaAsset(id, userId);
+
+    if (query.download) {
+      const [video] = await sql<MediaRow[]>`
+        SELECT a.id, a.owner_id, a.storage_path, a.mime_type, a.original_filename, l.path AS library_root
+        FROM assets a LEFT JOIN external_libraries l ON l.id = a.library_id
+        WHERE a.live_photo_id = ${id}
+      `;
+      if (video) {
+        const path = video.library_root
+          ? originalPathFor(video.storage_path, externalRootPath(video.library_root))
+          : libraryPath(video.storage_path);
+        return sendFile(reply, path, video.mime_type, {
+          rangeHeader: request.headers.range,
+          downloadName: video.original_filename,
+          cacheControl: IMMUTABLE_PRIVATE,
+        });
+      }
+    }
+
     return sendFile(reply, join(thumbsPath(thumbDir(row.owner_id, row.id)), 'motion.mp4'), 'video/mp4', {
       rangeHeader: request.headers.range,
+      downloadName: query.download ? `${row.original_filename.replace(/\.[^.]+$/, '')}.mp4` : undefined,
       cacheControl: IMMUTABLE_PRIVATE,
     });
   });
@@ -928,7 +957,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         { id: string; owner_id: string; storage_path: string; library_id: string | null }[]
       >`
         SELECT id, owner_id, storage_path, library_id FROM assets
-        WHERE id = ANY(${ids}::uuid[]) AND owner_id = ${userId}
+        WHERE (id = ANY(${ids}::uuid[]) OR live_photo_id = ANY(${ids}::uuid[])) AND owner_id = ${userId}
       `;
       const { deleteAssetFiles } = await import('../lib/storage.js');
       for (const row of rows) {
@@ -936,7 +965,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         // the user's own, and forgetting it is the most we may do.
         await deleteAssetFiles(row.owner_id, row.id, row.storage_path, row.library_id !== null);
       }
-      await sql`DELETE FROM assets WHERE id = ANY(${ids}::uuid[]) AND owner_id = ${userId}`;
+      await sql`DELETE FROM assets WHERE id = ANY(${rows.map((row) => row.id)}::uuid[]) AND owner_id = ${userId}`;
     } else {
       await sql`
         UPDATE assets SET deleted_at = now()

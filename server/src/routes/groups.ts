@@ -74,7 +74,7 @@ export async function groupRoutes(app: FastifyInstance): Promise<void> {
       SELECT COUNT(*)::int AS count,
              (ARRAY_AGG(a.id ORDER BY a.taken_at DESC))[1] AS newest
       FROM assets a
-      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND ${groupPhotosWhere(ids, row.match_all)}
+      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND ${groupPhotosWhere(ids, row.match_all)}
     `;
     return toGroupDto(row, stats?.count ?? 0, stats?.newest ?? null);
   };
@@ -174,7 +174,7 @@ export async function groupRoutes(app: FastifyInstance): Promise<void> {
              )::int AS group_people
       FROM assets a
       LEFT JOIN asset_exif e ON e.asset_id = a.id
-      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND ${groupPhotosWhere(ids, row.match_all)}
+      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND ${groupPhotosWhere(ids, row.match_all)}
       ORDER BY a.taken_at DESC, a.id DESC
     `;
     return {

@@ -23,6 +23,7 @@ import {
   generateImageDerivatives,
   generateVideoDerivatives,
   generateVideoStoryboard,
+  makeLiveClip,
   MOTION_PHOTO_MIME_TYPES,
   readImageMetadata,
   readVideoMetadata,
@@ -32,6 +33,7 @@ import { detectFaces, getFaceStatus, writeFaceCrop } from '../services/faces.js'
 import { assignFaceToPerson, pruneEmptyPeople, refreshCoverFaces } from '../services/clustering.js';
 import { scanLibrary } from '../services/scanner.js';
 import { sweepSidecars, writeSidecar } from '../services/sidecar.js';
+import { linkLivePhoto } from '../services/live-photos.js';
 import { nameAssetPlace } from '../services/places.js';
 import { invalidateAsset } from '../services/cache.js';
 import { enqueue } from './queue.js';
@@ -155,6 +157,19 @@ async function handleMetadata(assetId: string): Promise<void> {
   await enqueue('sidecar', { assetId }, `sidecar:${assetId}`);
 
   await nameAssetPlace(assetId);
+
+  // Last, since it compares capture times and lengths.
+  await linkLivePhoto(assetId, meta.contentId);
+}
+
+/** For photos and short videos from before Live Photos were put together. */
+async function handleLivePhoto(assetId: string): Promise<void> {
+  const asset = await loadAsset(assetId);
+  if (!asset) return;
+  const absolute = resolveOriginal(asset);
+  const meta =
+    asset.type === 'video' ? await readVideoMetadata(absolute) : await readImageMetadata(absolute);
+  await linkLivePhoto(assetId, meta.contentId);
 }
 
 /**
@@ -288,6 +303,19 @@ async function storeFingerprint(assetId: string, thumbDirectory: string): Promis
  */
 async function scanMotionPhoto(asset: AssetRow, original: string, outDir: string): Promise<void> {
   if (asset.type !== 'image') return;
+
+  // A Live Photo's clip is a file of its own.
+  const [live] = await sql<{ id: string }[]>`SELECT id FROM assets WHERE live_photo_id = ${asset.id}`;
+  const video = live && (await loadAsset(live.id));
+  if (video) {
+    await makeLiveClip(resolveOriginal(video), outDir);
+    await sql`
+      UPDATE assets SET motion_ms = ${video.duration_ms ?? 0}, motion_scanned_at = now()
+      WHERE id = ${asset.id}
+    `;
+    return;
+  }
+
   const clip = MOTION_PHOTO_MIME_TYPES.includes(asset.mime_type)
     ? await extractMotionClip(original, outDir)
     : null;
@@ -612,6 +640,9 @@ export async function runJob(type: JobType, payload: Record<string, unknown>): P
     case 'motion-photo':
       if (!assetId) throw new Error('motion-photo job requires assetId');
       return handleMotionPhoto(assetId);
+    case 'live-photo':
+      if (!assetId) throw new Error('live-photo job requires assetId');
+      return handleLivePhoto(assetId);
     default:
       throw new Error(`Unknown job type: ${type}`);
   }

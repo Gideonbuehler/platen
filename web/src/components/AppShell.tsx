@@ -3,6 +3,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { useUploads } from '../hooks/useUploads';
+import { UploadPanel } from './UploadPanel';
 import { captureEntries, expandDroppedEntries } from '../lib/dropped-files';
 import {
   IconAlbums,
@@ -15,7 +16,6 @@ import {
   IconPhotos,
   IconSearch,
   IconSettings,
-  IconSpinner,
   IconSun,
   IconTrash,
   IconUpload,
@@ -37,7 +37,7 @@ const NAV_ITEMS = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
   const { resolved, setChoice } = useTheme();
-  const { queue, addFiles, clearFinished } = useUploads();
+  const { addFiles, addDropped } = useUploads();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -82,9 +82,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       const entries = captureEntries(event.dataTransfer);
       const fallback = Array.from(event.dataTransfer.files);
 
-      void expandDroppedEntries(entries).then((files) => {
+      void expandDroppedEntries(entries).then((dropped) => {
         // Older browsers without the Entries API still get plain file drops.
-        addFiles(files.length > 0 ? files : fallback);
+        if (entries.some(Boolean)) addDropped(dropped);
+        else addFiles(fallback);
       });
     };
 
@@ -98,21 +99,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener('dragleave', onDragLeave);
       window.removeEventListener('drop', onDrop);
     };
-  }, [addFiles]);
-
-  const active = queue.filter((item) => item.status === 'uploading' || item.status === 'pending');
-  const failed = queue.filter((item) => item.status === 'error');
-
-  // Dismiss the upload toast on its own once everything has settled. Failures
-  // linger noticeably longer, because they are the only case where the toast
-  // carries information the user still needs to read.
-  useEffect(() => {
-    if (queue.length === 0 || active.length > 0) return;
-
-    const delay = failed.length > 0 ? 15_000 : 4_000;
-    const timer = setTimeout(clearFinished, delay);
-    return () => clearTimeout(timer);
-  }, [queue.length, active.length, failed.length, clearFinished]);
+  }, [addFiles, addDropped]);
 
   return (
     <div className="shell">
@@ -222,49 +209,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {queue.length > 0 && (
-        <div className="shell-uploads card">
-          <div className="shell-uploads-header">
-            {active.length > 0 ? (
-              <>
-                <IconSpinner size={15} />
-                <span>
-                  Uploading {queue.length - active.length + 1} of {queue.length}
-                </span>
-              </>
-            ) : (
-              <span>
-                {queue.length - failed.length} uploaded
-                {failed.length > 0 ? `, ${failed.length} failed` : ''}
-              </span>
-            )}
-            {active.length === 0 && (
-              <button type="button" className="shell-uploads-close" onClick={clearFinished}>
-                Dismiss
-              </button>
-            )}
-          </div>
-
-          {active[0] && (
-            <div className="shell-uploads-current">
-              <span className="shell-uploads-name">{active[0].file.name}</span>
-              <div className="shell-uploads-bar">
-                <div style={{ width: `${Math.round(active[0].progress * 100)}%` }} />
-              </div>
-            </div>
-          )}
-
-          {failed.length > 0 && active.length === 0 && (
-            <ul className="shell-uploads-errors">
-              {failed.slice(0, 3).map((item) => (
-                <li key={item.id}>
-                  <strong>{item.file.name}</strong> — {item.error}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
+      <UploadPanel />
     </div>
   );
 }

@@ -53,9 +53,9 @@ export async function serverRoutes(app: FastifyInstance): Promise<void> {
 
     const [totals] = await sql<{ assets: number; photos: number; videos: number; usage: string }[]>`
       SELECT
-        COUNT(*)::int AS assets,
+        COUNT(*) FILTER (WHERE live_photo_id IS NULL)::int AS assets,
         COUNT(*) FILTER (WHERE type = 'image')::int AS photos,
-        COUNT(*) FILTER (WHERE type = 'video')::int AS videos,
+        COUNT(*) FILTER (WHERE type = 'video' AND live_photo_id IS NULL)::int AS videos,
         COALESCE(SUM(file_size), 0)::text AS usage
       FROM assets WHERE deleted_at IS NULL AND ${scope}
     `;

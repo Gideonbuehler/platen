@@ -202,7 +202,7 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
             ) THEN al.cover_asset_id
             ELSE (
               SELECT aa.asset_id FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
-              WHERE aa.album_id = al.id AND a.deleted_at IS NULL
+              WHERE aa.album_id = al.id AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
               ORDER BY a.taken_at DESC NULLS LAST, a.id DESC
               LIMIT 1
             )
