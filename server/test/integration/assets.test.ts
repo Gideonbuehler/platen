@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -26,6 +27,29 @@ async function filesUnder(dir: string): Promise<string[]> {
 }
 
 const ids = (body: { items: { id: string }[] }) => body.items.map((item) => item.id).sort();
+
+describe('checking before an upload', () => {
+  it('says which stored photos are in the trash', async () => {
+    const kept = uniqueBytes();
+    const binned = uniqueBytes();
+    const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+    await upload(h.app, token, kept);
+    const { id } = (await upload(h.app, token, binned)).asset;
+    const post = (url: string, payload: object) =>
+      h.app.inject({ method: 'POST', url, headers: bearer(token), payload });
+    await post('/api/assets/delete', { ids: [id] });
+
+    const response = await post('/api/assets/check', {
+      checksums: [sha(kept), sha(binned), sha(uniqueBytes())],
+    });
+    const { existing, trashed } = response.json();
+    assert.deepEqual(Object.keys(existing).sort(), [sha(kept), sha(binned)].sort());
+    assert.deepEqual(trashed, [sha(binned)]);
+
+    // Left in the trash it would be counted by the tests below.
+    await post('/api/assets/delete', { ids: [id], permanent: true });
+  });
+});
 
 describe('boolean query parameters', () => {
   it('read "false" as false', async () => {
