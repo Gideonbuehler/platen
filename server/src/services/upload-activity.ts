@@ -11,8 +11,9 @@ import type { UploadActivity, UploadActivityReport } from '@platen/shared';
 /** Reports come every few seconds, but a browser lets a tab in the background
  *  run only once a minute. This long without one and the device has gone. */
 export const SILENT_AFTER_MS = 90_000;
-/** Finished ones stay long enough for a page that only looks now and then to see. */
-const FINISHED_FOR_MS = 60_000;
+/** Finished ones stay a while: a tab that was in the background learns from
+ *  them that there are new photos. They are only shown for the first minute. */
+const FINISHED_FOR_MS = 60 * 60_000;
 const STOPPED_FOR_MS = 24 * 60 * 60 * 1000;
 /** Nobody has this many; a client that makes up ids must not fill the memory. */
 const MAX_DEVICES = 20;
@@ -27,9 +28,12 @@ export function reportUpload(
 ): void {
   let devices = byUser.get(userId);
   if (!devices) byUser.set(userId, (devices = new Map()));
+  // A report sent just before the final one can arrive after it.
+  const before = devices.get(deviceId);
+  if (before?.state === 'done' && report.state !== 'done' && before.startedAt === report.startedAt) return;
   // Newest last, so the one dropped is the one not heard from the longest.
   devices.delete(deviceId);
-  devices.set(deviceId, { ...report, deviceId, updatedAt: new Date(now).toISOString() });
+  devices.set(deviceId, { ...report, deviceId, updatedAt: new Date(now).toISOString(), secondsAgo: 0 });
   if (devices.size > MAX_DEVICES) devices.delete(devices.keys().next().value!);
 }
 
@@ -44,8 +48,10 @@ export function listUploads(userId: string, now = Date.now()): UploadActivity[] 
   for (const [id, activity] of devices) {
     const quiet = now - Date.parse(activity.updatedAt);
     if (activity.state === 'done' ? quiet > FINISHED_FOR_MS : quiet > STOPPED_FOR_MS) devices.delete(id);
-    else if (activity.state !== 'done' && quiet > SILENT_AFTER_MS) shown.push({ ...activity, state: 'stopped' });
-    else shown.push(activity);
+    else {
+      const state = activity.state !== 'done' && quiet > SILENT_AFTER_MS ? 'stopped' : activity.state;
+      shown.push({ ...activity, state, secondsAgo: Math.round(quiet / 1000) });
+    }
   }
   if (devices.size === 0) byUser.delete(userId);
   return shown;

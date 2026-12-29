@@ -1,0 +1,46 @@
+/* The colours are the web version's (web/src/styles/tokens.css). */
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; padding: 28px;
+  font: 14px/1.5 'Segoe UI', system-ui, sans-serif; color: #f3f1fa;
+  background:
+    radial-gradient(60vw 50vh at 15% 0%, rgba(92, 66, 190, 0.45), transparent 70%),
+    radial-gradient(50vw 50vh at 100% 70%, rgba(120, 50, 130, 0.28), transparent 70%), #08070d;
+  background-attachment: fixed;
+}
+h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: -0.02em; }
+h2 { margin: 0 0 4px; font-size: 15px; }
+p { margin: 0; color: #aaa4be; }
+.card {
+  margin-top: 18px; padding: 18px; border-radius: 20px;
+  background: rgba(30, 23, 50, 0.62); border: 1px solid rgba(255, 255, 255, 0.13);
+}
+.centre { max-width: 420px; margin: 14vh auto 0; }
+button {
+  padding: 9px 18px; border: 0; border-radius: 999px; cursor: pointer;
+  font: inherit; font-weight: 600; color: #fff; background: #6a4fd8;
+}
+button:hover { background: #7b61ea; }
+button.quiet { background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.14); font-weight: 500; }
+button.quiet:hover { background: rgba(255, 255, 255, 0.12); }
+button.link { padding: 4px 6px; background: none; color: #aaa4be; font-weight: 400; }
+button.link:hover { color: #f3f1fa; }
+:focus-visible { outline: 2px solid #8b7cf6; outline-offset: 2px; }
+input[type='text'] {
+  width: 100%; margin: 14px 0; padding: 11px 16px; border-radius: 14px; font: inherit; color: inherit;
+  background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.error { margin-top: 10px; color: #ff8f93; }
+.row { display: flex; align-items: center; gap: 12px; }
+.row > .grow { flex: 1; min-width: 0; }
+.buttons { display: flex; gap: 10px; margin-top: 14px; }
+.path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ul { list-style: none; margin: 10px 0 0; padding: 0; }
+li.row { padding: 8px 0; border-top: 1px solid rgba(255, 255, 255, 0.09); }
+.failed { max-height: 180px; overflow: auto; font-size: 12px; color: #ff8f93; overflow-wrap: anywhere; }
+.bar { height: 4px; margin-top: 12px; border-radius: 9px; overflow: hidden; background: rgba(255, 255, 255, 0.1); }
+.bar div { height: 100%; border-radius: 9px; background: #8b7cf6; transition: width 0.3s; }
+label.row { cursor: pointer; padding: 6px 0; }
+input[type='checkbox'] { width: 18px; height: 18px; accent-color: #7b61ea; }
+[hidden] { display: none !important; }

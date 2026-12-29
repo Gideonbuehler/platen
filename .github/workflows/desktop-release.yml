@@ -1,0 +1,56 @@
+name: Desktop release
+
+# Publishes the Windows app whenever a change to it reaches main. Installed
+# copies look at the release named "desktop" every few hours and update
+# themselves from it (desktop/src/updates.ts). Versions count up by themselves.
+#
+# The release keeps its name, so that server releases never get in the way.
+
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/desktop-release.yml']
+  workflow_dispatch:
+
+# One after the other: an older version must never finish last.
+concurrency:
+  group: desktop-release
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Build and publish the installer
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run dist -- -c.extraMetadata.version=0.1.${{ github.run_number }}
+
+      # latest.yml is what installed copies read, so it goes last: by then the
+      # installer it names is there.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view desktop > /dev/null 2>&1 || gh release create desktop \
+            --target "$GITHUB_SHA" --latest=false --title "Platen for Windows" \
+            --notes "Download the newest Platen-Setup file below. Once installed, the app updates itself."
+          gh release upload desktop release/*.exe release/*.blockmap --clobber
+          gh release upload desktop release/latest.yml --clobber

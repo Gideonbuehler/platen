@@ -24,7 +24,7 @@ it('keeps quiet about a run that sent nothing, and survives a failing server', (
 });
 
 it('describes the others', () => {
-  const base = { deviceId: 'd', deviceName: 'PC', kind: 'desktop', startedAt: '', updatedAt: '', total: 10, done: 4, failed: 1, album: 'Trip', current: { name: 'x', progress: 0.5 } } as const;
+  const base = { deviceId: 'd', deviceName: 'PC', kind: 'desktop', startedAt: '', updatedAt: '', secondsAgo: 0, total: 10, done: 4, failed: 1, album: 'Trip', current: { name: 'x', progress: 0.5 } } as const;
   assert.deepEqual(describeUpload({ ...base, state: 'uploading' }), { detail: '4 of 10 into Trip, 1 failed', fraction: 0.55 });
   assert.equal(describeUpload({ ...base, state: 'stopped' }).fraction, null);
 });

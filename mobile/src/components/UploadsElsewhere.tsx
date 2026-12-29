@@ -30,7 +30,7 @@ export function UploadsElsewhere() {
       let next: UploadActivity[] = [];
       try {
         const [all, own] = await Promise.all([api.uploadActivity(), getDeviceId()]);
-        next = all.filter((one) => one.deviceId !== own);
+        next = all.filter((one) => one.deviceId !== own && (one.state !== 'done' || one.secondsAgo < 60));
       } catch {
         // Offline, or a server from before this existed.
       }

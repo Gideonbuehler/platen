@@ -15,3 +15,5 @@ web-build/
 coverage/
 .vscode/
 .idea/
+# The desktop app's installers.
+desktop/release/

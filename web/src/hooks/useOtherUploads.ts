@@ -11,6 +11,8 @@ const WATCH_MS = 4_000;
 const IDLE_MS = 15_000;
 /** How often the photos arriving from elsewhere are fetched for the grid. */
 const REFRESH_MS = 20_000;
+/** How long to say that another device has finished. */
+const FINISHED_SECONDS = 60;
 
 /** One per tab, kept over a reload so that the tab knows its own unfinished upload. */
 function tabId(): string {
@@ -71,6 +73,8 @@ export function useOtherUploads(summary: UploadSummary): {
     },
     // The other devices are watching this one, even if nobody is looking here.
     refetchIntervalInBackground: active,
+    // Nothing is asked while the page is hidden, so catch up at once.
+    refetchOnWindowFocus: 'always',
     retry: false,
   });
 
@@ -84,11 +88,18 @@ export function useOtherUploads(summary: UploadSummary): {
     };
   }, [active, queryClient, report]);
 
-  // What another device sends belongs in this one's grid too.
-  const arrived = (data ?? []).filter((one) => one.deviceId !== id).reduce((sum, one) => sum + one.done, 0);
-  const shown = useRef({ arrived: 0, at: 0 });
+  // What another device sends belongs in this one's grid too. Told apart by
+  // run, since a second one on the same device starts counting from nothing.
+  const arrived = data
+    ?.filter((one) => one.deviceId !== id && one.done > 0)
+    .map((one) => `${one.deviceId} ${one.startedAt} ${one.done}`)
+    .sort()
+    .join();
+  const shown = useRef<{ arrived?: string; at: number }>({ at: 0 });
   useEffect(() => {
-    if (arrived <= shown.current.arrived) {
+    if (arrived === undefined || arrived === shown.current.arrived) return;
+    // Just opened: the grid is as new as this is.
+    if (shown.current.arrived === undefined || arrived === '') {
       shown.current.arrived = arrived;
       return;
     }
@@ -109,6 +120,7 @@ export function useOtherUploads(summary: UploadSummary): {
       const own = one.deviceId === id;
       return { ...one, own, state: own && one.state !== 'done' ? 'stopped' : one.state };
     })
+    .filter((one) => one.state !== 'done' || one.secondsAgo < FINISHED_SECONDS)
     .filter((one) => !(one.own && (active || one.state === 'done')) && !hidden.has(`${one.deviceId} ${one.startedAt}`));
 
   const dismiss = useCallback((upload: OtherUpload) => {

@@ -778,4 +778,6 @@ export interface UploadActivity extends Omit<UploadActivityReport, 'state'> {
   /** Stopped: nothing heard for a while. Its page was closed, or it lost its connection. */
   state: UploadActivityReport['state'] | 'stopped';
   updatedAt: IsoDate;
+  /** Since it was last heard from, by the server's clock. */
+  secondsAgo: number;
 }

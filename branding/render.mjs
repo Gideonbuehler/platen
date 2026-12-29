@@ -295,6 +295,11 @@ await png('mobile/assets/splash-icon.png', svg(scaled(0.26, MARK)), 1024);
 // Shown on the sign-in screen.
 await png('mobile/assets/mark.png', svg(MARK), 256);
 
+// Desktop. The tray's are cropped close: at 16 pixels the margin is wasted.
+await png('desktop/assets/icon.png', svg(MARK), 512);
+await png('desktop/assets/tray.png', svg(`${scaled(1.45, LETTERMARK)}`), 16);
+await png('desktop/assets/tray@2x.png', svg(`${scaled(1.45, LETTERMARK)}`), 32);
+
 // Android widget picker.
 await png('mobile/assets/widget-preview-photo.png', PHOTO_PREVIEW.markup, PHOTO_PREVIEW.size);
 await png('mobile/assets/widget-preview-backup.png', BACKUP_PREVIEW.markup, BACKUP_PREVIEW.w, {

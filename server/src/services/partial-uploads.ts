@@ -44,6 +44,9 @@ export interface NewPartial {
 
 const pathOf = (id: string) => join(config.UPLOAD_TMP_PATH, `${PREFIX}${id}`);
 
+/** From the disk: ENOSPC, EIO and so on. A closed connection says ECONNRESET, or has no errno at all. */
+const isDiskError = (err: unknown) => (err as NodeJS.ErrnoException).syscall === 'write' || (err as NodeJS.ErrnoException).syscall === 'open';
+
 /** The request now writing to each one. One process serves an install, so memory will do. */
 const writers = new Map<string, { source: Readable; finished: Promise<void> }>();
 
@@ -117,7 +120,13 @@ export async function appendPartial(
         else done(null, chunk);
       },
     });
-    await pipeline(source, guard, createWriteStream(pathOf(partial.id), { flags: 'a' }));
+    await pipeline(source, guard, createWriteStream(pathOf(partial.id), { flags: 'a' })).catch((err: unknown) => {
+      // The sender went away, which is what this is all for: not a server error.
+      if (source.destroyed && !(err instanceof HttpError) && !isDiskError(err)) {
+        throw new HttpError(400, 'cut_short', 'The connection closed before the whole piece arrived.');
+      }
+      throw err;
+    });
   } finally {
     writers.delete(partial.id);
     finish();

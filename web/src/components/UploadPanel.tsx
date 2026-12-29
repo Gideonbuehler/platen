@@ -40,7 +40,9 @@ function Elsewhere({ upload, onDismiss }: { upload: OtherUpload; onDismiss: () =
     uploading: `${amount}${album ? ` into ${album}` : ''}${current ? ` · ${current.name}` : ''}`,
     waiting: `${amount} · waiting for its connection`,
     stopped: own
-      ? `Stopped at ${amount}. Choose the same photos again and it carries on from there.`
+      ? album
+        ? `Stopped at ${amount}. Open ${album} and add the same photos again: it carries on from there.`
+        : `Stopped at ${amount}. Choose the same photos again and it carries on from there.`
       : `Stopped at ${amount}. Open Platen there to carry on.`,
     done: `${done.toLocaleString()} ${done === 1 ? 'photo' : 'photos'} uploaded`,
   }[state];
@@ -63,7 +65,7 @@ function Elsewhere({ upload, onDismiss }: { upload: OtherUpload; onDismiss: () =
           <div style={{ width: `${part * 100}%` }} />
         </div>
       )}
-      {own && (
+      {own && !album && (
         <button type="button" className="btn btn-secondary shell-uploads-retry" onClick={() => pickFiles()}>
           Choose photos
         </button>

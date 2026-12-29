@@ -31,10 +31,19 @@ test('a device that goes quiet reads as stopped, and is dropped a day later', ()
   assert.deepEqual(listUploads('u3', 25 * 3_600_000), []);
 });
 
-test('a finished one is shown for a minute', () => {
+test('a finished one is kept for an hour, with its age', () => {
   reportUpload('u4', 'pc', report({ state: 'done' }), 0);
-  assert.equal(listUploads('u4', 50_000)[0]!.state, 'done');
-  assert.deepEqual(listUploads('u4', 61_000), []);
+  const [kept] = listUploads('u4', 200_000);
+  assert.deepEqual([kept!.state, kept!.secondsAgo], ['done', 200]);
+  assert.deepEqual(listUploads('u4', 3_601_000), []);
+});
+
+test('a late report does not bring back a finished run, but a new run shows', () => {
+  reportUpload('u6', 'pc', report({ state: 'done' }));
+  reportUpload('u6', 'pc', report());
+  assert.equal(listUploads('u6')[0]!.state, 'done');
+  reportUpload('u6', 'pc', report({ startedAt: '2026-01-01T01:00:00.000Z' }));
+  assert.equal(listUploads('u6')[0]!.state, 'uploading');
 });
 
 test('keeps only the devices heard from last', () => {
