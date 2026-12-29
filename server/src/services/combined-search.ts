@@ -128,7 +128,7 @@ async function byContent(userId: string, where: Condition, vectors: QueryVectors
   const rows = await sql<AssetRow[]>`
     WITH fits AS MATERIALIZED (
       SELECT a.id FROM assets a
-      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND ${where}
+      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND ${where}
     ), ranked AS MATERIALIZED (
       SELECT em.asset_id,
              em.embedding <=> ${vectors.query}::vector AS distance,
@@ -153,7 +153,7 @@ async function byDetails(userId: string, where: Condition, text: string): Promis
     SELECT ${sql.unsafe(assetColumnsWithExif())}
     FROM assets a
     LEFT JOIN asset_exif e ON e.asset_id = a.id
-    WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND ${where}
+    WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND ${where}
       ${
         text
           ? sql`AND (
@@ -173,7 +173,7 @@ async function livesSouth(userId: string): Promise<boolean> {
   const [row] = await sql<{ south: boolean | null }[]>`
     SELECT AVG(CASE WHEN e.latitude < 0 THEN 1 ELSE 0 END) > 0.5 AS south
     FROM asset_exif e JOIN assets a ON a.id = e.asset_id
-    WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND e.latitude IS NOT NULL AND e.latitude <> 0
+    WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND e.latitude IS NOT NULL AND e.latitude <> 0
   `;
   return row?.south ?? false;
 }
@@ -202,7 +202,7 @@ export async function combinedSearch(options: CombinedSearchOptions): Promise<Co
     sql<{ id: string; name: string }[]>`SELECT id, name FROM people_groups WHERE owner_id = ${userId}`,
     sql<Place[]>`
       SELECT DISTINCT e.city, e.state, e.country FROM asset_exif e JOIN assets a ON a.id = e.asset_id
-      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND e.country IS NOT NULL
+      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND e.country IS NOT NULL
     `,
     /summer|winter|spring|autumn|fall/i.test(options.query) ? livesSouth(userId) : false,
   ]);

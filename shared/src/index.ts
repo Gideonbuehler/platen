@@ -165,7 +165,8 @@ export interface Asset {
   storyboard: VideoStoryboard | null;
   /**
    * Set on a motion photo: a still with a short clip in the same file, as
-   * Samsung and Pixel cameras write. The clip is at `/assets/:id/motion`.
+   * Samsung and Pixel cameras write, or an iPhone's Live Photo, whose clip
+   * came as a file of its own. The clip is at `/assets/:id/motion`.
    */
   motionPhoto: MotionPhoto | null;
   createdAt: IsoDate;
@@ -606,7 +607,8 @@ export type JobType =
   | 'dominant-color'
   | 'thumbhash'
   | 'storyboard'
-  | 'motion-photo';
+  | 'motion-photo'
+  | 'live-photo';
 
 export interface JobStats {
   type: JobType;

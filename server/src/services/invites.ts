@@ -23,7 +23,7 @@ export async function findInvite(token: string): Promise<InviteRow> {
     SELECT i.id, i.album_id, al.name AS album_name, al.owner_id, al.cover_asset_id,
            cover.owner_id AS cover_owner_id, u.name AS inviter_name, i.can_edit,
            (SELECT COUNT(*)::int FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
-             WHERE aa.album_id = al.id AND a.deleted_at IS NULL) AS asset_count
+             WHERE aa.album_id = al.id AND a.deleted_at IS NULL AND a.live_photo_id IS NULL) AS asset_count
     FROM album_invites i
     JOIN albums al ON al.id = i.album_id
     JOIN users u ON u.id = i.created_by

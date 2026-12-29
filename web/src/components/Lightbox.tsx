@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Asset, AssetExif } from '@platen/shared';
-import { assetDownloadUrl, assetOriginalUrl, assetPreviewUrl } from '../lib/api';
+import { assetDownloadUrl, assetMotionUrl, assetOriginalUrl, assetPreviewUrl } from '../lib/api';
+import { LivePhoto } from './LivePhoto';
 import { captureWallClock, formatCaptureTime } from '../lib/justified';
 import { usePhotoSocial } from '../hooks/usePhotoSocial';
 import { useViewerSwipe } from '../hooks/useViewerSwipe';
@@ -120,6 +121,7 @@ export function Lightbox({
    * those the 1600px preview already is the highest resolution available and
    * requesting the original just yields a broken image.
    */
+  const stillRef = useRef<HTMLImageElement | null>(null);
   const originalIsDisplayable = /^image\/(jpeg|png|webp|gif|avif|bmp)$/.test(asset?.mimeType ?? '');
 
   // Past roughly 1.5x the preview has no more detail to give, so the
@@ -476,11 +478,13 @@ export function Lightbox({
                       )}
                     </div>
                   ) : (
+                    <>
                     <img
                       // The neighbour prefetch below means a preview is usually
                       // in the cache already, so its load event can fire before
                       // React attaches a handler.
                       ref={(image) => {
+                        stillRef.current = image;
                         if (image?.complete && image.naturalWidth > 0) markLoaded(page.id);
                       }}
                       src={wantOriginal ? originalUrl(page) : previewUrl(page)}
@@ -501,6 +505,11 @@ export function Lightbox({
                         transition: zoom.panning ? 'none' : undefined,
                       }}
                     />
+                    {/* Not on public share pages, which serve no clips. */}
+                    {page.motionPhoto && !readOnly && loaded && !zoom.isZoomed && (
+                      <LivePhoto url={assetMotionUrl(page.id)} still={stillRef} />
+                    )}
+                    </>
                   )}
                 </div>
               );
@@ -617,6 +626,14 @@ export function Lightbox({
                   {formatBytes(asset.fileSize)}
                   {asset.width && asset.height ? ` · ${asset.width} × ${asset.height}` : ''}
                 </span>
+                {asset.motionPhoto && !readOnly && (
+                  <>
+                    <br />
+                    <a href={assetMotionUrl(asset.id, true)} download>
+                      Download its video
+                    </a>
+                  </>
+                )}
               </dd>
             </div>
 

@@ -26,6 +26,7 @@
     "fastify": "^5.2.1",
     "ioredis": "^5.4.2",
     "jose": "^5.9.6",
+    "libheif-js": "^1.23.7",
     "onnxruntime-node": "^1.20.1",
     "postgres": "^3.4.5",
     "qrcode": "^1.5.4",
