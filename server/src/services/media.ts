@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile, open } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { appleContentId, normalizeContentId } from '../lib/apple-maker-note.js';
+import { heicToPng, isHeic } from '../lib/heic.js';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import type { VideoStoryboard } from '@platen/shared';
@@ -28,6 +30,8 @@ sharp.concurrency(1);
 sharp.cache({ files: 0 });
 
 export interface MediaMetadata {
+  /** Apple's identifier, shared by the two files of a Live Photo. */
+  contentId: string | null;
   width: number | null;
   height: number | null;
   durationMs: number | null;
@@ -80,6 +84,7 @@ function str(value: unknown): string | null {
 
 export async function readImageMetadata(path: string): Promise<MediaMetadata> {
   const result: MediaMetadata = {
+    contentId: null,
     width: null,
     height: null,
     durationMs: null,
@@ -108,6 +113,7 @@ export async function readImageMetadata(path: string): Promise<MediaMetadata> {
       tiff: true,
       exif: true,
       gps: true,
+      makerNote: true,
       translateValues: false,
       reviveValues: true,
     });
@@ -130,6 +136,8 @@ export async function readImageMetadata(path: string): Promise<MediaMetadata> {
         longitude: num(tags.longitude),
         altitude: num(tags.GPSAltitude),
       };
+
+      if (tags.makerNote instanceof Uint8Array) result.contentId = appleContentId(tags.makerNote);
 
       result.takenAtOffset = str(tags.OffsetTimeOriginal ?? tags.OffsetTime);
       const taken = tags.DateTimeOriginal ?? tags.CreateDate ?? tags.ModifyDate;
@@ -305,6 +313,7 @@ export async function extractEmbeddedPreview(sourcePath: string): Promise<Embedd
 
 export async function readVideoMetadata(path: string): Promise<MediaMetadata> {
   const result: MediaMetadata = {
+    contentId: null,
     width: null,
     height: null,
     durationMs: null,
@@ -348,6 +357,8 @@ export async function readVideoMetadata(path: string): Promise<MediaMetadata> {
     // Muxers that know no time write zero, which reads as 1970 or 1904.
     result.takenAt = plausibleOrNull(new Date(created));
   }
+
+  result.contentId = normalizeContentId(tags['com.apple.quicktime.content.identifier']);
 
   const location = tags['com.apple.quicktime.location.ISO6709'] ?? tags['location'];
   if (location) {
@@ -447,6 +458,19 @@ export async function generateImageDerivatives(
   // giving up, since plenty of odd formats carry one.
   let decodeFrom = sourcePath;
   let extracted: EmbeddedPreview | null = null;
+
+  // Told by its contents: iPhone photos renamed to .jpg are common.
+  if (await isHeicFile(sourcePath)) {
+    const path = join(tmpdir(), `${randomUUID()}.png`);
+    try {
+      await writeFile(path, await heicToPng(await readFile(sourcePath)));
+      extracted = { path, orientation: 1 }; // libheif has already turned it upright
+      decodeFrom = path;
+    } catch {
+      // Damaged or unusual: the paths below may still find a preview in it.
+      await rm(path, { force: true });
+    }
+  }
 
   if (isRawExtension(sourcePath)) {
     extracted = await extractEmbeddedPreview(sourcePath);
@@ -686,6 +710,42 @@ export async function hasFfmpeg(): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Writes a Live Photo's video as `motion.mp4` beside the still's previews.
+ *
+ * Re-encoded rather than copied: iPhones record HEVC in a .mov, which many
+ * browsers and Android phones will not play. It is three seconds long, so
+ * this takes about as long as the thumbnail did.
+ */
+export async function makeLiveClip(videoPath: string, outputDir: string): Promise<void> {
+  await mkdir(outputDir, { recursive: true });
+  const staging = join(outputDir, `motion.${randomUUID()}.tmp`);
+  try {
+    await run('ffmpeg', [
+      '-v', 'error', '-y', '-i', videoPath,
+      '-map', '0:v:0', '-map', '0:a:0?', '-map_metadata', '-1',
+      '-vf', "scale='min(1440,iw)':'min(1440,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', '-b:a', '128k',
+      '-movflags', '+faststart', '-f', 'mp4', staging,
+    ]);
+    await rename(staging, join(outputDir, 'motion.mp4'));
+  } catch (err) {
+    await rm(staging, { force: true });
+    throw err;
+  }
+}
+
+async function isHeicFile(path: string): Promise<boolean> {
+  const file = await open(path, 'r');
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(64), 0, 64, 0);
+    return isHeic(buffer.subarray(0, bytesRead));
+  } finally {
+    await file.close();
   }
 }
 

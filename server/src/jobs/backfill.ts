@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { sql } from '../db/index.js';
+import { LIVE_VIDEO_MAX_MS } from '../services/live-photos.js';
 import { MOTION_PHOTO_MIME_TYPES } from '../services/media.js';
 import { nameMissingPlaces } from '../services/places.js';
 import { enqueueMany } from './queue.js';
@@ -110,6 +111,25 @@ export async function queueUnscannedMotionPhotos(): Promise<number> {
   return enqueueMany('motion-photo', unscanned.map((row) => row.id));
 }
 
+/**
+ * HEICs, iPhone JPEGs and short QuickTime videos never read for the identifier that
+ * joins a Live Photo's two files: everything from before the server looked.
+ */
+export async function queueUnlinkedLivePhotos(): Promise<number> {
+  const unread = await sql<{ id: string }[]>`
+    SELECT a.id FROM assets a
+    LEFT JOIN asset_exif e ON e.asset_id = a.id
+    WHERE a.deleted_at IS NULL
+      AND a.live_scanned_at IS NULL
+      AND (
+        a.mime_type IN ('image/heic', 'image/heif')
+        OR (a.mime_type = 'image/jpeg' AND e.make ILIKE 'apple')
+        OR (a.mime_type = 'video/quicktime' AND a.duration_ms BETWEEN 1 AND ${LIVE_VIDEO_MAX_MS})
+      )
+  `;
+  return enqueueMany('live-photo', unread.map((row) => row.id));
+}
+
 /** At startup: catch up whichever features are on, and repair dates. */
 export async function backfillEnabledFeatures(log: (message: string) => void): Promise<void> {
   const redated = await queueImplausibleDates();
@@ -124,6 +144,8 @@ export async function backfillEnabledFeatures(log: (message: string) => void): P
   if (unboarded > 0) log(`Queued ${unboarded} video(s) for scrubbing previews.`);
   const unscanned = await queueUnscannedMotionPhotos();
   if (unscanned > 0) log(`Queued ${unscanned} photo(s) to look for motion-photo clips.`);
+  const unlinked = await queueUnlinkedLivePhotos();
+  if (unlinked > 0) log(`Queued ${unlinked} file(s) to put Live Photos back together.`);
   const placed = await nameMissingPlaces();
   if (placed > 0) log(`Found where ${placed} photo(s) were taken.`);
   if (config.ENABLE_ML) {

@@ -56,7 +56,7 @@ const albumColumns = (userId: string) => sql`
   (SELECT name FROM users WHERE id = al.owner_id) AS owner_name,
   (SELECT thumbhash FROM assets WHERE id = al.cover_asset_id) AS cover_thumbhash,
   (SELECT COUNT(*)::int FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
-    WHERE aa.album_id = al.id AND a.deleted_at IS NULL) AS asset_count,
+    WHERE aa.album_id = al.id AND a.deleted_at IS NULL AND a.live_photo_id IS NULL) AS asset_count,
   (SELECT COALESCE(json_agg(json_build_object('id', u.id, 'name', u.name, 'email', u.email, 'canEdit', au.can_edit)
                             ORDER BY au.joined_at), '[]'::json)
      FROM album_users au JOIN users u ON u.id = au.user_id
@@ -134,7 +134,7 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
         // asset id into the array.
         await tx`
           INSERT INTO album_assets (album_id, asset_id, added_by)
-          SELECT ${album.id}, a.id, ${userId} FROM assets a
+          SELECT DISTINCT ${album.id}::uuid, COALESCE(a.live_photo_id, a.id), ${userId}::uuid FROM assets a
           WHERE a.id = ANY(${body.assetIds}::uuid[]) AND a.owner_id = ${userId}
           ON CONFLICT DO NOTHING
         `;
@@ -166,7 +166,7 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       FROM album_assets aa
       JOIN assets a ON a.id = aa.asset_id
       LEFT JOIN asset_exif e ON e.asset_id = a.id
-      WHERE aa.album_id = ${id} AND a.deleted_at IS NULL
+      WHERE aa.album_id = ${id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
       ORDER BY a.taken_at DESC, a.id DESC
     `;
     return { items: rows.map(toAssetDto), nextCursor: null };
@@ -219,7 +219,7 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
 
     const added = await sql<{ asset_id: string }[]>`
       INSERT INTO album_assets (album_id, asset_id, added_by)
-      SELECT ${id}, a.id, ${userId} FROM assets a
+      SELECT DISTINCT ${id}::uuid, COALESCE(a.live_photo_id, a.id), ${userId}::uuid FROM assets a
       WHERE a.id = ANY(${assetIds}::uuid[]) AND a.owner_id = ${userId} AND a.deleted_at IS NULL
       ON CONFLICT DO NOTHING
       RETURNING asset_id

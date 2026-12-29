@@ -62,7 +62,7 @@ export async function albumSocialRoutes(app: FastifyInstance): Promise<void> {
           FROM album_assets aa
           JOIN assets a ON a.id = aa.asset_id
           LEFT JOIN asset_exif e ON e.asset_id = a.id
-          WHERE aa.album_id = ${id} AND a.deleted_at IS NULL AND a.id = ANY(${wanted}::uuid[])
+          WHERE aa.album_id = ${id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND a.id = ANY(${wanted}::uuid[])
         `
       : [];
     const byId = new Map(present.map((row) => [row.id, toAssetDto(row)]));
@@ -220,7 +220,7 @@ async function assertInAlbum(
     FROM album_assets aa
     JOIN assets a ON a.id = aa.asset_id
     LEFT JOIN users u ON u.id = aa.added_by
-    WHERE aa.album_id = ${albumId} AND aa.asset_id = ${assetId} AND a.deleted_at IS NULL
+    WHERE aa.album_id = ${albumId} AND aa.asset_id = ${assetId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
   `;
   if (!row) throw notFound('That photo is not in this album.');
   return row;

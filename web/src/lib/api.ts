@@ -260,6 +260,10 @@ export const assetOriginalUrl = (id: string, version?: string) =>
 export const assetDownloadUrl = (id: string, version?: string) =>
   `${mediaUrl(`/assets/${id}/original`, version)}&download=true`;
 
+/** A Live or motion photo's clip; `download` gives the iPhone's own .mov. */
+export const assetMotionUrl = (id: string, download = false) =>
+  `${mediaUrl(`/assets/${id}/motion`)}${download ? '&download=true' : ''}`;
+
 /** Face crops never change once written, so they can be cached hard. */
 export const faceThumbnailUrl = (faceId: string) => mediaUrl(`/people/faces/${faceId}/thumbnail`);
 

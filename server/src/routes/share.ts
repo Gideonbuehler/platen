@@ -96,7 +96,7 @@ async function shareAssets(share: ShareRow): Promise<AssetRow[]> {
       FROM assets a
       LEFT JOIN asset_exif e ON e.asset_id = a.id
       LEFT JOIN external_libraries l ON l.id = a.library_id
-      WHERE a.id = ${share.asset_id} AND a.owner_id = ${share.owner_id} AND a.deleted_at IS NULL
+      WHERE a.id = ${share.asset_id} AND a.owner_id = ${share.owner_id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
     `;
   }
   return sql<AssetRow[]>`
@@ -105,7 +105,7 @@ async function shareAssets(share: ShareRow): Promise<AssetRow[]> {
     JOIN assets a ON a.id = aa.asset_id
     LEFT JOIN asset_exif e ON e.asset_id = a.id
     LEFT JOIN external_libraries l ON l.id = a.library_id
-    WHERE aa.album_id = ${share.album_id} AND a.owner_id = ${share.owner_id} AND a.deleted_at IS NULL
+    WHERE aa.album_id = ${share.album_id} AND a.owner_id = ${share.owner_id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
     ORDER BY a.taken_at DESC, a.id DESC
   `;
 }
@@ -129,7 +129,7 @@ async function assetInShare(share: ShareRow, assetId: string): Promise<AssetRow>
     LEFT JOIN external_libraries l ON l.id = a.library_id
     WHERE a.id = ${assetId}
       AND a.owner_id = ${share.owner_id}
-      AND a.deleted_at IS NULL
+      AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
       AND ${membership}
   `;
   const match = rows[0];
