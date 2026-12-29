@@ -313,6 +313,21 @@
   font-size: var(--text-xs);
   color: var(--danger);
   line-height: 1.5;
+  max-height: 180px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.shell-uploads-note {
+  margin-top: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.shell-uploads-retry {
+  width: 100%;
+  margin-top: var(--space-3);
 }
 
 /* ---------------------------------------------------------------------------

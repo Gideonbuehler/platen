@@ -126,6 +126,10 @@ async function refreshAccessToken(): Promise<string | null> {
         body: JSON.stringify({ refreshToken: auth.refreshToken }),
       });
 
+      // Only a refusal ends the session. A restarting server or a proxy's error
+      // page says nothing about whether this sign-in is still good.
+      if (response.status >= 500 || response.status === 429 || response.status === 408) return null;
+
       if (!response.ok) {
         // Another tab may have rotated the same token a moment earlier: the
         // server honours a refresh token exactly once, and tabs share storage.
@@ -193,8 +197,8 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     const token = await refreshAccessToken();
     if (token) {
       response = await send(token);
-    } else {
-      writeAuth(null);
+    } else if (!readAuth()) {
+      // A refresh that merely failed to get through keeps the session.
       announce(false);
     }
   }
@@ -279,6 +283,72 @@ export const shareOriginalUrl = (key: string, id: string, token?: string | null)
 // ---------------------------------------------------------------------------
 // Typed endpoints
 // ---------------------------------------------------------------------------
+
+/** One attempt at sending a file, with whatever access token is stored now. */
+function sendFile(
+  file: File,
+  onProgress?: (fraction: number) => void,
+  signal?: AbortSignal,
+): Promise<UploadResult> {
+  // XHR rather than fetch: fetch still cannot report upload progress, and a
+  // progress bar matters a lot when someone drops 500 photos into the page.
+  return new Promise((resolve, reject) => {
+    const cancelled = () => new ApiRequestError(0, 'aborted', 'Upload cancelled.');
+    if (signal?.aborted) return reject(cancelled());
+
+    const form = new FormData();
+    form.append('takenAt', new Date(file.lastModified).toISOString());
+    form.append('file', file, file.name);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/assets/upload');
+
+    const token = getAccessToken();
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
+    });
+
+    xhr.addEventListener('load', () => {
+      let body: unknown;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        /* a proxy's error page, say */
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body) {
+        resolve(body as UploadResult);
+      } else {
+        const detail = body as ApiError | undefined;
+        reject(
+          new ApiRequestError(
+            xhr.status,
+            detail?.error ?? 'upload_failed',
+            detail?.message ?? `Upload failed (${xhr.status}).`,
+          ),
+        );
+      }
+    });
+
+    xhr.addEventListener('error', () =>
+      reject(
+        new ApiRequestError(
+          0,
+          'network_error',
+          `Lost the connection while uploading "${file.name}". The server may have restarted, or the file became unreadable mid-transfer.`,
+        ),
+      ),
+    );
+    xhr.addEventListener('abort', () => reject(cancelled()));
+
+    const stop = () => xhr.abort();
+    signal?.addEventListener('abort', stop);
+    xhr.addEventListener('loadend', () => signal?.removeEventListener('abort', stop));
+
+    xhr.send(form);
+  });
+}
 
 export const api = {
   // --- server ---
@@ -406,7 +476,19 @@ export const api = {
   checkUploads: (checksums: string[]) =>
     request<UploadCheckResponse>('/assets/check', { method: 'POST', body: { checksums } }),
 
-  uploadFile: async (file: File, onProgress?: (fraction: number) => void): Promise<UploadResult> => {
+  /** Which of these files need no upload: stored, and not sitting in the trash. */
+  alreadyStored: async (checksums: string[]): Promise<Set<string>> => {
+    const { existing, trashed = [] } = await api.checkUploads(checksums);
+    // Uploading a trashed photo again is what brings it back, so send those.
+    const inTrash = new Set(trashed);
+    return new Set(Object.keys(existing).filter((checksum) => !inTrash.has(checksum)));
+  },
+
+  uploadFile: async (
+    file: File,
+    onProgress?: (fraction: number) => void,
+    signal?: AbortSignal,
+  ): Promise<UploadResult> => {
     // Prove the bytes are actually readable before opening a connection.
     //
     // A file can be listed but unreadable: a OneDrive/iCloud placeholder that
@@ -428,52 +510,20 @@ export const api = {
       throw new ApiRequestError(0, 'file_empty', `"${file.name}" is empty and was skipped.`);
     }
 
-    // XHR rather than fetch: fetch still cannot report upload progress, and a
-    // progress bar matters a lot when someone drops 500 photos into the page.
-    return new Promise((resolve, reject) => {
-      const form = new FormData();
-      form.append('takenAt', new Date(file.lastModified).toISOString());
-      form.append('file', file, file.name);
+    // The access token lasts an hour and a big import far longer, so renew it
+    // here as `request` does; nothing else on the page may be making calls.
+    const auth = readAuth();
+    if (auth && auth.expiresAt <= Date.now()) await refreshAccessToken();
 
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/api/assets/upload');
-
-      const token = getAccessToken();
-      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-
-      xhr.upload.addEventListener('progress', (event) => {
-        if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
-      });
-
-      xhr.addEventListener('load', () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(JSON.parse(xhr.responseText) as UploadResult);
-        } else {
-          let message = `Upload failed (${xhr.status}).`;
-          try {
-            message = (JSON.parse(xhr.responseText) as ApiError).message;
-          } catch {
-            /* keep the generic message */
-          }
-          reject(new ApiRequestError(xhr.status, 'upload_failed', message));
-        }
-      });
-
-      xhr.addEventListener('error', () =>
-        reject(
-          new ApiRequestError(
-            0,
-            'network_error',
-            `Lost the connection while uploading "${file.name}". The server may have restarted, or the file became unreadable mid-transfer.`,
-          ),
-        ),
-      );
-      xhr.addEventListener('abort', () =>
-        reject(new ApiRequestError(0, 'aborted', 'Upload cancelled.')),
-      );
-
-      xhr.send(form);
-    });
+    try {
+      return await sendFile(file, onProgress, signal);
+    } catch (error) {
+      if (!(error instanceof ApiRequestError) || error.status !== 401) throw error;
+      if (await refreshAccessToken()) return sendFile(file, onProgress, signal);
+      if (!readAuth()) announce(false);
+      else throw new ApiRequestError(0, 'network_error', 'Could not reach the server to renew your sign-in.');
+      throw error;
+    }
   },
 
   // --- albums ---

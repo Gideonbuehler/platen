@@ -283,15 +283,20 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     // Buffers as a single bytea rather than a bytea[], and decoding in SQL keeps
     // the (owner_id, checksum) index usable for the lookup.
     const lowered = checksums.map((c) => c.toLowerCase());
-    const rows = await sql<{ id: string; checksum: Buffer }[]>`
-      SELECT id, checksum FROM assets
+    const rows = await sql<{ id: string; checksum: Buffer; trashed: boolean }[]>`
+      SELECT id, checksum, deleted_at IS NOT NULL AS trashed FROM assets
       WHERE owner_id = ${userId}
         AND checksum IN (SELECT decode(hex, 'hex') FROM unnest(${lowered}::text[]) AS t(hex))
     `;
 
     const existing: Record<string, string> = {};
-    for (const row of rows) existing[Buffer.from(row.checksum).toString('hex')] = row.id;
-    return { existing } satisfies UploadCheckResponse;
+    const trashed: string[] = [];
+    for (const row of rows) {
+      const checksum = Buffer.from(row.checksum).toString('hex');
+      existing[checksum] = row.id;
+      if (row.trashed) trashed.push(checksum);
+    }
+    return { existing, trashed } satisfies UploadCheckResponse;
   });
 
   /**

@@ -224,6 +224,8 @@ export interface UploadCheckRequest {
 export interface UploadCheckResponse {
   /** Map of checksum -> existing asset id for the ones already stored. */
   existing: Record<string, string>;
+  /** The checksums in `existing` whose photo is in the trash. */
+  trashed?: string[];
 }
 
 /** What one phone has backed up: its own ids for the files, and what they became. */
