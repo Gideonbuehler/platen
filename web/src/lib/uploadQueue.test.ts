@@ -241,3 +241,32 @@ it('a file that fails and is retried still reaches its album', async () => {
   await t.done();
   assert.deepEqual(log.calls.map((call) => [call.ids, call.done]), [[['late'], true]]);
 });
+
+it('waits out a lost connection, however long, without failing anything', async () => {
+  let away = 40;
+  const t = make({
+    upload: async (file) => {
+      if (away > 0) throw fault(0, 'network_error');
+      return { id: file.name, duplicate: false };
+    },
+    waitForServer: async () => away-- > 0,
+  });
+  t.queue.add(files(5));
+  await t.done();
+  assert.deepEqual([t.summary().uploaded, t.summary().failed.length], [5, 0]);
+});
+
+it('keeps going as long as each attempt gets further', async () => {
+  let reached = 0;
+  const t = make({
+    upload: async (_file, onProgress) => {
+      reached += 0.05;
+      onProgress(reached);
+      if (reached < 0.95) throw fault(0, 'network_error');
+      return { id: 'x', duplicate: false };
+    },
+  });
+  t.queue.add(files(1));
+  await t.done();
+  assert.equal(t.summary().uploaded, 1);
+});

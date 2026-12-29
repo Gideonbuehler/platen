@@ -27,13 +27,17 @@ import type {
   ServerStats,
   TwoFactorSetup,
   TwoFactorStatus,
+  PartialUploadStart,
   ShareLink,
   TimelineBucket,
+  UploadActivity,
+  UploadActivityReport,
   UploadCheckResponse,
   UploadResult,
   User,
 } from '@platen/shared';
 import { localDay } from './searchWords';
+import { PIECES_FROM, sendInPieces, xhrSend } from './transfer';
 
 const STORAGE_KEY = 'platen.auth';
 
@@ -292,69 +296,57 @@ export const shareOriginalUrl = (key: string, id: string, token?: string | null)
 // Typed endpoints
 // ---------------------------------------------------------------------------
 
-/** One attempt at sending a file, with whatever access token is stored now. */
-function sendFile(
-  file: File,
-  onProgress?: (fraction: number) => void,
-  signal?: AbortSignal,
-): Promise<UploadResult> {
-  // XHR rather than fetch: fetch still cannot report upload progress, and a
-  // progress bar matters a lot when someone drops 500 photos into the page.
-  return new Promise((resolve, reject) => {
-    const cancelled = () => new ApiRequestError(0, 'aborted', 'Upload cancelled.');
-    if (signal?.aborted) return reject(cancelled());
-
-    const form = new FormData();
-    form.append('takenAt', new Date(file.lastModified).toISOString());
-    form.append('file', file, file.name);
-
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/assets/upload');
-
+/** Tries once more with a new access token if the first is refused. */
+async function renewing<T>(send: (headers: Record<string, string>) => Promise<T>): Promise<T> {
+  const headers = (): Record<string, string> => {
     const token = getAccessToken();
-    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  };
+  // The access token lasts an hour and a big import far longer, so renew it
+  // here as `request` does; nothing else on the page may be making calls.
+  const auth = readAuth();
+  if (auth && auth.expiresAt <= Date.now()) await refreshAccessToken();
+  try {
+    return await send(headers());
+  } catch (error) {
+    if ((error as { status?: number }).status !== 401) throw error;
+    if (await refreshAccessToken()) return send(headers());
+    if (!readAuth()) announce(false);
+    else throw new ApiRequestError(0, 'network_error', 'Could not reach the server to renew your sign-in.');
+    throw error;
+  }
+}
 
-    xhr.upload.addEventListener('progress', (event) => {
-      if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
-    });
+/** `fetch` says no more than "TypeError" when the connection is down. */
+function asNetworkError(error: unknown): never {
+  if (error instanceof ApiRequestError || (error as Error).name === 'AbortError') throw error;
+  throw new ApiRequestError(0, 'network_error', 'Lost the connection to the server.');
+}
 
-    xhr.addEventListener('load', () => {
-      let body: unknown;
-      try {
-        body = JSON.parse(xhr.responseText);
-      } catch {
-        /* a proxy's error page, say */
-      }
-      if (xhr.status >= 200 && xhr.status < 300 && body) {
-        resolve(body as UploadResult);
-      } else {
-        const detail = body as ApiError | undefined;
-        reject(
-          new ApiRequestError(
-            xhr.status,
-            detail?.error ?? 'upload_failed',
-            detail?.message ?? `Upload failed (${xhr.status}).`,
-          ),
-        );
-      }
-    });
+/** Whether the server itself answers, not a proxy standing in front of it. */
+async function reachable(): Promise<boolean> {
+  try {
+    const response = await fetch('/api/server/info', { cache: 'no-store', signal: AbortSignal.timeout(10_000) });
+    return response.ok || response.status === 429;
+  } catch {
+    return false;
+  }
+}
 
-    xhr.addEventListener('error', () =>
-      reject(
-        new ApiRequestError(
-          0,
-          'network_error',
-          `Lost the connection while uploading "${file.name}". The server may have restarted, or the file became unreadable mid-transfer.`,
-        ),
-      ),
-    );
-    xhr.addEventListener('abort', () => reject(cancelled()));
-
-    const stop = () => xhr.abort();
-    signal?.addEventListener('abort', stop);
-    xhr.addEventListener('loadend', () => signal?.removeEventListener('abort', stop));
-
-    xhr.send(form);
+/** Resolves after a while, or as soon as there is reason to look again. */
+function nextChance(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      window.removeEventListener('online', done);
+      document.removeEventListener('visibilitychange', done);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    window.addEventListener('online', done);
+    document.addEventListener('visibilitychange', done);
+    signal?.addEventListener('abort', done);
   });
 }
 
@@ -422,6 +414,13 @@ export const api = {
     announce(true);
     return result.user;
   },
+
+  /** A session of its own for the desktop app's folder backup. */
+  deviceSession: (deviceName: string) =>
+    request<AuthTokens>('/auth/device', {
+      method: 'POST',
+      body: { refreshToken: readAuth()?.refreshToken ?? '', deviceName },
+    }),
 
   async logout(): Promise<void> {
     const auth = readAuth();
@@ -497,6 +496,8 @@ export const api = {
     file: File,
     onProgress?: (fraction: number) => void,
     signal?: AbortSignal,
+    /** Known, a large file goes in pieces and can carry on after an interruption. */
+    checksum?: string | null,
   ): Promise<UploadResult> => {
     // Prove the bytes are actually readable before opening a connection.
     //
@@ -519,21 +520,69 @@ export const api = {
       throw new ApiRequestError(0, 'file_empty', `"${file.name}" is empty and was skipped.`);
     }
 
-    // The access token lasts an hour and a big import far longer, so renew it
-    // here as `request` does; nothing else on the page may be making calls.
-    const auth = readAuth();
-    if (auth && auth.expiresAt <= Date.now()) await refreshAccessToken();
-
-    try {
-      return await sendFile(file, onProgress, signal);
-    } catch (error) {
-      if (!(error instanceof ApiRequestError) || error.status !== 401) throw error;
-      if (await refreshAccessToken()) return sendFile(file, onProgress, signal);
-      if (!readAuth()) announce(false);
-      else throw new ApiRequestError(0, 'network_error', 'Could not reach the server to renew your sign-in.');
-      throw error;
+    const takenAt = new Date(file.lastModified).toISOString();
+    if (checksum && file.size >= PIECES_FROM) {
+      return sendInPieces(
+        file,
+        {
+          begin: () =>
+            request<PartialUploadStart>('/assets/uploads', {
+              method: 'POST',
+              body: { checksum, size: file.size, filename: file.name, mimeType: file.type, takenAt },
+              signal,
+            }).catch(asNetworkError),
+          put: async (id, offset, piece, onSent) => {
+            const { received } = await renewing((headers) =>
+              xhrSend<{ received: number }>({
+                method: 'PUT',
+                url: `/api/assets/uploads/${id}?offset=${offset}`,
+                body: piece,
+                headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+                name: file.name,
+                onProgress: onSent,
+                signal,
+              }),
+            );
+            return received;
+          },
+          complete: (id) =>
+            request<UploadResult>(`/assets/uploads/${id}/complete`, { method: 'POST', signal }).catch(asNetworkError),
+        },
+        onProgress,
+      );
     }
+
+    return renewing((headers) => {
+      const form = new FormData();
+      form.append('takenAt', takenAt);
+      form.append('file', file, file.name);
+      return xhrSend<UploadResult>({
+        method: 'POST',
+        url: '/api/assets/upload',
+        body: form,
+        headers,
+        name: file.name,
+        onProgress: (sent, total) => onProgress?.(sent / total),
+        signal,
+      });
+    });
   },
+
+  /** Waits until the server answers. False if it already did, so waiting was not what was needed. */
+  waitForServer: async (signal?: AbortSignal): Promise<boolean> => {
+    if (await reachable()) return false;
+    for (let wait = 3_000; !signal?.aborted; wait = Math.min(wait * 2, 30_000)) {
+      await nextChance(wait, signal);
+      if (await reachable()) break;
+    }
+    return true;
+  },
+
+  // --- what other devices are uploading ---
+  uploadActivity: () => request<UploadActivity[]>('/uploads'),
+  reportUpload: (deviceId: string, report: UploadActivityReport) =>
+    request<UploadActivity[]>(`/uploads/${deviceId}`, { method: 'PUT', body: report }),
+  forgetUpload: (deviceId: string) => request<void>(`/uploads/${deviceId}`, { method: 'DELETE' }),
 
   // --- albums ---
   albums: () => request<Album[]>('/albums'),

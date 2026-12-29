@@ -4,6 +4,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { useUploads } from '../hooks/useUploads';
 import { useDock } from '../hooks/useDock';
+import { desktop } from '../lib/desktop';
 import { UploadPanel } from './UploadPanel';
 import { UploadSheet } from './UploadSheet';
 import { captureEntries, expandDroppedEntries } from '../lib/dropped-files';
@@ -178,6 +179,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <IconSettings size={17} />
                   Settings
                 </button>
+                {desktop && (
+                  <button type="button" className="shell-menu-item" onClick={() => void desktop?.openBackup()}>
+                    <IconUpload size={17} />
+                    Folder backup
+                  </button>
+                )}
                 <button type="button" className="shell-menu-item is-danger" onClick={() => void logout()}>
                   <IconLogout size={17} />
                   Sign out
@@ -230,6 +237,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <IconSettings size={22} />
                 Settings
               </Link>
+              {desktop && (
+                <button type="button" className="more-tile" onClick={() => void desktop?.openBackup()}>
+                  <IconUpload size={22} />
+                  Folder backup
+                </button>
+              )}
             </div>
             <div className="more-account">
               <span className="shell-avatar">{user?.name.charAt(0).toUpperCase() ?? '?'}</span>

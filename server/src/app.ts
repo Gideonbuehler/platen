@@ -20,6 +20,7 @@ import { notificationRoutes } from './routes/notifications.js';
 import { assetRoutes } from './routes/assets.js';
 import { authRoutes } from './routes/auth.js';
 import { publicShareRoutes, shareAdminRoutes } from './routes/share.js';
+import { uploadActivityRoutes } from './routes/uploads.js';
 import { searchRoutes } from './routes/search.js';
 import { serverRoutes } from './routes/server.js';
 import { peopleRoutes } from './routes/people.js';
@@ -129,9 +130,12 @@ export async function buildApp(
     // Media requests are numerous and cheap; only throttle the mutating API.
     // Previews count too: large grid tiles load them, and a fast scroll would
     // otherwise run into the limit and leave tiles blank.
+    // The pieces of a large upload are few and slow, except on a fast network,
+    // where the limit would only hold up a big import.
     allowList: (request) =>
-      request.method === 'GET' &&
-      (request.url.includes('/thumbnail') || request.url.includes('/preview')),
+      (request.method === 'GET' &&
+        (request.url.includes('/thumbnail') || request.url.includes('/preview'))) ||
+      (request.method === 'PUT' && request.url.startsWith('/api/assets/uploads/')),
   });
 
   await app.register(multipart, {
@@ -186,6 +190,7 @@ export async function buildApp(
   await app.register(serverRoutes, { prefix: '/api/server' });
   await app.register(authRoutes, { prefix: '/api/auth' });
   await app.register(assetRoutes, { prefix: '/api/assets' });
+  await app.register(uploadActivityRoutes, { prefix: '/api/uploads' });
   await app.register(albumRoutes, { prefix: '/api/albums' });
   await app.register(albumMirrorRoutes, { prefix: '/api/albums/mirrors' });
   await app.register(albumSocialRoutes, { prefix: '/api/albums' });

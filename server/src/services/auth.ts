@@ -133,6 +133,16 @@ export async function rotateRefreshToken(refreshToken: string): Promise<AuthToke
   return issueTokens(row.user_id, row.is_admin, row.device_name ?? undefined);
 }
 
+/** Whether this is a live refresh token of this person's. */
+export async function ownsRefreshToken(userId: string, refreshToken: string): Promise<boolean> {
+  const rows = await sql`
+    SELECT 1 FROM refresh_tokens
+    WHERE token_hash = ${hashToken(refreshToken)} AND user_id = ${userId}
+      AND revoked_at IS NULL AND expires_at > now()
+  `;
+  return rows.length > 0;
+}
+
 export async function revokeRefreshToken(refreshToken: string): Promise<void> {
   await sql`
     UPDATE refresh_tokens SET revoked_at = now()

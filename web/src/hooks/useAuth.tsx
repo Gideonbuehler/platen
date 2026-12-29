@@ -10,6 +10,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import type { ServerInfo, User } from '@platen/shared';
 import { api, isAuthenticated, onAuthChange } from '../lib/api';
+import { desktop } from '../lib/desktop';
 
 interface AuthContextValue {
   user: User | null;
@@ -85,10 +86,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    await desktop?.signedOut();
     await api.logout();
     setUser(null);
     queryClient.clear();
   }, [queryClient]);
+
+  // In the desktop app, whoever signs in here is who its folders are backed up for.
+  const userId = user?.id;
+  useEffect(() => {
+    if (!desktop || !userId) return;
+    const bridge = desktop;
+    void (async () => {
+      const name = await bridge.needsSession(userId);
+      if (name) await bridge.giveSession(userId, await api.deviceSession(name));
+    })().catch(() => {
+      // The backup window says it is not signed in; opening the app again retries.
+    });
+  }, [userId]);
 
   const refreshUser = useCallback(async () => {
     try {

@@ -32,6 +32,8 @@ import type {
   PeopleGroup,
   PlacePoint,
   ShareLink,
+  UploadActivity,
+  UploadActivityReport,
   User,
 } from '../types';
 
@@ -470,6 +472,12 @@ export const api = {
   serverSettings: () => request<ServerSettingsResponse>('/server/settings'),
   updateServerSettings: (values: Record<string, ServerSettingValue | null>) =>
     request<ServerSettingsResponse>('/server/settings', { method: 'PATCH', body: { values } }),
+
+  // --- uploads under way on the person's devices ---
+  uploadActivity: () => request<UploadActivity[]>('/uploads'),
+  reportUpload: (deviceId: string, report: UploadActivityReport) =>
+    request<UploadActivity[]>(`/uploads/${encodeURIComponent(deviceId)}`, { method: 'PUT', body: report }),
+  forgetUpload: (deviceId: string) => request<void>(`/uploads/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }),
 
   /** Which of these checksums does the server already have? */
   checkUploads: (checksums: string[]) =>

@@ -8,6 +8,7 @@ import { ensureStorageDirs } from './lib/storage.js';
 import { hasFfmpeg } from './services/media.js';
 import { warmUp } from './services/ml.js';
 import { warmUpFaces } from './services/faces.js';
+import { startPartialSweeper } from './services/partial-uploads.js';
 import { closeCache, initCache } from './services/cache.js';
 import { loadStoredSettings } from './services/settings.js';
 
@@ -34,6 +35,7 @@ async function start(): Promise<void> {
   await initCache((msg) => app.log.info(msg));
 
   const stopWorker = startWorker(app.log);
+  const stopSweeper = startPartialSweeper((err) => app.log.warn({ err }, 'could not clear old partial uploads'));
   void warmUp((msg) => app.log.info(msg));
   void warmUpFaces((msg) => app.log.info(msg));
   // Photos that arrived while search or faces were off, or before either was
@@ -62,6 +64,7 @@ async function start(): Promise<void> {
     force.unref();
 
     try {
+      stopSweeper();
       await app.close();
       await stopWorker();
       await closeCache();

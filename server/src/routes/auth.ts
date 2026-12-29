@@ -8,6 +8,7 @@ import { auth, requireAuth } from '../middleware/auth.js';
 import {
   hashPassword,
   issueTokens,
+  ownsRefreshToken,
   revokeAllForUser,
   revokeRefreshToken,
   rotateRefreshToken,
@@ -117,6 +118,24 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       .object({ refreshToken: z.string().min(1) })
       .parse(request.body);
     return rotateRefreshToken(refreshToken);
+  });
+
+  /**
+   * A second session for the desktop app's folder backup, which runs while its
+   * window is closed. The two cannot share one: each renewal replaces the
+   * refresh token, and the other would be signed out. Asks for the refresh
+   * token, not only the hour-long access token, so that a leaked access token
+   * cannot be turned into a lasting session.
+   */
+  app.post('/device', { preHandler: requireAuth, ...PASSWORD_ATTEMPTS }, async (request) => {
+    const { userId, isAdmin } = auth(request);
+    const body = z
+      .object({ refreshToken: z.string().min(1), deviceName: z.string().min(1).max(120) })
+      .parse(request.body);
+    if (!(await ownsRefreshToken(userId, body.refreshToken))) {
+      throw unauthorized('Your session has expired. Please sign in again.');
+    }
+    return issueTokens(userId, isAdmin, body.deviceName);
   });
 
   app.post('/logout', async (request, reply) => {

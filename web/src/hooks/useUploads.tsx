@@ -55,10 +55,11 @@ export function UploadsProvider({ children }: { children: ReactNode }) {
   queueRef.current ??= new UploadQueue({
     hash: hashFile,
     alreadyStored: api.alreadyStored,
-    upload: async (file, onProgress, signal) => {
-      const { asset, duplicate } = await api.uploadFile(file, onProgress, signal);
+    upload: async (file, onProgress, signal, checksum) => {
+      const { asset, duplicate } = await api.uploadFile(file, onProgress, signal, checksum);
       return { id: asset.id, duplicate };
     },
+    waitForServer: api.waitForServer,
     fileInAlbum: api.fileInAlbum,
     onFiled: (albumId) => {
       void queryClient.invalidateQueries({ queryKey: ['album-assets', albumId] });

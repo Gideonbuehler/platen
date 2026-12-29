@@ -20,6 +20,7 @@ import { useTabBarSpace } from '../../src/components/GlassTabBar';
 import { TabPage } from '../../src/components/TabPage';
 import { ScreenTitle } from '../../src/components/ScreenTitle';
 import { PressableScale } from '../../src/components/PressableScale';
+import { UploadsElsewhere } from '../../src/components/UploadsElsewhere';
 
 /**
  * Photos: the server's timeline and the phone's own photos, as one gallery.
@@ -269,6 +270,7 @@ export default function TimelineScreen() {
           </Text>
         )}
         {error && <Text style={styles.error}>{error}</Text>}
+        <UploadsElsewhere />
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}

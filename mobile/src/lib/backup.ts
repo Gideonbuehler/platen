@@ -4,7 +4,7 @@ import * as Battery from 'expo-battery';
 import * as FileSystem from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library';
 import { Platform } from 'react-native';
-import { getAccessToken, getServerUrl } from './api';
+import { api, getAccessToken, getServerUrl } from './api';
 import { uploadBlock, type DeviceState } from './conditions';
 import {
   appendRun,
@@ -19,6 +19,7 @@ import { guessMimeType } from './mime';
 import { isPluggedIn } from './nativeMedia';
 import type { DeviceAssetsResponse } from '../types';
 import { phoneCaptureTime } from './captureTime';
+import { startUploadReport } from './uploadStatus';
 
 /**
  * Automatic camera-roll backup.
@@ -215,6 +216,13 @@ export async function getDeviceId(): Promise<string> {
   return id;
 }
 
+const reportRun = (deviceId: string, total: number) =>
+  startUploadReport((report) => api.reportUpload(deviceId, report), {
+    deviceName: Platform.OS === 'ios' ? 'iPhone' : 'Android phone',
+    total,
+    album: null,
+  });
+
 // --- ledger -----------------------------------------------------------------
 
 async function readLedger(): Promise<Set<string>> {
@@ -283,8 +291,10 @@ export async function backupNow(
   if (!base || !token) throw new Error('Connect to your server to back these up first.');
 
   const uploaded: Record<string, string> = {};
+  const report = reportRun(deviceId, phoneIds.length);
   try {
     for (const [index, phoneId] of phoneIds.entries()) {
+      report.update(index, 0, null);
       const asset = await MediaLibrary.getAssetInfoAsync(phoneId);
       const outcome = await uploadAsset(asset, base, token, deviceId);
       if (!outcome.ok || !outcome.assetId) {
@@ -294,6 +304,8 @@ export async function backupNow(
       onProgress?.(index + 1, phoneIds.length);
     }
   } finally {
+    report.update(Object.keys(uploaded).length, 0, null);
+    report.finish();
     if (Object.keys(uploaded).length > 0) await rememberUploads(uploaded);
   }
   return uploaded;
@@ -554,40 +566,49 @@ export async function runBackup(options: RunOptions = {}): Promise<RunResult> {
   let attempted = 0;
   let lastError: string | undefined;
 
-  for (let i = 0; i < batch.length; i++) {
-    if (signal?.cancelled) break;
+  const report = reportRun(deviceId, batch.length);
+  try {
+    for (let i = 0; i < batch.length; i++) {
+      if (signal?.cancelled) break;
 
-    // Unplugging or walking out of Wi-Fi range mid-run stops at the next file
-    // rather than finishing a backlog that could be thousands long.
-    if (i > 0) {
-      const reason = await checkConditions();
-      if (reason) {
-        blocked = reason;
-        break;
+      // Unplugging or walking out of Wi-Fi range mid-run stops at the next file
+      // rather than finishing a backlog that could be thousands long.
+      if (i > 0) {
+        const reason = await checkConditions();
+        if (reason) {
+          blocked = reason;
+          break;
+        }
+      }
+      attempted++;
+
+      const asset = batch[i]!;
+      onProgress?.({ current: i + 1, total: batch.length, filename: asset.filename, uri: asset.uri });
+
+      report.update(uploaded + skipped, failed, asset.filename);
+
+      // Asked for each time: a token lasts an hour, and a first backup far longer.
+      const outcome = await uploadAsset(asset, base, (await getAccessToken()) ?? token, deviceId);
+
+      if (outcome.ok) {
+        // "Already on the server" counts as backed up — that is the whole point
+        // of the checksum constraint, and re-offering it every run is pointless.
+        if (outcome.duplicate) skipped++;
+        else uploaded++;
+
+        ledger.add(asset.id);
+        if (outcome.assetId) links[asset.id] = outcome.assetId;
+        // Persist as we go. Batching this would mean a killed background task
+        // loses its record of work that genuinely completed.
+        await Promise.all([writeLedger(ledger), writeLinks(links)]);
+      } else {
+        failed++;
+        lastError = outcome.error;
       }
     }
-    attempted++;
-
-    const asset = batch[i]!;
-    onProgress?.({ current: i + 1, total: batch.length, filename: asset.filename, uri: asset.uri });
-
-    const outcome = await uploadAsset(asset, base, token, deviceId);
-
-    if (outcome.ok) {
-      // "Already on the server" counts as backed up — that is the whole point
-      // of the checksum constraint, and re-offering it every run is pointless.
-      if (outcome.duplicate) skipped++;
-      else uploaded++;
-
-      ledger.add(asset.id);
-      if (outcome.assetId) links[asset.id] = outcome.assetId;
-      // Persist as we go. Batching this would mean a killed background task
-      // loses its record of work that genuinely completed.
-      await Promise.all([writeLedger(ledger), writeLinks(links)]);
-    } else {
-      failed++;
-      lastError = outcome.error;
-    }
+  } finally {
+    if (attempted > 0) report.update(uploaded + skipped, failed, null);
+    report.finish();
   }
 
   await AsyncStorage.multiSet([

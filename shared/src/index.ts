@@ -747,3 +747,35 @@ export interface Page<T> {
   nextCursor: string | null;
   total?: number;
 }
+
+// ---------------------------------------------------------------------------
+// Uploads in pieces, and what other devices are uploading
+// ---------------------------------------------------------------------------
+
+/** POST /api/assets/uploads: where to go on from, or the photo already in the library. */
+export type PartialUploadStart =
+  | { id: string; received: number; chunkSize: number; result?: undefined }
+  | { result: UploadResult };
+
+/** What a device says about its own upload (PUT /api/uploads/:deviceId). */
+export interface UploadActivityReport {
+  deviceName: string;
+  kind: 'web' | 'phone' | 'desktop';
+  /** Waiting: for the connection to come back. */
+  state: 'uploading' | 'waiting' | 'done';
+  /** Tells one run from the next on the same device. */
+  startedAt: IsoDate;
+  total: number;
+  /** Dealt with, those already in the library included; failures are not. */
+  done: number;
+  failed: number;
+  album: string | null;
+  current: { name: string; progress: number } | null;
+}
+
+export interface UploadActivity extends Omit<UploadActivityReport, 'state'> {
+  deviceId: string;
+  /** Stopped: nothing heard for a while. Its page was closed, or it lost its connection. */
+  state: UploadActivityReport['state'] | 'stopped';
+  updatedAt: IsoDate;
+}

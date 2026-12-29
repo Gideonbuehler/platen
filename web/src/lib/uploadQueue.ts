@@ -41,7 +41,7 @@ export interface UploadSummary {
   /** The album this is going to, when it is all going to one. */
   album: UploadAlbum | null;
   /** What to name on the progress bar. */
-  current: { name: string; progress: number; phase: 'checking' | 'uploading' | 'retrying' } | null;
+  current: { name: string; progress: number; phase: 'checking' | 'uploading' | 'retrying' | 'waiting' } | null;
   active: boolean;
 }
 
@@ -53,7 +53,10 @@ export interface UploadQueueDeps {
     file: File,
     onProgress: (fraction: number) => void,
     signal: AbortSignal,
+    checksum: string | null,
   ) => Promise<{ id: string; duplicate: boolean }>;
+  /** Waits until the server answers again; false if it was there all along. */
+  waitForServer?: (signal: AbortSignal) => Promise<boolean>;
   /** `done` with the last ones of a batch. */
   fileInAlbum: (albumId: string, assetIds: string[], batch: { id: string; done: boolean }) => Promise<unknown>;
   onChange: (summary: UploadSummary) => void;
@@ -68,8 +71,10 @@ interface Item {
   id: number;
   file: File;
   album: UploadAlbum | null;
+  checksum: string | null;
   progress: number;
-  retrying: boolean;
+  /** What it is doing instead of uploading. */
+  held: 'retrying' | 'waiting' | null;
 }
 
 /** What is waiting to be put in one album. */
@@ -117,6 +122,12 @@ function isTemporary(error: unknown): boolean {
   const { status, code } = error as { status?: number; code?: string };
   if (code === 'network_error') return true;
   return status === 408 || status === 429 || (status !== undefined && status >= 500 && status !== 507);
+}
+
+/** The server is not there at all: a lost connection, or a proxy saying so. */
+function isUnreachable(error: unknown): boolean {
+  const { status, code } = error as { status?: number; code?: string };
+  return code === 'network_error' || status === 502 || status === 503 || status === 504;
 }
 
 const messageOf = (error: unknown): string =>
@@ -238,7 +249,7 @@ export class UploadQueue {
 
   private enqueue(files: { file: File; album: UploadAlbum | null }[]): void {
     for (const { file, album } of files) {
-      this.unchecked.push({ id: this.nextId++, file, album, progress: 0, retrying: false });
+      this.unchecked.push({ id: this.nextId++, file, album, checksum: null, progress: 0, held: null });
     }
     void this.runChecker();
     this.emitNow();
@@ -297,6 +308,7 @@ export class UploadQueue {
       const checksum = await this.deps.hash(item.file).catch(() => null);
       if (signal.aborted) return;
 
+      item.checksum = checksum;
       if (checksum) {
         batch.push({ item, checksum });
       } else {
@@ -324,6 +336,8 @@ export class UploadQueue {
 
   private async send(item: Item): Promise<void> {
     const { signal } = this.abort;
+    /** The furthest it had got when an attempt failed. */
+    let furthest = 0;
 
     for (let attempt = 0; ; attempt++) {
       try {
@@ -331,10 +345,11 @@ export class UploadQueue {
           item.file,
           (fraction) => {
             item.progress = fraction;
-            item.retrying = false;
+            item.held = null;
             this.emit();
           },
           signal,
+          item.checksum,
         );
         if (signal.aborted) return;
         if (result.duplicate) this.duplicates++;
@@ -345,10 +360,22 @@ export class UploadQueue {
       } catch (error) {
         if (signal.aborted) return;
 
+        // A long video over a poor connection may need many goes. As long as
+        // each gets further than the last, it is not failing.
+        if (item.progress > furthest) {
+          furthest = item.progress;
+          attempt = 0;
+        }
+        if (await this.serverWasAway(error, item, signal)) {
+          attempt = -1;
+          continue;
+        }
+        if (signal.aborted) return;
+
         const delay = RETRY_DELAYS_MS[attempt];
         if (isTemporary(error) && delay !== undefined) {
           item.progress = 0;
-          item.retrying = true;
+          item.held = 'retrying';
           this.emit();
           await this.sleep(delay);
           if (signal.aborted) return;
@@ -372,6 +399,19 @@ export class UploadQueue {
     this.pump();
     this.emit();
     this.settleIfDone();
+  }
+
+  /**
+   * With no connection there is nothing to give up on: however long it takes,
+   * the upload waits, rather than failing one file after another.
+   */
+  private async serverWasAway(error: unknown, item: Item | null, signal: AbortSignal): Promise<boolean> {
+    if (!this.deps.waitForServer || !isUnreachable(error)) return false;
+    if (item) item.held = 'waiting';
+    this.emit();
+    const waited = await this.deps.waitForServer(signal).catch(() => false);
+    if (item) item.held = null;
+    return waited && !signal.aborted;
   }
 
   /** Notes that this one is in the library, and still to go in its album. */
@@ -414,6 +454,11 @@ export class UploadQueue {
           break;
         }
       } catch (error) {
+        if (signal.aborted) return;
+        if (await this.serverWasAway(error, null, signal)) {
+          attempt = 0;
+          continue;
+        }
         if (signal.aborted) return;
         const delay = RETRY_DELAYS_MS[attempt++];
         if (!isTemporary(error) || delay === undefined) {
@@ -459,7 +504,7 @@ export class UploadQueue {
         ? {
             name: sending.file.name,
             progress: sending.progress,
-            phase: sending.retrying ? 'retrying' : 'uploading',
+            phase: sending.held ?? 'uploading',
           }
         : this.checking
           ? { name: this.checking.file.name, progress: 0, phase: 'checking' }
