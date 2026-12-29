@@ -6,12 +6,28 @@
  * plain arrays and the page only ever sees a small summary.
  *
  * Files pass through two stages: hashed and checked against the server, in
- * batches, then uploaded if the server does not have them.
+ * batches, then uploaded if the server does not have them. Those meant for an
+ * album are filed in it as they land, not at the end: a phone may stop the page
+ * at any time, and what has been sent should be where it was meant to go.
  */
+
+/** Where files go besides the library. */
+export interface UploadAlbum {
+  id: string;
+  name: string;
+}
 
 export interface FailedUpload {
   id: number;
   file: File;
+  album: UploadAlbum | null;
+  error: string;
+}
+
+/** Photos that are safely in the library but could not be put in their album. */
+export interface FailedFiling {
+  album: UploadAlbum;
+  count: number;
   error: string;
 }
 
@@ -21,6 +37,9 @@ export interface UploadSummary {
   /** Already in the library, so not added again. */
   duplicates: number;
   failed: FailedUpload[];
+  unfiled: FailedFiling[];
+  /** The album this is going to, when it is all going to one. */
+  album: UploadAlbum | null;
   /** What to name on the progress bar. */
   current: { name: string; progress: number; phase: 'checking' | 'uploading' | 'retrying' } | null;
   active: boolean;
@@ -28,25 +47,51 @@ export interface UploadSummary {
 
 export interface UploadQueueDeps {
   hash: (file: File) => Promise<string | null>;
-  /** The checksums, out of those given, that need no upload. */
-  alreadyStored: (checksums: string[]) => Promise<Set<string>>;
+  /** Those that need no upload, with the id each has in the library. */
+  alreadyStored: (checksums: string[]) => Promise<Map<string, string>>;
   upload: (
     file: File,
     onProgress: (fraction: number) => void,
     signal: AbortSignal,
-  ) => Promise<{ duplicate: boolean }>;
+  ) => Promise<{ id: string; duplicate: boolean }>;
+  /** `done` with the last ones of a batch. */
+  fileInAlbum: (albumId: string, assetIds: string[], batch: { id: string; done: boolean }) => Promise<unknown>;
   onChange: (summary: UploadSummary) => void;
   /** Everything added has been dealt with. */
   onSettled: () => void;
+  /** Some have been put in this album. */
+  onFiled: (albumId: string) => void;
   sleep?: (ms: number) => Promise<void>;
 }
 
 interface Item {
   id: number;
   file: File;
+  album: UploadAlbum | null;
   progress: number;
   retrying: boolean;
 }
+
+/** What is waiting to be put in one album. */
+interface Filing {
+  album: UploadAlbum;
+  batch: string;
+  ids: string[];
+  running: boolean;
+  error: string | null;
+}
+
+/** Not `crypto.randomUUID`, which browsers keep from pages served over plain http. */
+function uuid(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+}
+
+/** At most this many in one call; the server takes 5,000. */
+const FILE_BATCH = 1_000;
 
 /**
  * Two at a time.
@@ -117,6 +162,9 @@ export class UploadQueue {
   private uploaded = 0;
   private duplicates = 0;
   private failed: FailedUpload[] = [];
+  private filings = new Map<string, Filing>();
+  /** Every album this run has files for; null stands for the library alone. */
+  private albums = new Map<string | null, UploadAlbum | null>();
 
   private nextId = 0;
   private abort = new AbortController();
@@ -128,28 +176,38 @@ export class UploadQueue {
   }
 
   get active(): boolean {
+    return this.transferring || [...this.filings.values()].some((filing) => filing.running);
+  }
+
+  private get transferring(): boolean {
     return this.checkerRunning || this.uploading.size > 0 || this.ready.size > 0;
   }
 
-  add(files: File[]): void {
+  add(files: File[], album: UploadAlbum | null = null): void {
     if (files.length === 0) return;
     // A new drop starts a new count, but failures stay until they are dealt with.
     if (!this.active) this.dropCounts();
     this.total += files.length;
-    this.enqueue(files);
+    this.albums.set(album?.id ?? null, album);
+    const stuck = album && this.filings.get(album.id);
+    if (stuck) stuck.error = null;
+    this.enqueue(files.map((file) => ({ file, album })));
   }
 
   /** Puts everything that failed back in the queue. */
   retryFailed(): void {
-    const files = this.failed.map((item) => item.file);
+    const again = this.failed;
     this.failed = [];
-    if (files.length > 0) this.enqueue(files);
+    for (const filing of this.filings.values()) filing.error = null;
+    if (again.length > 0) this.enqueue(again);
+    else this.settleIfDone();
   }
 
   /** Forgets finished work; anything still running carries on. */
   dismiss(): void {
     if (this.active) return;
     this.failed = [];
+    this.filings.clear();
     this.dropCounts();
     this.emitNow();
   }
@@ -164,6 +222,7 @@ export class UploadQueue {
     this.checking = null;
     this.checkerRunning = false;
     this.failed = [];
+    this.filings.clear();
     this.dropCounts();
     if (this.emitTimer) clearTimeout(this.emitTimer);
     this.emitTimer = null;
@@ -173,11 +232,13 @@ export class UploadQueue {
     this.uploaded = 0;
     this.duplicates = 0;
     this.total = this.failed.length;
+    this.albums.clear();
+    for (const { album } of this.failed) this.albums.set(album?.id ?? null, album);
   }
 
-  private enqueue(files: File[]): void {
-    for (const file of files) {
-      this.unchecked.push({ id: this.nextId++, file, progress: 0, retrying: false });
+  private enqueue(files: { file: File; album: UploadAlbum | null }[]): void {
+    for (const { file, album } of files) {
+      this.unchecked.push({ id: this.nextId++, file, album, progress: 0, retrying: false });
     }
     void this.runChecker();
     this.emitNow();
@@ -200,13 +261,19 @@ export class UploadQueue {
       // duplicates, and the upload has its own retries.
       const stored = await this.deps
         .alreadyStored(checked.map(({ checksum }) => checksum))
-        .catch(() => new Set<string>());
+        .catch(() => new Map<string, string>());
       if (signal.aborted) return;
 
       for (const { item, checksum } of checked) {
-        if (stored.has(checksum)) this.duplicates++;
-        else this.ready.push(item);
+        const id = stored.get(checksum);
+        if (id === undefined) {
+          this.ready.push(item);
+          continue;
+        }
+        this.duplicates++;
+        this.hold(item, id);
       }
+      this.fileWaiting();
       this.pump();
       this.emit();
     };
@@ -272,6 +339,8 @@ export class UploadQueue {
         if (signal.aborted) return;
         if (result.duplicate) this.duplicates++;
         else this.uploaded++;
+        this.hold(item, result.id);
+        this.fileWaiting();
         break;
       } catch (error) {
         if (signal.aborted) return;
@@ -293,7 +362,7 @@ export class UploadQueue {
         }
         const message = messageOf(error);
         this.failed = this.failed.concat(
-          failures.map(({ id, file }) => ({ id, file, error: message })),
+          failures.map(({ id, file, album }) => ({ id, file, album, error: message })),
         );
         break;
       }
@@ -305,7 +374,63 @@ export class UploadQueue {
     this.settleIfDone();
   }
 
+  /** Notes that this one is in the library, and still to go in its album. */
+  private hold(item: Item, assetId: string): void {
+    if (!item.album) return;
+    let filing = this.filings.get(item.album.id);
+    if (!filing) {
+      filing = { album: item.album, batch: uuid(), ids: [], running: false, error: null };
+      this.filings.set(item.album.id, filing);
+    }
+    filing.ids.push(assetId);
+  }
+
+  private fileWaiting(): void {
+    for (const filing of this.filings.values()) void this.file(filing);
+  }
+
+  /**
+   * Puts what has landed in its album. While more is on its way the last one is
+   * held back, so that there is always one left to close the batch with.
+   */
+  private async file(filing: Filing): Promise<void> {
+    if (filing.running || filing.error) return;
+    const { signal } = this.abort;
+    filing.running = true;
+    this.emit();
+
+    for (let attempt = 0; ; ) {
+      const done = !this.transferring && filing.ids.length <= FILE_BATCH;
+      const ids = filing.ids.slice(0, Math.min(FILE_BATCH, filing.ids.length - (done ? 0 : 1)));
+      if (ids.length === 0) break;
+      try {
+        await this.deps.fileInAlbum(filing.album.id, ids, { id: filing.batch, done });
+        if (signal.aborted) return;
+        filing.ids.splice(0, ids.length);
+        attempt = 0;
+        this.deps.onFiled(filing.album.id);
+        if (done && filing.ids.length === 0) {
+          this.filings.delete(filing.album.id);
+          break;
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        const delay = RETRY_DELAYS_MS[attempt++];
+        if (!isTemporary(error) || delay === undefined) {
+          filing.error = messageOf(error);
+          break;
+        }
+        await this.sleep(delay);
+        if (signal.aborted) return;
+      }
+    }
+    filing.running = false;
+    this.settleIfDone();
+  }
+
   private settleIfDone(): void {
+    if (this.transferring) return;
+    this.fileWaiting();
     if (this.active) return;
     this.emitNow();
     this.deps.onSettled();
@@ -320,11 +445,16 @@ export class UploadQueue {
     this.emitTimer = null;
 
     const [sending] = this.uploading;
+    const [album] = this.albums.size === 1 ? this.albums.values() : [];
     this.deps.onChange({
       total: this.total,
       uploaded: this.uploaded,
       duplicates: this.duplicates,
       failed: this.failed,
+      unfiled: [...this.filings.values()].flatMap(({ album, ids, error }) =>
+        error ? [{ album, count: ids.length, error }] : [],
+      ),
+      album: album ?? null,
       current: sending
         ? {
             name: sending.file.name,

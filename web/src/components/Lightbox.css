@@ -68,8 +68,9 @@
 }
 
 .lightbox-filename {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
+  font-size: 1rem;
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -81,10 +82,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+.lightbox-actions,
+.lightbox-header > .lightbox-btn {
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: var(--radius-full);
+  background: rgba(30, 23, 50, 0.6);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  backdrop-filter: blur(20px) saturate(1.5);
+}
+
 .lightbox-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 2px;
+  padding: 3px;
 }
 
 .lightbox-btn {
@@ -98,7 +109,7 @@
 }
 
 .lightbox-btn.is-active {
-  color: var(--accent);
+  color: #b9adff;
 }
 
 /* ---------------------------------------------------------------------------
@@ -186,7 +197,7 @@
 .lightbox-tray {
   display: flex;
   border-radius: var(--radius-full);
-  background: rgba(20, 20, 24, 0.5);
+  background: rgba(30, 23, 50, 0.6);
   border: 1px solid rgba(255, 255, 255, 0.14);
   -webkit-backdrop-filter: blur(24px) saturate(1.6);
   backdrop-filter: blur(24px) saturate(1.6);
@@ -295,8 +306,8 @@
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-full);
-  background: rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(10px);
+  background: rgba(30, 23, 50, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.13);
   color: rgba(255, 255, 255, 0.9);
   opacity: 0;
   transition:
@@ -315,7 +326,7 @@
 }
 
 .lightbox-nav:hover {
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(60, 47, 100, 0.75);
 }
 
 .lightbox-nav-prev {
@@ -349,24 +360,32 @@
   padding-top: max(var(--space-5), env(safe-area-inset-top));
   padding-bottom: calc(var(--space-5) + var(--safe-bottom));
   overflow-y: auto;
-  background: var(--surface-raised);
-  border-left: 1px solid var(--border-subtle);
+  background: var(--glass-solid);
+  border-left: 1px solid var(--glass-edge);
   animation: rise-in var(--duration-base) var(--ease);
 }
 
+.lightbox-info-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -6px -6px var(--space-3) 0;
+}
+
 .lightbox-info h3 {
-  margin-bottom: var(--space-5);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
-  color: var(--text-tertiary);
+  font-size: 1.1875rem;
 }
 
 .lightbox-info dl {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-3);
+}
+
+.lightbox-info dl > div {
+  padding: var(--space-3) var(--space-4);
+  border-radius: 18px;
+  background: var(--chip);
 }
 
 .lightbox-info dt {
@@ -406,10 +425,9 @@
 }
 
 .lightbox-exposure span {
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--surface-overlay);
-  border: 1px solid var(--border-subtle);
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  background: var(--chip);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
@@ -420,9 +438,11 @@
     top: auto;
     width: 100%;
     max-height: 62%;
+    background: var(--surface-raised);
     border-left: none;
-    border-top: 1px solid var(--border-subtle);
+    border-top: 1px solid var(--glass-edge);
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    animation: sheet-in 420ms cubic-bezier(0.2, 1.1, 0.35, 1);
   }
 }
 
@@ -537,7 +557,8 @@
   gap: var(--space-2);
   padding: 6px 12px;
   border-radius: var(--radius-full);
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(30, 23, 50, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.13);
   color: #fff;
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
@@ -553,4 +574,44 @@
 
 .live-photo-button.is-playing .live-photo-mark {
   border-style: dotted;
+}
+
+/* ---------------------------------------------------------------------------
+ * On a phone: what you do to a photo is at the bottom, under the thumb
+ * ------------------------------------------------------------------------ */
+
+@media (max-width: 700px) {
+  .lightbox {
+    --actions-space: calc(max(var(--space-4), var(--safe-bottom)) + 54px);
+  }
+
+  .lightbox-actions {
+    position: fixed;
+    left: 50%;
+    bottom: max(var(--space-4), var(--safe-bottom));
+    gap: var(--space-1);
+    padding: 5px;
+    transform: translateX(-50%);
+  }
+
+  .lightbox-actions .lightbox-btn {
+    width: 46px;
+    height: 42px;
+  }
+
+  .lightbox-zoom {
+    display: none;
+  }
+
+  .lightbox-stage {
+    padding-bottom: var(--actions-space);
+  }
+
+  .lightbox-social {
+    bottom: calc(var(--actions-space) + var(--space-2));
+  }
+
+  .lightbox.has-album .lightbox-stage {
+    padding-bottom: calc(var(--actions-space) + 44px + var(--space-4));
+  }
 }

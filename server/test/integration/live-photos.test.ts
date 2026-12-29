@@ -94,6 +94,27 @@ describe('pairing', () => {
 });
 
 describe('a joined Live Photo', () => {
+  it('downloads whole when asked, and as its still otherwise', async () => {
+    const id = ID.replace('5A', 'F1');
+    const [still, video] = [await add('take home.HEIC'), await add('take home.MOV')];
+    const download = (url: string) => h.app.inject({ method: 'GET', url, headers: bearer(token) });
+    const whole = `/api/assets/${still}/original?download=true&live=true`;
+
+    // Not joined yet: an ordinary photo, sent as it is.
+    const plain = await download(whole);
+    assert.match(String(plain.headers['content-disposition']), /take home\.HEIC/);
+
+    await link(still, id);
+    await link(video, id);
+    const zip = await download(whole);
+    assert.equal(zip.statusCode, 200);
+    assert.equal(zip.headers['content-type'], 'application/zip');
+    assert.match(String(zip.headers['content-disposition']), /take home\.zip/);
+    const clip = await download(`/api/assets/${video}/original`);
+    assert.ok(zip.rawPayload.includes(plain.rawPayload) && zip.rawPayload.includes(clip.rawPayload));
+    assert.deepEqual((await download(`/api/assets/${still}/original?download=true`)).rawPayload, plain.rawPayload);
+  });
+
   it('moves the albums its video was in, and is trashed, restored and deleted whole', async () => {
     const id = ID.replace('5A', 'F0');
     const still = await add('whole.HEIC');

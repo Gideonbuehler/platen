@@ -18,7 +18,7 @@
 
 .places-map {
   height: min(62vh, 640px);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   background: var(--surface-raised);

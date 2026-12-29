@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { IconLogo, IconSpinner } from '../components/Icons';
+import { IconSpinner } from '../components/Icons';
 import { useAuth } from '../hooks/useAuth';
 import { ApiRequestError } from '../lib/api';
 import './Login.css';
@@ -49,7 +49,6 @@ export function LoginPage() {
 
       <main className="login-card">
         <div className="login-brand">
-          <IconLogo size={34} />
           <h1>Platen</h1>
         </div>
 

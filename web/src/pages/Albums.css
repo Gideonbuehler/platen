@@ -1,5 +1,4 @@
-.albums-header,
-.album-detail-header {
+.albums-header {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -41,40 +40,42 @@
    albums, instead of stretching them across the whole page. */
 .albums-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: var(--space-4);
 }
 
+/* The cover is the card, and what it is called lies on it in glass. */
 .album-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  border-radius: var(--radius-lg);
-  transition: transform var(--duration-fast) var(--ease);
+  position: relative;
+  display: block;
+  aspect-ratio: 4 / 5;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  background: var(--surface-raised);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+  transition: transform var(--duration-slow) var(--spring);
 }
 
-.album-card:hover {
-  transform: translateY(-3px);
+.album-card:active {
+  transform: scale(0.97);
 }
 
 .album-cover {
-  position: relative;
-  aspect-ratio: 1;
-  overflow: hidden;
-  border-radius: var(--radius-lg);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-sm);
+  position: absolute;
+  inset: 0;
 }
 
 .album-cover img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform var(--duration-slow) var(--ease);
+  transition: transform 600ms var(--ease);
 }
 
-.album-card:hover .album-cover img {
-  transform: scale(1.04);
+@media (hover: hover) {
+  .album-card:hover .album-cover img {
+    transform: scale(1.05);
+  }
 }
 
 .album-cover-empty {
@@ -82,13 +83,28 @@
   align-items: center;
   justify-content: center;
   height: 100%;
+  padding-bottom: 60px;
   color: var(--text-tertiary);
-  opacity: 0.5;
+  background: linear-gradient(160deg, var(--accent-muted), transparent 70%);
+}
+
+/* On a photo whatever the theme, so white on dark glass. Not blurred: there
+   can be dozens of these on screen. */
+.album-meta {
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  bottom: 9px;
+  padding: 10px 14px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 18px;
+  background: rgba(30, 23, 50, 0.78);
+  color: #fff;
 }
 
 .album-meta h3 {
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
+  font-size: 1rem;
+  letter-spacing: -0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -98,9 +114,20 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  margin-top: 2px;
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
+  margin-top: 1px;
+  font-size: var(--text-sm);
+  color: #ddd8ec;
+}
+
+@media (max-width: 640px) {
+  .albums-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: var(--space-3);
+  }
+
+  .album-meta {
+    padding: 8px 12px 9px;
+  }
 }
 
 .album-shared {
@@ -140,21 +167,78 @@
 
 /* --- album detail --------------------------------------------------------- */
 
-.album-back {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin-bottom: var(--space-3);
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
+/* The album's cover, with its name and what you can do with it on top. */
+.album-hero {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
 }
 
-.album-back:hover {
-  color: var(--text-primary);
-}
-
-.album-detail-header h1 {
+.album-hero h1 {
   font-size: var(--text-2xl);
+  overflow-wrap: anywhere;
+}
+
+.album-hero-title {
+  position: relative;
+  min-width: 0;
+}
+
+.album-hero.has-cover {
+  min-height: clamp(220px, 34vw, 340px);
+  padding: var(--space-5);
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  color: #fff;
+}
+
+.album-hero.has-cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(8, 5, 16, 0.86), rgba(8, 5, 16, 0.25) 55%, rgba(8, 5, 16, 0.1));
+  pointer-events: none;
+}
+
+.album-hero-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.album-hero.has-cover .album-hero-title,
+.album-hero.has-cover .album-detail-actions {
+  position: relative;
+  z-index: 1;
+}
+
+.album-hero.has-cover .albums-subtitle {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.album-hero.has-cover .btn-secondary,
+.album-hero.has-cover .btn-danger {
+  background: rgba(30, 23, 50, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.album-grid-tools {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 640px) {
+  .album-hero.has-cover {
+    min-height: 260px;
+    padding: var(--space-4);
+  }
 }
 
 .album-detail-actions {
@@ -228,12 +312,9 @@
   margin-top: 0;
 }
 
-.album-from {
-  display: flex;
-  align-items: center;
+.album-meta .album-from {
   gap: 4px;
-  margin-top: 2px;
-  color: var(--accent);
+  color: #cfc6ff;
 }
 
 .album-share-hint {
@@ -264,9 +345,9 @@
   display: flex;
   max-width: 560px;
   margin: 0 auto var(--space-5);
-  padding: 3px;
+  padding: 4px;
   border-radius: var(--radius-full);
-  background: var(--surface-hover);
+  background: var(--chip);
 }
 
 .album-views button {
@@ -282,7 +363,7 @@
 }
 
 .album-views button[aria-selected='true'] {
-  background: var(--surface-active);
+  background: var(--selected);
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
 }

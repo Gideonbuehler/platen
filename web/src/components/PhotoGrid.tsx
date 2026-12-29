@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Asset } from '@platen/shared';
 import { useGridSize } from '../hooks/useGridSize';
 import { assetPreviewUrl, assetThumbnailUrl } from '../lib/api';
@@ -28,6 +28,16 @@ interface PhotoGridProps {
   /** Fires with the YYYY-MM-DD of the section currently at the top. */
   onVisibleDateChange?: (date: string) => void;
 }
+
+/**
+ * How far a scroll goes before the grid works out again which rows to draw.
+ * Doing it on every frame redrew every photo on screen sixty times a second;
+ * the overscan below hides the difference.
+ */
+const SCROLL_STEP_PX = 240;
+
+/** A finger resting this long on a photo starts selecting. */
+const HOLD_MS = 420;
 
 /** Rows rendered above and below the viewport, to hide scroll latency. */
 const OVERSCAN_PX = 900;
@@ -92,6 +102,9 @@ export function PhotoGrid({
     return () => observer.disconnect();
   }, []);
 
+  // Kept current below; called from the scroll listener.
+  const reportRef = useRef<(top: number) => void>(() => {});
+
   // --- scroll tracking ----------------------------------------------------
   // The window is the scroll container, so the grid stays in normal document
   // flow and the page keeps native scroll behaviour (momentum, scrollbar,
@@ -104,7 +117,9 @@ export function PhotoGrid({
         frame = 0;
         const element = containerRef.current;
         if (!element) return;
-        setScrollTop(Math.max(0, window.scrollY - element.offsetTop));
+        const top = Math.max(0, window.scrollY - element.offsetTop);
+        reportRef.current(top);
+        setScrollTop(Math.floor(top / SCROLL_STEP_PX) * SCROLL_STEP_PX);
         setViewportHeight(window.innerHeight);
       });
     };
@@ -262,19 +277,23 @@ export function PhotoGrid({
   // changes, so a scroll does not re-render the rail on every frame.
   const lastReportedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!onVisibleDateChange || layout.sections.length === 0) return;
-
-    let current = layout.sections[0]!;
-    for (const section of layout.sections) {
-      if (section.headerTop <= scrollTop + 8) current = section;
-      else break;
-    }
-
-    if (lastReportedRef.current !== current.date) {
-      lastReportedRef.current = current.date;
-      onVisibleDateChange(current.date);
-    }
-  }, [scrollTop, layout.sections, onVisibleDateChange]);
+    const { sections } = layout;
+    reportRef.current = (top) => {
+      if (!onVisibleDateChange || sections.length === 0) return;
+      let low = 0;
+      let high = sections.length - 1;
+      while (low < high) {
+        const middle = (low + high + 1) >> 1;
+        if (sections[middle]!.headerTop <= top + 8) low = middle;
+        else high = middle - 1;
+      }
+      const { date } = sections[low]!;
+      if (lastReportedRef.current === date) return;
+      lastReportedRef.current = date;
+      onVisibleDateChange(date);
+    };
+    if (containerRef.current) reportRef.current(Math.max(0, window.scrollY - containerRef.current.offsetTop));
+  }, [layout, onVisibleDateChange]);
 
   // --- selection ----------------------------------------------------------
   const toggle = useCallback(
@@ -322,6 +341,19 @@ export function PhotoGrid({
     [selectionMode, toggle, onOpen],
   );
 
+  // The same two functions for the grid's whole life, so that a tile is drawn
+  // again only when something about that tile has changed.
+  const latest = useRef({ handleTileClick, toggle });
+  latest.current = { handleTileClick, toggle };
+  const onTileClick = useCallback(
+    (event: React.MouseEvent, asset: Asset) => latest.current.handleTileClick(event, asset),
+    [],
+  );
+  const onTileToggle = useCallback(
+    (asset: Asset, range: boolean) => latest.current.toggle(asset, range),
+    [],
+  );
+
   if (assets.length === 0) {
     return (
       <div ref={containerRef} className="grid-empty">
@@ -342,10 +374,8 @@ export function PhotoGrid({
       aria-label="Photo timeline"
     >
       {layout.sections.map((section) => {
-        const sectionBottom =
-          section.tiles.length > 0
-            ? Math.max(...section.tiles.map((t) => t.top + t.height))
-            : section.headerTop + section.headerHeight;
+        const last = section.tiles[section.tiles.length - 1];
+        const sectionBottom = last ? last.top + last.height : section.headerTop + section.headerHeight;
 
         // Skip whole sections that are nowhere near the viewport.
         if (sectionBottom < visibleTop || section.headerTop > visibleBottom) return null;
@@ -372,12 +402,8 @@ export function PhotoGrid({
                       ? largeImageUrl(tile.asset)
                       : thumbnailUrl(tile.asset)
                   }
-                  onClick={(event) => handleTileClick(event, tile.asset)}
-                  onToggleSelect={(event) => {
-                    event.stopPropagation();
-                    event.preventDefault();
-                    toggle(tile.asset, event.shiftKey);
-                  }}
+                  onClick={onTileClick}
+                  onToggleSelect={onTileToggle}
                 />
               );
             })}
@@ -393,11 +419,11 @@ interface TileProps {
   selected: boolean;
   selectionMode: boolean;
   thumbnailUrl: string;
-  onClick: (event: React.MouseEvent) => void;
-  onToggleSelect: (event: React.MouseEvent) => void;
+  onClick: (event: React.MouseEvent, asset: Asset) => void;
+  onToggleSelect: (asset: Asset, range: boolean) => void;
 }
 
-function Tile({ tile, selected, selectionMode, thumbnailUrl, onClick, onToggleSelect }: TileProps) {
+const Tile = memo(function Tile({ tile, selected, selectionMode, thumbnailUrl, onClick, onToggleSelect }: TileProps) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -419,6 +445,16 @@ function Tile({ tile, selected, selectionMode, thumbnailUrl, onClick, onToggleSe
     }
   }, [thumbnailUrl]);
 
+  // Press and hold to select, as in the app. The click that follows the finger
+  // lifting would open the photo, so it is swallowed.
+  const hold = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const held = useRef(false);
+  const endHold = () => {
+    if (hold.current) window.clearTimeout(hold.current.timer);
+    hold.current = null;
+  };
+  useEffect(() => endHold, []);
+
   return (
     <div
       className={`grid-tile${selected ? ' is-selected' : ''}`}
@@ -429,11 +465,38 @@ function Tile({ tile, selected, selectionMode, thumbnailUrl, onClick, onToggleSe
         height: tile.height,
         ...(blur && { backgroundImage: `url(${blur})`, backgroundSize: 'cover', backgroundPosition: 'center' }),
       }}
-      onClick={onClick}
+      onPointerDown={(event) => {
+        held.current = false;
+        endHold();
+        if (event.pointerType !== 'touch' || !event.isPrimary) return;
+        hold.current = {
+          x: event.clientX,
+          y: event.clientY,
+          timer: window.setTimeout(() => {
+            hold.current = null;
+            held.current = true;
+            navigator.vibrate?.(12);
+            onToggleSelect(asset, false);
+          }, HOLD_MS),
+        };
+      }}
+      onPointerMove={(event) => {
+        if (hold.current && Math.hypot(event.clientX - hold.current.x, event.clientY - hold.current.y) > 8) endHold();
+      }}
+      onPointerUp={endHold}
+      onPointerCancel={endHold}
+      onContextMenu={(event) => {
+        // Android's own menu for a held picture.
+        if (held.current || hold.current) event.preventDefault();
+      }}
+      onClick={(event) => {
+        if (held.current) held.current = false;
+        else onClick(event, asset);
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
-          onClick(event as unknown as React.MouseEvent);
+          onClick(event as unknown as React.MouseEvent, asset);
         }
       }}
       role="gridcell"
@@ -452,7 +515,6 @@ function Tile({ tile, selected, selectionMode, thumbnailUrl, onClick, onToggleSe
           ref={imageRef}
           src={thumbnailUrl}
           alt={asset.originalFilename}
-          loading="lazy"
           decoding="async"
           draggable={false}
           className={loaded ? 'is-loaded' : ''}
@@ -479,11 +541,15 @@ function Tile({ tile, selected, selectionMode, thumbnailUrl, onClick, onToggleSe
       <button
         type="button"
         className={`grid-tile-check${selected ? ' is-checked' : ''}${selectionMode ? ' is-visible' : ''}`}
-        onClick={onToggleSelect}
+        onClick={(event) => {
+          event.stopPropagation();
+          event.preventDefault();
+          onToggleSelect(asset, event.shiftKey);
+        }}
         aria-label={selected ? 'Deselect' : 'Select'}
       >
         <IconCheck size={13} />
       </button>
     </div>
   );
-}
+});

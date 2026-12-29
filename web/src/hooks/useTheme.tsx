@@ -45,7 +45,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     // Keep the mobile browser chrome in step with the page.
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', resolved === 'dark' ? '#0b0b0e' : '#fbfbf9');
+      ?.setAttribute('content', resolved === 'dark' ? '#08070d' : '#fbfbf9');
   }, [resolved]);
 
   const setChoice = useCallback((next: ThemeChoice) => {

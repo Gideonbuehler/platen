@@ -1,33 +1,65 @@
+import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { IconSpinner } from './components/Icons';
 import { useAuth } from './hooks/useAuth';
 import { UploadsProvider } from './hooks/useUploads';
-import { AlbumDetailPage } from './pages/AlbumDetail';
-import { AlbumsPage } from './pages/Albums';
-import { LoginPage } from './pages/Login';
-import { PeoplePage } from './pages/People';
-import { PlacesPage } from './pages/Places';
-import { GroupDetailPage } from './pages/GroupDetail';
-import { PersonDetailPage } from './pages/PersonDetail';
-import { SearchPage } from './pages/Search';
-import { SettingsPage } from './pages/Settings';
-import { InvitePage } from './pages/Invite';
-import { SharePage } from './pages/Share';
 import { TimelinePage } from './pages/Timeline';
+
+/*
+ * Photos comes with the app. The rest is fetched when first opened, or, once
+ * the photos are up and nothing else is going on, ahead of being asked for.
+ */
+const pages = {
+  AlbumDetailPage: () => import('./pages/AlbumDetail').then((page) => ({ default: page.AlbumDetailPage })),
+  AlbumsPage: () => import('./pages/Albums').then((page) => ({ default: page.AlbumsPage })),
+  PeoplePage: () => import('./pages/People').then((page) => ({ default: page.PeoplePage })),
+  PlacesPage: () => import('./pages/Places').then((page) => ({ default: page.PlacesPage })),
+  GroupDetailPage: () => import('./pages/GroupDetail').then((page) => ({ default: page.GroupDetailPage })),
+  PersonDetailPage: () => import('./pages/PersonDetail').then((page) => ({ default: page.PersonDetailPage })),
+  SearchPage: () => import('./pages/Search').then((page) => ({ default: page.SearchPage })),
+  SettingsPage: () => import('./pages/Settings').then((page) => ({ default: page.SettingsPage })),
+  InvitePage: () => import('./pages/Invite').then((page) => ({ default: page.InvitePage })),
+  SharePage: () => import('./pages/Share').then((page) => ({ default: page.SharePage })),
+  LoginPage: () => import('./pages/Login').then((page) => ({ default: page.LoginPage })),
+};
+const AlbumDetailPage = lazy(pages.AlbumDetailPage);
+const AlbumsPage = lazy(pages.AlbumsPage);
+const PeoplePage = lazy(pages.PeoplePage);
+const PlacesPage = lazy(pages.PlacesPage);
+const GroupDetailPage = lazy(pages.GroupDetailPage);
+const PersonDetailPage = lazy(pages.PersonDetailPage);
+const SearchPage = lazy(pages.SearchPage);
+const SettingsPage = lazy(pages.SettingsPage);
+const InvitePage = lazy(pages.InvitePage);
+const SharePage = lazy(pages.SharePage);
+const LoginPage = lazy(pages.LoginPage);
+
+const Waiting = () => (
+  <div className="app-booting">
+    <IconSpinner size={26} />
+  </div>
+);
 
 export function App() {
   const { user, loading } = useAuth();
 
-  if (loading) {
-    return (
-      <div className="app-booting">
-        <IconSpinner size={26} />
-      </div>
-    );
-  }
+  const signedIn = user !== null;
+  useEffect(() => {
+    if (!signedIn) return;
+    const timer = setTimeout(() => {
+      // Places brings a whole map with it; that one waits to be opened.
+      for (const page of [pages.AlbumsPage, pages.AlbumDetailPage, pages.SearchPage, pages.PeoplePage]) {
+        page().catch(() => {});
+      }
+    }, 2_500);
+    return () => clearTimeout(timer);
+  }, [signedIn]);
+
+  if (loading) return <Waiting />;
 
   return (
+    <Suspense fallback={<Waiting />}>
     <Routes>
       {/* Public share viewer: reachable without an account, and deliberately
           outside the app shell so recipients see only the shared photos. */}
@@ -42,6 +74,7 @@ export function App() {
           element={
             <UploadsProvider>
               <AppShell>
+                <Suspense fallback={<Waiting />}>
                 <Routes>
                   <Route path="/" element={<TimelinePage key="all" variant="all" />} />
                   <Route
@@ -60,6 +93,7 @@ export function App() {
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
+                </Suspense>
               </AppShell>
             </UploadsProvider>
           }
@@ -68,5 +102,6 @@ export function App() {
         <Route path="*" element={<LoginPage />} />
       )}
     </Routes>
+    </Suspense>
   );
 }

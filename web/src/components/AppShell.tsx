@@ -1,19 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { useUploads } from '../hooks/useUploads';
+import { useDock } from '../hooks/useDock';
 import { UploadPanel } from './UploadPanel';
+import { UploadSheet } from './UploadSheet';
 import { captureEntries, expandDroppedEntries } from '../lib/dropped-files';
 import {
   IconAlbums,
   IconArchive,
   IconHeart,
-  IconLogo,
   IconLogout,
   IconMap,
   IconMoon,
+  IconMore,
   IconPhotos,
+  IconPlus,
   IconSearch,
   IconSettings,
   IconSun,
@@ -34,22 +37,36 @@ const NAV_ITEMS = [
   { to: '/trash', label: 'Trash', icon: IconTrash, end: false },
 ];
 
+/** On a phone: the dock's own places, and behind More, the rest of the list above. */
+const DOCK = ['/', '/search', '/albums'];
+
+const DockItem = ({ to, label, icon: Icon, end }: (typeof NAV_ITEMS)[number]) => (
+  <NavLink to={to} end={end} className={({ isActive }) => `dock-item${isActive ? ' is-active' : ''}`}>
+    <Icon size={21} />
+    <span>{label}</span>
+  </NavLink>
+);
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
   const { resolved, setChoice } = useTheme();
-  const { addFiles, addDropped } = useUploads();
+  const { addFiles, addDropped, pickFiles, target } = useUploads();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const compact = useDock();
+  // In an album, straight into it; anywhere else, ask where.
+  const upload = () => (target ? pickFiles(target) : setUploadOpen(true));
 
   // Close transient UI whenever the route changes.
   useEffect(() => {
     setMenuOpen(false);
-    setMobileNavOpen(false);
+    setMoreOpen(false);
+    setUploadOpen(false);
   }, [location.pathname]);
 
   // ---- drag and drop -----------------------------------------------------
@@ -84,8 +101,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       void expandDroppedEntries(entries).then((dropped) => {
         // Older browsers without the Entries API still get plain file drops.
-        if (entries.some(Boolean)) addDropped(dropped);
-        else addFiles(fallback);
+        if (entries.some(Boolean)) addDropped(dropped, target);
+        else addFiles(fallback, target);
       });
     };
 
@@ -99,13 +116,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener('dragleave', onDragLeave);
       window.removeEventListener('drop', onDrop);
     };
-  }, [addFiles, addDropped]);
+  }, [addFiles, addDropped, target]);
 
   return (
     <div className="shell">
-      <aside className={`shell-sidebar${mobileNavOpen ? ' is-open' : ''}`}>
+      <aside className="shell-sidebar glass">
         <div className="shell-brand" onClick={() => navigate('/')}>
-          <IconLogo size={24} />
           <span>Platen</span>
         </div>
 
@@ -127,10 +143,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             className="btn btn-primary shell-upload"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={upload}
           >
             <IconUpload size={17} />
-            Upload
+            {target ? 'Add to album' : 'Upload'}
           </button>
 
           <div className="shell-user">
@@ -172,39 +188,76 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      {mobileNavOpen && <div className="shell-scrim" onClick={() => setMobileNavOpen(false)} />}
-
       <main className="shell-main">
-        <button
-          type="button"
-          className="shell-menu-toggle btn btn-icon"
-          onClick={() => setMobileNavOpen(true)}
-          aria-label="Open navigation"
-        >
-          <IconLogo size={22} />
-        </button>
-        {children}
+        {/* Keyed, so that each place fades in as it is opened. */}
+        <div key={location.pathname} className="shell-page">
+          {children}
+        </div>
       </main>
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        accept="image/*,video/*"
-        hidden
-        onChange={(event) => {
-          if (event.target.files?.length) addFiles(Array.from(event.target.files));
-          // Reset so selecting the same file twice still fires a change event.
-          event.target.value = '';
-        }}
-      />
+      <nav className={`dock${compact ? ' is-compact' : ''}`} aria-label="Main">
+        <div className="dock-bar glass">
+          {NAV_ITEMS.slice(0, 2).map((item) => (
+            <DockItem key={item.to} {...item} />
+          ))}
+          <button type="button" className="dock-add" onClick={upload} aria-label={target ? `Add photos to ${target.name}` : 'Upload'}>
+            <IconPlus size={24} />
+          </button>
+          <DockItem {...NAV_ITEMS[2]!} />
+          <button
+            type="button"
+            className={`dock-item${DOCK.includes(`/${location.pathname.split('/')[1]}`) ? '' : ' is-active'}`}
+            onClick={() => setMoreOpen(true)}
+            aria-expanded={moreOpen}
+          >
+            <IconMore size={21} />
+            <span>More</span>
+          </button>
+        </div>
+      </nav>
+
+      {moreOpen && (
+        <div className="dialog-backdrop" onClick={() => setMoreOpen(false)}>
+          <div className="dialog card more-sheet" role="dialog" aria-modal="true" aria-label="More" onClick={(event) => event.stopPropagation()}>
+            <div className="more-grid">
+              {NAV_ITEMS.slice(3).map(({ to, label, icon: Icon }) => (
+                <Link key={to} to={to} className="more-tile" onClick={() => setMoreOpen(false)}>
+                  <Icon size={22} />
+                  {label}
+                </Link>
+              ))}
+              <Link to="/settings" className="more-tile" onClick={() => setMoreOpen(false)}>
+                <IconSettings size={22} />
+                Settings
+              </Link>
+            </div>
+            <div className="more-account">
+              <span className="shell-avatar">{user?.name.charAt(0).toUpperCase() ?? '?'}</span>
+              <span className="shell-user-name">{user?.name}</span>
+              <button
+                type="button"
+                className="btn btn-icon btn-ghost"
+                onClick={() => setChoice(resolved === 'dark' ? 'light' : 'dark')}
+                aria-label={resolved === 'dark' ? 'Light theme' : 'Dark theme'}
+              >
+                {resolved === 'dark' ? <IconSun size={19} /> : <IconMoon size={19} />}
+              </button>
+              <button type="button" className="btn btn-icon btn-ghost" onClick={() => void logout()} aria-label="Sign out">
+                <IconLogout size={19} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {uploadOpen && <UploadSheet onClose={() => setUploadOpen(false)} />}
 
       {dragging && (
         <div className="shell-dropzone">
           <div className="shell-dropzone-card">
             <IconUpload size={34} />
             <h2>Drop to upload</h2>
-            <p>Photos and videos are added to your library</p>
+            <p>{target ? `Photos and videos go into ${target.name}` : 'Photos and videos are added to your library'}</p>
           </div>
         </div>
       )}

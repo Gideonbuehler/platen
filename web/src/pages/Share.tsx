@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { GridSizeControl } from '../components/GridSizeControl';
 import { useParams } from 'react-router-dom';
 import type { Asset } from '@platen/shared';
-import { IconLogo, IconSpinner } from '../components/Icons';
+import { IconSpinner } from '../components/Icons';
 import { Lightbox } from '../components/Lightbox';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { api, shareOriginalUrl, sharePreviewUrl, shareThumbnailUrl } from '../lib/api';
@@ -98,7 +98,6 @@ export function SharePage() {
     return (
       <div className="share-center">
         <form className="share-gate card" onSubmit={onSubmitPassword}>
-          <IconLogo size={30} />
           <h1>This album is protected</h1>
           <p>Enter the password you were given to view these photos.</p>
 
@@ -125,7 +124,6 @@ export function SharePage() {
     return (
       <div className="share-center">
         <div className="share-gate card">
-          <IconLogo size={30} />
           <h1>Link unavailable</h1>
           <p>{error ?? 'This link may have expired or been removed.'}</p>
         </div>
@@ -139,7 +137,6 @@ export function SharePage() {
     <div className="share">
       <header className="share-header">
         <div className="share-brand">
-          <IconLogo size={20} />
           <span>Platen</span>
         </div>
         <h1>{contents.title}</h1>

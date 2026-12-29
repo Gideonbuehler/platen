@@ -35,7 +35,7 @@ export function SelectionBar({
   if (count === 0) return null;
 
   return (
-    <div className="selection-bar" role="toolbar" aria-label={`${count} selected`}>
+    <div className="selection-bar glass" role="toolbar" aria-label={`${count} selected`}>
       <button type="button" className="btn btn-icon selection-btn" onClick={onClear} aria-label="Clear selection">
         <IconClose size={18} />
       </button>

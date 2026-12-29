@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InviteInfo } from '@platen/shared';
-import { IconLogo, IconSpinner } from '../components/Icons';
+import { IconSpinner } from '../components/Icons';
 import { useAuth } from '../hooks/useAuth';
 import { api, ApiRequestError } from '../lib/api';
 import { isAndroid } from '../lib/invite';
@@ -87,7 +87,6 @@ export function InvitePage() {
       <div className="login-aurora" aria-hidden="true" />
       <main className="login-card invite-card">
         <div className="login-brand">
-          <IconLogo size={30} />
           <h1>Platen</h1>
         </div>
 

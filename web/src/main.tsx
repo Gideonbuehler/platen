@@ -25,6 +25,20 @@ const queryClient = new QueryClient({
   },
 });
 
+// After an update the server no longer has the pages this tab was built with.
+// Loading the new ones takes a reload; once a minute at most, so that a page
+// that is missing for another reason cannot loop.
+window.addEventListener('vite:preloadError', () => {
+  const key = 'platen.reloadedAt';
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(key)) < 60_000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+  } catch {
+    return;
+  }
+  window.location.reload();
+});
+
 const container = document.getElementById('root');
 if (!container) throw new Error('Root element missing from index.html');
 

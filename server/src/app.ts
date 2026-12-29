@@ -215,6 +215,8 @@ export async function buildApp(
       // icons, the web app manifest — so it revalidates; cached for a year,
       // a new icon or manifest would never reach a home screen.
       cacheControl: false,
+      // The .br and .gz the web build leaves beside its scripts.
+      preCompressed: true,
       setHeaders: (reply, path) => {
         const fromRoot = relative(webRoot, path).split(sep);
         if (fromRoot[0] === 'assets') {

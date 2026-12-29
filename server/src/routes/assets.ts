@@ -22,7 +22,8 @@ import { assetColumns, assetColumnsWithExif, toAssetDto, type AssetRow } from '.
 import { groupCopies } from '../lib/fingerprint.js';
 import { classify } from '../lib/media-types.js';
 import { queryBoolean } from '../lib/query.js';
-import { IMMUTABLE_PRIVATE, sendFile } from '../lib/send-file.js';
+import { attachAs, IMMUTABLE_PRIVATE, sendFile } from '../lib/send-file.js';
+import { storeZip } from '../lib/zip.js';
 import {
   buildStoragePath,
   commitUpload,
@@ -139,6 +140,22 @@ interface MediaRow {
   mime_type: string;
   original_filename: string;
   library_root: string | null;
+  taken_at: Date;
+}
+
+const originalOf = (row: MediaRow): string =>
+  row.library_root
+    ? originalPathFor(row.storage_path, externalRootPath(row.library_root))
+    : libraryPath(row.storage_path);
+
+/** The video of a Live Photo, by its still's id. */
+async function loadLiveVideo(stillId: string): Promise<MediaRow | null> {
+  const [video] = await sql<MediaRow[]>`
+    SELECT a.id, a.owner_id, a.storage_path, a.mime_type, a.original_filename, a.taken_at, l.path AS library_root
+    FROM assets a LEFT JOIN external_libraries l ON l.id = a.library_id
+    WHERE a.live_photo_id = ${stillId}
+  `;
+  return video ?? null;
 }
 
 /**
@@ -151,7 +168,7 @@ interface MediaRow {
  */
 async function loadMediaAsset(assetId: string, userId: string): Promise<MediaRow> {
   const rows = await sql<MediaRow[]>`
-    SELECT a.id, a.owner_id, a.storage_path, a.mime_type, a.original_filename, l.path AS library_root
+    SELECT a.id, a.owner_id, a.storage_path, a.mime_type, a.original_filename, a.taken_at, l.path AS library_root
     FROM assets a
     LEFT JOIN external_libraries l ON l.id = a.library_id
     WHERE a.id = ${assetId}
@@ -880,16 +897,9 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const row = await loadMediaAsset(id, userId);
 
     if (query.download) {
-      const [video] = await sql<MediaRow[]>`
-        SELECT a.id, a.owner_id, a.storage_path, a.mime_type, a.original_filename, l.path AS library_root
-        FROM assets a LEFT JOIN external_libraries l ON l.id = a.library_id
-        WHERE a.live_photo_id = ${id}
-      `;
+      const video = await loadLiveVideo(id);
       if (video) {
-        const path = video.library_root
-          ? originalPathFor(video.storage_path, externalRootPath(video.library_root))
-          : libraryPath(video.storage_path);
-        return sendFile(reply, path, video.mime_type, {
+        return sendFile(reply, originalOf(video), video.mime_type, {
           rangeHeader: request.headers.range,
           downloadName: video.original_filename,
           cacheControl: IMMUTABLE_PRIVATE,
@@ -907,12 +917,33 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
   app.get('/:id/original', MEDIA_ROUTE, async (request, reply) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const query = z.object({ download: queryBoolean.optional() }).parse(request.query);
+    const query = z
+      .object({
+        download: queryBoolean.optional(),
+        /** With `download`: a Live Photo comes as a zip of its still and its video. */
+        live: queryBoolean.optional(),
+      })
+      .parse(request.query);
     const row = await loadMediaAsset(id, userId);
+    const absolute = originalOf(row);
 
-    const absolute = row.library_root
-      ? originalPathFor(row.storage_path, externalRootPath(row.library_root))
-      : libraryPath(row.storage_path);
+    const video = query.download && query.live ? await loadLiveVideo(id) : null;
+    if (video) {
+      const modified = row.taken_at;
+      const [still, clip] = await Promise.all([readFile(absolute), readFile(originalOf(video))]).catch(() => {
+        throw notFound('One of the two files of this Live Photo is missing.');
+      });
+      attachAs(reply, `${row.original_filename.replace(/\.[^.]+$/, '')}.zip`);
+      return reply
+        .type('application/zip')
+        .header('Cache-Control', 'private, no-store')
+        .send(
+          storeZip([
+            { name: row.original_filename, data: still, modified },
+            { name: video.original_filename, data: clip, modified },
+          ]),
+        );
+    }
 
     return sendFile(reply, absolute, row.mime_type, {
       rangeHeader: request.headers.range,

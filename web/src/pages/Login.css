@@ -31,8 +31,8 @@
   width: 100%;
   max-width: 380px;
   padding: var(--space-6);
-  background: var(--surface-raised);
-  border: 1px solid var(--border-subtle);
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg), var(--ring-inset);
   animation: rise-in var(--duration-slow) var(--ease);
@@ -43,10 +43,6 @@
   align-items: center;
   gap: var(--space-3);
   margin-bottom: var(--space-2);
-}
-
-.login-brand .icon-logo {
-  color: var(--accent);
 }
 
 .login-brand h1 {
@@ -72,17 +68,8 @@
   color: var(--text-tertiary);
 }
 
-.login-error {
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--danger-muted);
-  border: 1px solid var(--danger);
-  font-size: var(--text-sm);
-  color: var(--danger);
-}
-
 .login-submit {
-  height: 42px;
+  height: 46px;
   margin-top: var(--space-1);
 }
 

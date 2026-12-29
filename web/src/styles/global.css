@@ -135,6 +135,45 @@ h4 {
 }
 
 /* ---------------------------------------------------------------------------
+ * The light behind everything, and glass over it
+ * ------------------------------------------------------------------------ */
+
+/* One small picture stretched over the window, and it holds still: a moving
+   one would have every blurred surface above it redrawn on every frame. */
+body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  width: 100vw;
+  height: 100lvh;
+  background: url('./aurora-dark.webp') center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+
+:root[data-theme='light'] body::before {
+  background-image: url('./aurora-light.webp');
+}
+
+.glass {
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--shadow-lg), inset 0 1px 0 var(--glass-shine);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  backdrop-filter: blur(24px) saturate(1.5);
+}
+
+/* Asked for by the system, or no blur to be had: then nothing shows through. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
  * Shared primitives
  * ------------------------------------------------------------------------ */
 
@@ -143,9 +182,9 @@ h4 {
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  height: 36px;
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-md);
+  height: 40px;
+  padding: 0 18px;
+  border-radius: var(--radius-full);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   white-space: nowrap;
@@ -153,7 +192,13 @@ h4 {
     background var(--duration-fast) var(--ease),
     color var(--duration-fast) var(--ease),
     border-color var(--duration-fast) var(--ease),
-    opacity var(--duration-fast) var(--ease);
+    opacity var(--duration-fast) var(--ease),
+    transform var(--duration-slow) var(--spring);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.95);
+  transition-duration: var(--duration-fast);
 }
 
 .btn:disabled {
@@ -162,24 +207,24 @@ h4 {
 }
 
 .btn-primary {
-  background: var(--accent);
-  color: var(--accent-contrast);
+  background: var(--accent-strong);
+  color: #fff;
   font-weight: var(--weight-semibold);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--accent-strong-hover);
 }
 
 .btn-secondary {
-  background: var(--surface-overlay);
-  border: 1px solid var(--border-default);
+  background: var(--chip);
+  border: 1px solid var(--glass-edge);
   color: var(--text-primary);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: var(--surface-hover);
-  border-color: var(--border-strong);
+  background: var(--chip-hover);
 }
 
 .btn-ghost {
@@ -202,18 +247,18 @@ h4 {
 }
 
 .btn-icon {
-  width: 36px;
+  width: 40px;
   padding: 0;
-  border-radius: var(--radius-md);
+  flex-shrink: 0;
 }
 
 .input {
   width: 100%;
-  height: 40px;
-  padding: 0 var(--space-3);
-  background: var(--surface-base);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  height: 44px;
+  padding: 0 var(--space-4);
+  background: var(--chip);
+  border: 1px solid var(--glass-edge);
+  border-radius: 14px;
   font-size: var(--text-md);
   color: var(--text-primary);
   transition:
@@ -231,6 +276,13 @@ h4 {
   outline: none;
 }
 
+/* An iPhone zooms the page in on any field with smaller text than this. */
+@media (pointer: coarse) {
+  .input {
+    font-size: 1rem;
+  }
+}
+
 .label {
   display: block;
   margin-bottom: var(--space-2);
@@ -240,10 +292,34 @@ h4 {
 }
 
 .card {
-  background: var(--surface-raised);
+  background: var(--chip);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+  border-radius: 22px;
   box-shadow: var(--ring-inset);
+}
+
+/* Used well beyond the sign-in page. */
+.login-error {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--danger-muted);
+  border: 1px solid var(--danger);
+  font-size: var(--text-sm);
+  color: var(--danger);
+}
+
+/* The way back up, above the title of an album, person or group. */
+.album-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.album-back:hover {
+  color: var(--text-primary);
 }
 
 /* Screen-reader-only, for icon buttons that still need an accessible name. */
@@ -269,8 +345,13 @@ h4 {
 }
 
 @keyframes rise-in {
-  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  from { opacity: 0; transform: translateY(14px) scale(0.97); }
   to   { opacity: 1; transform: none; }
+}
+
+@keyframes sheet-in {
+  from { transform: translateY(100%); }
+  to   { transform: none; }
 }
 
 @keyframes spin {
