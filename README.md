@@ -681,18 +681,16 @@ detection and name the groups again. The tool prints the old names to work from.
 
 ## Branding
 
-The mark is a small illustration: three instant-film prints fanned on a violet
-ground, the front one holding a sun over two ranges of hills, with soft
-shadows for depth. Every icon (app, adaptive, themed, splash, favicon, the
-in-app logo, the Unraid template's) and the Android widget-picker previews are
+The mark is a P whose bowl closes round a white dot, like a barrel round a lens,
+in lavender on the app's dark aurora. Every icon (app, adaptive, themed, splash,
+favicon, the Unraid template's) and the Android widget-picker previews are
 generated from one set of coordinates in `branding/render.mjs`:
 
 ```bash
 npm run brand
 ```
 
-Change the geometry there and regenerate rather than editing the PNGs. The web
-app's logo shows the generated `web/public/favicon.svg`, so it follows along.
+Change the geometry there and regenerate rather than editing the PNGs.
 
 ## Licence
 
