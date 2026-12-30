@@ -1,0 +1,65 @@
+name: Phone app
+
+# Builds the Android app here instead of on Expo's servers, whose free plan
+# has a monthly limit. Start it by hand: Actions > Phone app > Run workflow.
+#
+# Only needed when the app's native code has changed: everything else reaches
+# installed apps by itself (mobile-update.yml).
+#
+# Needs the EXPO_TOKEN repository secret. The signing key is fetched from Expo
+# with it, the same one its own builds use, so this installs over them.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: phone-app
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Build the Android app
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install
+        working-directory: mobile
+        run: npm ci
+
+      - name: Build
+        working-directory: mobile
+        run: >-
+          npx --yes eas-cli@27 build --local --platform android --profile preview
+          --non-interactive --output "$RUNNER_TEMP/platen.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platen-android
+          path: ${{ runner.temp }}/platen.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      # A page on expo.dev to install it from, as after one of Expo's builds.
+      - name: Install link
+        continue-on-error: true
+        working-directory: mobile
+        run: npx --yes eas-cli@27 upload --platform android --build-path "$RUNNER_TEMP/platen.apk" --non-interactive
