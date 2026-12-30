@@ -1,10 +1,13 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { IconCheck, IconSpinner, IconUsers } from '../components/Icons';
+import { IconCheck, IconChevronRight, IconSpinner, IconUsers } from '../components/Icons';
 import { api, assetThumbnailUrl, faceThumbnailUrl } from '../lib/api';
 import './People.css';
 import { MergeSuggestions } from '../components/MergeSuggestions';
+
+/** How long Undo stays up after hiding someone. */
+const UNDO_MS = 8_000;
 
 export function PeoplePage() {
   const queryClient = useQueryClient();
@@ -29,6 +32,33 @@ export function PeoplePage() {
   });
 
   const { data: people, isLoading } = useQuery({ queryKey: ['people'], queryFn: api.people });
+  const { data: hidden } = useQuery({ queryKey: ['people', 'hidden'], queryFn: api.hiddenPeople });
+  const [hiddenOpen, setHiddenOpen] = useState(false);
+
+  // Just hidden on their own page, which leads here.
+  const { state } = useLocation() as { state: { hid?: { id: string; name: string | null } } | null };
+  const [undo, setUndo] = useState(state?.hid ?? null);
+  useEffect(() => {
+    // Said once: not again on a reload, or on the way back here.
+    if (state?.hid) navigate('.', { replace: true, state: null });
+  }, [state, navigate]);
+  useEffect(() => {
+    if (!undo) return;
+    const timer = window.setTimeout(() => setUndo(null), UNDO_MS);
+    return () => window.clearTimeout(timer);
+  }, [undo]);
+
+  const unhide = useMutation({
+    mutationFn: (id: string) => api.updatePerson(id, { isHidden: false }),
+    onSuccess: (person) => {
+      setUndo(null);
+      for (const key of [['people'], ['people-suggestions'], ['person', person.id]]) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
+    },
+    onError: (error: unknown) => window.alert(error instanceof Error ? error.message : 'That did not work.'),
+  });
+
   const { data: groups } = useQuery({ queryKey: ['groups'], queryFn: api.groups });
 
   const createGroup = useMutation({
@@ -278,6 +308,56 @@ export function PeoplePage() {
               </Link>
             );
           })}
+        </div>
+      )}
+
+      {!picking && hidden && hidden.length > 0 && (
+        <section className="people-hidden">
+          <h2>
+            <button type="button" aria-expanded={hiddenOpen} onClick={() => setHiddenOpen((shown) => !shown)}>
+              Hidden
+              <span>{hidden.length}</span>
+              <IconChevronRight size={16} />
+            </button>
+          </h2>
+          {hiddenOpen && (
+            <div className="people-grid">
+              {hidden.map((person) => (
+                <div key={person.id} className="person-hidden">
+                  <Link to={`/people/${person.id}`} className="person-card">
+                    <div className="person-avatar">
+                      {person.coverFaceId ? (
+                        <img src={faceThumbnailUrl(person.coverFaceId)} alt="" loading="lazy" />
+                      ) : (
+                        <div className="person-avatar-empty">
+                          <IconUsers size={22} />
+                        </div>
+                      )}
+                    </div>
+                    <span className="person-name">{person.name ?? 'Unnamed'}</span>
+                  </Link>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    aria-label={`Unhide ${person.name ?? 'this person'}`}
+                    disabled={unhide.isPending}
+                    onClick={() => unhide.mutate(person.id)}
+                  >
+                    Unhide
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {undo && (
+        <div className="people-undo" role="status">
+          <span>{undo.name ?? 'This person'} is hidden</span>
+          <button type="button" disabled={unhide.isPending} onClick={() => unhide.mutate(undo.id)}>
+            Undo
+          </button>
         </div>
       )}
     </>

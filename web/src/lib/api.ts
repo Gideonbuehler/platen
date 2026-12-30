@@ -731,6 +731,8 @@ export const api = {
   // --- people ---
   faceStatus: () => request<FaceStatus>('/people/status'),
   people: () => request<Person[]>('/people'),
+  hiddenPeople: async () =>
+    (await request<Person[]>('/people?includeHidden=true')).filter((person) => person.isHidden),
   person: (id: string) => request<Person>(`/people/${id}`),
   personSuggestions: () => request<PersonMergeSuggestion[]>('/people/suggestions'),
   dismissPersonSuggestion: (a: string, b: string) =>
