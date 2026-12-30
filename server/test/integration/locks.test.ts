@@ -7,6 +7,8 @@ let owner: { token: string; id: string };
 let member: { token: string; id: string };
 let sql: typeof import('../../src/db/index.js').sql;
 const PASSWORD = 'correct horse battery';
+// As createUser sets it.
+const MEMBER_PASSWORD = 'correct-horse';
 
 const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, as: { token: string }, payload?: unknown, unlock?: string) => {
   const response = await h.app.inject({
@@ -123,7 +125,8 @@ describe('a locked album', () => {
   });
 
   it('asks the people it is shared with too, and only they can answer', async () => {
-    const denied = await call('POST', `/api/albums/${album}/unlock`, member, { password: '4711' });
+    assert.equal((await call('PUT', '/api/albums/pin', member, { pin: '20202', accountPassword: MEMBER_PASSWORD })).status, 204);
+    const denied = await call('POST', `/api/albums/${album}/unlock`, member, { password: '20202' });
     assert.equal(denied.status, 403);
     const { email } = (await sql<{ email: string }[]>`SELECT email FROM users WHERE id = ${member.id}`)[0]!;
     assert.equal((await call('POST', `/api/albums/${album}/share`, owner, { email }, unlock)).status, 200);
@@ -131,7 +134,7 @@ describe('a locked album', () => {
     assert.equal((await call('GET', `/api/albums/${album}/assets`, member)).status, 423);
     // The owner's token is the owner's.
     assert.equal((await call('GET', `/api/albums/${album}/assets`, member, undefined, unlock)).status, 423);
-    const { json } = await call('POST', `/api/albums/${album}/unlock`, member, { password: '4711' });
+    const { json } = await call('POST', `/api/albums/${album}/unlock`, member, { password: '20202' });
     assert.equal((await call('GET', `/api/assets/${photo}/original`, member, undefined, json.token)).status, 200);
     // And no longer once they are out of the album.
     await call('DELETE', `/api/albums/${album}/share/${member.id}`, owner);
@@ -266,7 +269,7 @@ it('a hidden cover locks nothing', async () => {
 });
 
 describe('the PIN for locked albums', () => {
-  it('is one for all of them, and opens shared ones for everyone in them', async () => {
+  it('is one for all of them, and everyone in a shared one has their own', async () => {
     const photo = await newPhoto();
     const shared = await newAlbum('Shared', [photo]);
     const other = await newAlbum('Other', [await newPhoto()]);
@@ -277,10 +280,21 @@ describe('the PIN for locked albums', () => {
       assert.equal((await call('POST', `/api/albums/${id}/unlock`, owner, { password: '4711' })).status, 200);
     }
     assert.equal((await call('GET', `/api/albums/${shared}/assets`, member)).status, 423);
-    assert.equal((await call('GET', `/api/albums/${shared}`, member)).json.pinLength, 4);
-    const { json } = await call('POST', `/api/albums/${shared}/unlock`, member, { password: '4711' });
-    assert.ok((await call('GET', `/api/albums/${shared}/assets`, member, undefined, json.token)).text.includes(photo));
-    assert.equal((await call('POST', `/api/albums/${other}/unlock`, member, { password: '4711' })).status, 403);
+    // Someone new to it has to choose a PIN, with their account password.
+    await sql`UPDATE users SET album_pin_hash = NULL, album_pin_length = NULL WHERE id = ${member.id}`;
+    const seen = async () => (await call('GET', `/api/albums/${shared}`, member)).json;
+    assert.deepEqual([(await seen()).needsPin, (await seen()).pinLength], [true, null]);
+    assert.equal((await call('POST', `/api/albums/${shared}/unlock`, member, { password: '4711' })).status, 400);
+    assert.equal((await call('PUT', '/api/albums/pin', member, { pin: '55555' })).status, 403);
+    assert.equal((await call('PUT', '/api/albums/pin', member, { pin: '55555', accountPassword: MEMBER_PASSWORD })).status, 204);
+    assert.deepEqual([(await seen()).needsPin, (await seen()).pinLength], [false, 5]);
+    // Theirs opens it for them, and the owner's does not.
+    assert.equal((await call('POST', `/api/albums/${shared}/unlock`, member, { password: '4711' })).status, 403);
+    const { json } = await call('POST', `/api/albums/${shared}/unlock`, member, { password: '55555' });
+    const look = () => call('GET', `/api/albums/${shared}/assets`, member, undefined, json.token);
+    assert.ok((await look()).text.includes(photo));
+    assert.equal((await call('POST', `/api/albums/${shared}/unlock`, owner, { password: '55555' })).status, 403);
+    assert.equal((await call('POST', `/api/albums/${other}/unlock`, member, { password: '55555' })).status, 403);
 
     assert.equal((await call('PUT', '/api/albums/pin', owner, { pin: '654321', currentPin: '4711' })).status, 204);
     for (const id of [shared, other]) {
@@ -288,6 +302,10 @@ describe('the PIN for locked albums', () => {
       assert.equal((await call('POST', `/api/albums/${id}/unlock`, owner, { password: '654321' })).status, 200);
     }
     assert.deepEqual((await call('GET', '/api/albums/pin', owner)).json, { length: 6 });
+    // The owner changing theirs is nothing to the others; changing one's own ends one's unlocks.
+    assert.equal((await look()).status, 200);
+    await call('PUT', '/api/albums/pin', member, { pin: '66666', currentPin: '55555' });
+    assert.equal((await look()).status, 423);
     assert.equal((await call('PUT', '/api/albums/pin', owner, { pin: '4711', currentPin: '654321' })).status, 204);
   });
 

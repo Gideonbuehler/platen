@@ -152,23 +152,27 @@ export function AlbumDetailPage() {
           <IconChevronLeft size={16} />
           Albums
         </Link>
-        <LockScreen
-          key={album.id}
-          scope={album.id}
-          title={album.name}
-          hint={owned ? 'This album is locked.' : `${album.ownerName} locked this album. Ask them for its PIN.`}
-          label={album.pinLength ? 'PIN' : 'Album password'}
-          pinLength={album.pinLength}
-          autoComplete="off"
-          open={(password) => api.unlockAlbum(album.id, password)}
-        >
-          {owned && !lockPanelOpen && (
-            <button type="button" className="btn btn-ghost" onClick={() => setLockPanelOpen(true)}>
-              Forgot the PIN?
-            </button>
-          )}
-        </LockScreen>
-        {owned && lockPanelOpen && <AlbumLockPanel album={album} forgotten onDone={() => setLockPanelOpen(false)} />}
+        {!album.needsPin && (
+          <LockScreen
+            key={album.id}
+            scope={album.id}
+            title={album.name}
+            hint={owned ? 'This album is locked.' : `${album.ownerName} locked this album. Open it with your own PIN.`}
+            label={album.pinLength ? 'PIN' : 'Album password'}
+            pinLength={album.pinLength}
+            autoComplete="off"
+            open={(password) => api.unlockAlbum(album.id, password)}
+          >
+            {!lockPanelOpen && (
+              <button type="button" className="btn btn-ghost" onClick={() => setLockPanelOpen(true)}>
+                Forgot the PIN?
+              </button>
+            )}
+          </LockScreen>
+        )}
+        {(album.needsPin || lockPanelOpen) && (
+          <AlbumLockPanel album={album} forgotten onDone={() => setLockPanelOpen(false)} />
+        )}
       </>
     );
   }

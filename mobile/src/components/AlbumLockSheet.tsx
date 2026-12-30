@@ -20,7 +20,8 @@ async function locksChanged(): Promise<void> {
 /**
  * Locks an album with its owner's PIN (one for all the albums they lock), takes
  * the lock off, or changes the PIN. `forgotten`: over a locked album, by the
- * account's password instead.
+ * account's password instead; that is also how someone it is shared with chooses
+ * a PIN of their own.
  */
 export function AlbumLockSheet({
   album,
@@ -33,7 +34,8 @@ export function AlbumLockSheet({
   onChanged: () => void;
   onClose: () => void;
 }) {
-  const { palette } = useSession();
+  const { palette, user } = useSession();
+  const owned = album.ownerId === user?.id;
   const styles = useMemo(() => makeStyles(palette), [palette]);
   const [present, setPresent] = useState<AlbumPin | null>(null);
   useEffect(() => {
@@ -95,18 +97,20 @@ export function AlbumLockSheet({
         return (
           <View style={styles.body}>
             <Text style={styles.title}>
-              {forgotten ? 'Forgot the PIN?' : album.locked ? 'Lock and PIN' : 'Lock this album'}
+              {album.needsPin ? 'Choose your PIN' : forgotten ? 'Forgot the PIN?' : album.locked ? 'Lock and PIN' : 'Lock this album'}
             </Text>
             <Text style={styles.hint}>
-              {forgotten
-                ? 'Choose a new one, or take the lock off, with the password you sign in with. The new PIN is for all the albums you have locked.'
+              {album.needsPin
+                ? 'You open this album with a PIN of your own, the same one for all your locked albums. Enter the password you sign in with to choose it.'
+                : forgotten
+                ? `Choose a new one${owned ? ', or take the lock off,' : ''} with the password you sign in with. The new PIN is for all your locked albums.`
                 : album.locked
-                  ? 'A new PIN is for all the albums you have locked.'
-                  : `Its photos only show in here, for whoever knows your PIN. They leave Photos, search, People, Places and memories, and public links to them stop working. ${
+                  ? 'A new PIN is for all your locked albums.'
+                  : `Its photos only show in here, behind a PIN. They leave Photos, search, People, Places and memories, and public links to them stop working. ${
                       hasPin ? 'It opens with the same PIN as your other locked albums.' : 'One PIN opens all the albums you lock.'
                     }${
                       album.sharedWith.length > 0
-                        ? ' The people in it need your PIN too: tell them yourself. It also opens any other locked album you share with them.'
+                        ? ' The people in it open it with a PIN of their own, so you never have to share yours.'
                         : ''
                     }`}
             </Text>
@@ -127,17 +131,17 @@ export function AlbumLockSheet({
                     await api.changeAlbumPin(password, byPin ? { currentPin: proof } : { accountPassword: proof });
                     unlock(album.id, await api.unlockAlbum(album.id, password));
                   },
-                  album.locked ? 'PIN changed for all your locked albums' : 'Album locked',
+                  album.needsPin ? 'PIN set for all your locked albums' : album.locked ? 'PIN changed for all your locked albums' : 'Album locked',
                 )
               }
             >
               {busy || !present ? (
                 <ActivityIndicator color="#fff" />
               ) : (
-                <Text style={styles.buttonText}>{album.locked ? 'Change PIN' : 'Lock album'}</Text>
+                <Text style={styles.buttonText}>{album.needsPin ? 'Set PIN and open' : album.locked ? 'Change PIN' : 'Lock album'}</Text>
               )}
             </PressableScale>
-            {album.locked && (
+            {album.locked && owned && (
               <PressableScale
                 style={[styles.button, styles.plain, !mayRemove && styles.disabled]}
                 disabled={!mayRemove}

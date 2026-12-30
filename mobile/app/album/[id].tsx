@@ -440,12 +440,13 @@ export default function AlbumScreen() {
         <LockPrompt
           scope={album.id}
           title={album.name}
-          hint={owned ? 'This album is locked.' : `${album.ownerName} locked this album. Ask them for its PIN.`}
+          hint={owned ? 'This album is locked.' : `${album.ownerName} locked this album. ${album.needsPin ? 'Choose a PIN of your own to open it.' : 'Open it with your own PIN.'}`}
           label={album.pinLength ? 'PIN' : 'Album password'}
           pinLength={album.pinLength}
+          onChoose={album.needsPin ? () => setSheet('forgot') : undefined}
           open={(password) => api.unlockAlbum(album.id, password)}
         >
-          {owned && (
+          {!album.needsPin && (
             <PressableScale style={styles.forgot} onPress={() => setSheet('forgot')}>
               <Text style={styles.addText}>Forgot the PIN?</Text>
             </PressableScale>

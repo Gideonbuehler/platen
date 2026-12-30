@@ -14,6 +14,7 @@ export function LockPrompt({
   label,
   account = false,
   pinLength,
+  onChoose,
   open,
   children,
 }: {
@@ -25,6 +26,8 @@ export function LockPrompt({
   account?: boolean;
   /** A PIN of this many digits: opens by itself once they are typed. */
   pinLength?: number | null;
+  /** They have no PIN to type yet: a button to choose one takes the field's place. */
+  onChoose?: () => void;
   open: (password: string) => Promise<{ token: string; expiresIn: number }>;
   children?: ReactNode;
 }) {
@@ -56,41 +59,49 @@ export function LockPrompt({
         {title}
       </Text>
       <Text style={styles.hint}>{hint}</Text>
-      <TextInput
-        value={password}
-        onChangeText={(text) => {
-          if (busy) return;
-          const typed = pinLength ? text.replace(/\D/g, '') : text;
-          setPassword(typed);
-          if (typed.length === pinLength) void submit(typed);
-        }}
-        placeholder={label}
-        accessibilityLabel={label}
-        placeholderTextColor={palette.textTertiary}
-        style={styles.input}
-        secureTextEntry
-        keyboardType={pinLength ? 'number-pad' : 'default'}
-        maxLength={pinLength ?? undefined}
-        autoCapitalize="none"
-        autoCorrect={false}
-        autoComplete={account ? 'current-password' : 'off'}
-        textContentType={account ? 'password' : 'oneTimeCode'}
-        returnKeyType="go"
-        onSubmitEditing={() => void submit()}
-        autoFocus
-      />
-      {error && (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {error}
-        </Text>
+      {onChoose ? (
+        <PressableScale style={styles.button} onPress={onChoose}>
+          <Text style={styles.buttonText}>Choose your PIN</Text>
+        </PressableScale>
+      ) : (
+        <>
+          <TextInput
+            value={password}
+            onChangeText={(text) => {
+              if (busy) return;
+              const typed = pinLength ? text.replace(/\D/g, '') : text;
+              setPassword(typed);
+              if (typed.length === pinLength) void submit(typed);
+            }}
+            placeholder={label}
+            accessibilityLabel={label}
+            placeholderTextColor={palette.textTertiary}
+            style={styles.input}
+            secureTextEntry
+            keyboardType={pinLength ? 'number-pad' : 'default'}
+            maxLength={pinLength ?? undefined}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete={account ? 'current-password' : 'off'}
+            textContentType={account ? 'password' : 'oneTimeCode'}
+            returnKeyType="go"
+            onSubmitEditing={() => void submit()}
+            autoFocus
+          />
+          {error && (
+            <Text style={styles.error} accessibilityLiveRegion="polite">
+              {error}
+            </Text>
+          )}
+          <PressableScale
+            style={[styles.button, (!password || busy) && styles.disabled]}
+            disabled={!password || busy}
+            onPress={() => void submit()}
+          >
+            {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Open</Text>}
+          </PressableScale>
+        </>
       )}
-      <PressableScale
-        style={[styles.button, (!password || busy) && styles.disabled]}
-        disabled={!password || busy}
-        onPress={() => void submit()}
-      >
-        {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Open</Text>}
-      </PressableScale>
       {children}
     </KeyboardAvoidingView>
   );

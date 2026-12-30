@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Album } from '@platen/shared';
+import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
 import { relock, unlock } from '../lib/unlocks';
 
 /**
  * Its owner's choices about who sees an album: locking it with their PIN (one
  * for all the albums they lock), and whether its cover shows. With `forgotten`,
- * over a locked album, it goes by the account's password instead of the PIN.
+ * over a locked album, it goes by the account's password instead of the PIN;
+ * that is also how someone it is shared with chooses a PIN of their own.
  */
 export function AlbumLockPanel({
   album,
@@ -19,6 +21,8 @@ export function AlbumLockPanel({
   onDone: () => void;
 }) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const owned = album.ownerId === user?.id;
   const { data: present } = useQuery({ queryKey: ['album-pin'], queryFn: api.albumPin });
   const [proof, setProof] = useState('');
   const [pin, setPin] = useState('');
@@ -69,13 +73,15 @@ export function AlbumLockPanel({
 
   return (
     <section className="album-share-panel card">
-      <h3>{forgotten ? 'Forgot the PIN?' : album.locked ? 'Change your PIN' : 'Lock this album'}</h3>
+      <h3>{album.needsPin ? 'Choose your PIN' : forgotten ? 'Forgot the PIN?' : album.locked ? 'Change your PIN' : 'Lock this album'}</h3>
       <p className="album-share-hint">
-        {forgotten
-          ? 'Choose a new one, or take the lock off, with the password you sign in with. The new PIN is for all the albums you have locked.'
+        {album.needsPin
+          ? `${album.ownerName} locked this album. You open it with a PIN of your own, the same one for all your locked albums. Enter the password you sign in with to choose it.`
+          : forgotten
+          ? `Choose a new one${owned ? ', or take the lock off,' : ''} with the password you sign in with. The new PIN is for all your locked albums.`
           : album.locked
-            ? 'It changes for all the albums you have locked.'
-            : `Its photos only show in here, for whoever knows your PIN. They leave Photos, search, People, Places and memories, and public links to them stop working. ${
+            ? 'It changes for all your locked albums.'
+            : `Its photos only show in here, behind a PIN. They leave Photos, search, People, Places and memories, and public links to them stop working. ${
                 hasPin ? 'It opens with the same PIN as your other locked albums.' : 'One PIN opens all the albums you lock.'
               }`}
       </p>
@@ -106,9 +112,9 @@ export function AlbumLockPanel({
             className="btn btn-primary"
             disabled={busy || (choosing && pin.length < 4) || (album.locked && !proof)}
           >
-            {album.locked ? 'Change PIN' : 'Lock album'}
+            {album.needsPin ? 'Set PIN and open' : album.locked ? 'Change PIN' : 'Lock album'}
           </button>
-          {album.locked && (
+          {album.locked && owned && (
             <button
               type="button"
               className="btn btn-secondary"
@@ -128,8 +134,7 @@ export function AlbumLockPanel({
       </form>
       {album.sharedWith.length > 0 && !forgotten && (
         <p className="album-share-hint">
-          The people in this album need your PIN too: tell them yourself. It also opens any other locked album you share
-          with them.
+          The people in this album open it with a PIN of their own, so you never have to share yours.
         </p>
       )}
       {error && (
