@@ -39,6 +39,9 @@ export function useTimeline(variant: TimelineVariant, from?: string) {
         limit: 120,
       }),
     getNextPageParam: (lastPage: Page<Asset>) => lastPage.nextCursor ?? undefined,
+    // A jump to a date keeps what is showing until that date is here.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === variant ? previous : undefined,
   });
 
   const assets = useMemo(
@@ -125,6 +128,7 @@ export function useTimeline(variant: TimelineVariant, from?: string) {
     error: query.error,
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
+    isPlaceholderData: query.isPlaceholderData,
     fetchNextPage: query.fetchNextPage,
     toggleFavorite,
     deleteAssets,

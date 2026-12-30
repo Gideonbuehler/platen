@@ -20,10 +20,17 @@ interface Tick {
   offset: number;
   /** Whether this tick starts a new year, which gets a heavier label. */
   startsYear: boolean;
+  /** Whether there is room to write the year. */
+  labelled: boolean;
 }
 
 /** How long the month stays up after the last bit of scrolling. */
-const SCROLL_LINGER_MS = 1_000;
+const SCROLL_LINGER_MS = 1_500;
+
+/** Dragging loads the photos of where it rests, not of everything on the way. */
+const JUMP_REST_MS = 140;
+/** Years closer together on the rail than this would be written over each other. */
+const YEAR_GAP = 0.045;
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -43,6 +50,7 @@ function buildTicks(buckets: TimelineBucket[]): { ticks: Tick[]; total: number }
   let cumulative = 0;
   let lastKey = '';
   let lastYear = -1;
+  let lastLabel = -1;
 
   // Buckets arrive newest-first, which is the direction the rail runs.
   for (const bucket of buckets) {
@@ -52,13 +60,18 @@ function buildTicks(buckets: TimelineBucket[]): { ticks: Tick[]; total: number }
     const key = `${year}-${month}`;
 
     if (key !== lastKey) {
+      const offset = cumulative / total;
+      const startsYear = year !== lastYear;
+      const labelled = startsYear && (lastLabel < 0 || offset - lastLabel >= YEAR_GAP);
+      if (labelled) lastLabel = offset;
       ticks.push({
         date: bucket.date,
         year,
         month,
         label: MONTH_NAMES[month - 1] ?? '',
-        offset: cumulative / total,
-        startsYear: year !== lastYear,
+        offset,
+        startsYear,
+        labelled,
       });
       lastKey = key;
       lastYear = year;
@@ -118,11 +131,24 @@ export function TimelineScrubber({ buckets, activeDate, onJump }: TimelineScrubb
     [buckets, total],
   );
 
+  // How far from its middle the handle was taken hold of.
+  const grab = useRef(0);
+  const jump = useRef<{ timer: number; date: string | null; last: string | null }>({ timer: 0, date: null, last: null });
+  const latestJump = useRef(onJump);
+  latestJump.current = onJump;
+  const jumpNow = useCallback(() => {
+    const { timer, date, last } = jump.current;
+    window.clearTimeout(timer);
+    if (date && date !== last) latestJump.current(date);
+    jump.current = { timer: 0, date: null, last: date ?? last };
+  }, []);
+  useEffect(() => () => window.clearTimeout(jump.current.timer), []);
+
   const offsetFromEvent = useCallback((clientY: number): number => {
     const rail = railRef.current;
     if (!rail) return 0;
     const rect = rail.getBoundingClientRect();
-    return Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+    return Math.min(1, Math.max(0, (clientY - grab.current - rect.top) / rect.height));
   }, []);
 
   // Pointer events are captured on the window so a drag survives the pointer
@@ -133,10 +159,13 @@ export function TimelineScrubber({ buckets, activeDate, onJump }: TimelineScrubb
     const onMove = (event: PointerEvent) => {
       const offset = offsetFromEvent(event.clientY);
       setHoverOffset(offset);
-      const date = dateAtOffset(offset);
-      if (date) onJump(date);
+      window.clearTimeout(jump.current.timer);
+      jump.current.date = dateAtOffset(offset);
+      jump.current.timer = window.setTimeout(jumpNow, JUMP_REST_MS);
     };
     const onUp = () => {
+      jumpNow();
+      grab.current = 0;
       setDragging(false);
       setHoverOffset(null);
     };
@@ -149,7 +178,7 @@ export function TimelineScrubber({ buckets, activeDate, onJump }: TimelineScrubb
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [dragging, offsetFromEvent, dateAtOffset, onJump]);
+  }, [dragging, offsetFromEvent, dateAtOffset, jumpNow]);
 
   if (ticks.length < 2) return null;
 
@@ -163,6 +192,14 @@ export function TimelineScrubber({ buckets, activeDate, onJump }: TimelineScrubb
       onPointerDown={(event) => {
         event.preventDefault();
         setDragging(true);
+        jump.current.last = null;
+        // By the handle, it moves from where it is; the rail is gone to where it is pressed.
+        const handle = (event.target as Element).closest('.scrubber-handle')?.getBoundingClientRect();
+        if (handle) {
+          grab.current = event.clientY - (handle.top + handle.height / 2);
+          setHoverOffset(activeOffset);
+          return;
+        }
         const offset = offsetFromEvent(event.clientY);
         setHoverOffset(offset);
         const date = dateAtOffset(offset);
@@ -204,13 +241,17 @@ export function TimelineScrubber({ buckets, activeDate, onJump }: TimelineScrubb
           style={{ top: `${tick.offset * 100}%` }}
         >
           <span className="scrubber-tick-line" />
-          {tick.startsYear && <span className="scrubber-tick-label">{tick.year}</span>}
+          {tick.labelled && <span className="scrubber-tick-label">{tick.year}</span>}
         </div>
       ))}
 
       {/* The current position, and — while scrolling or scrubbing — its month,
           which is the only feedback that makes dragging usable. */}
       <div className="scrubber-thumb" style={{ top: `${previewOffset * 100}%` }} />
+      {/* The same on a touch screen, for a finger to take hold of. */}
+      <div className="scrubber-handle" style={{ top: `${previewOffset * 100}%` }}>
+        <span />
+      </div>
 
       {(scrolling || dragging || hoverOffset !== null) && previewDate && (
         <div className="scrubber-bubble" style={{ top: `${previewOffset * 100}%` }}>

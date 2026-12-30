@@ -6,6 +6,7 @@ import { AddToAlbumDialog } from '../components/AddToAlbumDialog';
 import { IconCheck, IconChevronLeft, IconSpinner, IconUsers } from '../components/Icons';
 import { Lightbox } from '../components/Lightbox';
 import { NotThemDialog } from '../components/NotThemDialog';
+import { PersonPictureDialog } from '../components/PersonPictureDialog';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { SelectionBar } from '../components/SelectionBar';
 import { api, faceThumbnailUrl } from '../lib/api';
@@ -22,6 +23,7 @@ export function PersonDetailPage() {
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [dialog, setDialog] = useState<'album' | 'not-them' | null>(null);
   const [picking, setPicking] = useState(false);
+  const closePicking = useCallback(() => setPicking(false), []);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   const { data: person, isLoading } = useQuery({
@@ -47,23 +49,6 @@ export function PersonDetailPage() {
       void queryClient.invalidateQueries({ queryKey: ['person', id] });
       void queryClient.invalidateQueries({ queryKey: ['people'] });
       setEditing(false);
-    },
-  });
-
-  const { data: faces } = useQuery({
-    queryKey: ['person-faces', id],
-    queryFn: () => api.personFaces(id!),
-    enabled: Boolean(id) && picking,
-  });
-
-  const setPicture = useMutation({
-    mutationFn: (faceId: string) => api.updatePerson(id!, { coverFaceId: faceId }),
-    onSuccess: () => {
-      // Their picture shows wherever they do.
-      for (const key of ['person', 'people', 'groups', 'group', 'people-suggestions']) {
-        void queryClient.invalidateQueries({ queryKey: [key] });
-      }
-      setPicking(false);
     },
   });
 
@@ -170,10 +155,9 @@ export function PersonDetailPage() {
           <button
             type="button"
             className="btn btn-secondary"
-            aria-expanded={picking}
-            onClick={() => setPicking(!picking)}
+            onClick={() => setPicking(true)}
           >
-            {picking ? 'Cancel' : 'Change picture'}
+            Change picture
           </button>
         )}
         <button type="button" className="btn btn-secondary" onClick={() => hide.mutate()}>
@@ -181,32 +165,7 @@ export function PersonDetailPage() {
         </button>
       </header>
 
-      {picking && (
-        <section className="person-pictures card" aria-label="Pick a picture">
-          {faces ? (
-            faces.map((face) => (
-              <button
-                key={face.id}
-                type="button"
-                className={face.id === person.coverFaceId ? 'is-current' : undefined}
-                aria-label="Use this picture"
-                aria-pressed={face.id === person.coverFaceId}
-                disabled={setPicture.isPending}
-                onClick={() => setPicture.mutate(face.id)}
-              >
-                <img src={faceThumbnailUrl(face.id)} alt="" loading="lazy" />
-              </button>
-            ))
-          ) : (
-            <IconSpinner size={20} />
-          )}
-          {setPicture.isError && (
-            <p role="alert">
-              {setPicture.error instanceof Error ? setPicture.error.message : 'Could not change the picture.'}
-            </p>
-          )}
-        </section>
-      )}
+      {picking && <PersonPictureDialog person={person} onClose={closePicking} />}
 
       <PhotoGrid
         assets={assets}

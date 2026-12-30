@@ -211,43 +211,6 @@
   min-width: 0;
 }
 
-/* Every face found of them, to pick the picture from. */
-.person-pictures {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
-  gap: var(--space-3);
-  max-height: 260px;
-  margin-bottom: var(--space-5);
-  padding: var(--space-4);
-  overflow-y: auto;
-}
-
-.person-pictures button {
-  aspect-ratio: 1;
-  border-radius: var(--radius-full);
-  overflow: hidden;
-  background: var(--surface-overlay);
-}
-
-.person-pictures button:hover,
-.person-pictures button.is-current {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.person-pictures img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.person-pictures p {
-  grid-column: 1 / -1;
-  font-size: var(--text-sm);
-  color: var(--danger);
-}
-
 /* Looks like a heading until hovered, so naming is discoverable without a
    permanent edit button competing with the photos. */
 .person-detail-name {
@@ -275,6 +238,17 @@
 @media (max-width: 640px) {
   .person-detail-header {
     flex-wrap: wrap;
+  }
+
+  /* The name gets the line to itself; the buttons share the next. */
+  .person-detail-header .person-detail-meta {
+    flex-basis: 60%;
+  }
+
+  .person-detail-header > .btn {
+    flex: 1;
+    justify-content: center;
+    white-space: nowrap;
   }
 }
 
