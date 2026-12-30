@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconAlbums, IconPlus, IconSpinner, IconTrash, IconUsers } from '../components/Icons';
+import { NotificationSettings } from '../components/NotificationSettings';
 import { ServerSettings } from '../components/ServerSettings';
 import { TwoFactorSettings } from '../components/TwoFactorSettings';
 import { useAuth } from '../hooks/useAuth';
@@ -266,6 +267,8 @@ export function SettingsPage() {
       </section>
 
       <TwoFactorSettings onMessage={(kind, text) => setMessage({ kind, text })} />
+
+      <NotificationSettings onError={(text) => setMessage({ kind: 'error', text })} />
 
       {/* ---- Appearance --------------------------------------------------- */}
       <section className="settings-section card">

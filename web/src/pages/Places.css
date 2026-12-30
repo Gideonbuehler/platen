@@ -22,6 +22,8 @@
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   background: var(--surface-raised);
+  /* The map stacks its own parts up to 1000; kept in here, they stay under the menus. */
+  isolation: isolate;
 }
 
 .places-empty,

@@ -7,6 +7,7 @@ import type {
   CombinedSearch,
   ExternalLibrary,
   Face,
+  FaceDestination,
   FaceStatus,
   AlbumInvite,
   InviteInfo,
@@ -37,6 +38,7 @@ import type {
   UploadCheckResponse,
   UploadResult,
   User,
+  WebPushInfo,
 } from '@platen/shared';
 import { localDay } from './searchWords';
 import { relockAll, unlockTokens } from './unlocks';
@@ -468,6 +470,17 @@ export const api = {
   revokeSession: (id: string) =>
     request<void>(`/auth/sessions/${id}`, { method: 'DELETE', raw: true }),
 
+  // --- notifications in this browser (lib/push.ts) ---
+  webPush: () => request<WebPushInfo>('/notifications/web'),
+  subscribeBrowser: (subscription: PushSubscriptionJSON) =>
+    request<void>('/notifications/web', {
+      method: 'POST',
+      body: { endpoint: subscription.endpoint, keys: subscription.keys },
+      raw: true,
+    }),
+  unsubscribeBrowser: (endpoint: string) =>
+    request<void>('/notifications/web', { method: 'DELETE', body: { endpoint }, raw: true }),
+
   // --- assets ---
   timeline: (params: Record<string, string | number | boolean | undefined>) => {
     const query = new URLSearchParams();
@@ -727,6 +740,7 @@ export const api = {
       raw: true,
     }),
   personAssets: (id: string) => request<Page<Asset>>(`/people/${id}/assets`),
+  personFaces: (id: string) => request<Face[]>(`/people/${id}/faces`),
   updatePerson: (id: string, body: { name?: string | null; isHidden?: boolean; coverFaceId?: string }) =>
     request<Person>(`/people/${id}`, { method: 'PATCH', body }),
   mergePeople: (id: string, personIds: string[]) =>
@@ -734,6 +748,9 @@ export const api = {
       method: 'POST',
       body: { personIds },
     }),
+  /** Takes a person's faces in these photos away from them. */
+  reassignFaces: (id: string, assetIds: string[], to: FaceDestination) =>
+    request<{ moved: number }>(`/people/${id}/reassign`, { method: 'POST', body: { assetIds, to } }),
   detachFace: (faceId: string) =>
     request<{ personId: string }>(`/people/faces/${faceId}/detach`, { method: 'POST' }),
   facesForAsset: (assetId: string) => request<Face[]>(`/people/faces/by-asset/${assetId}`),

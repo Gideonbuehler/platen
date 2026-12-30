@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlbumActivity } from '../components/AlbumActivity';
 import { GridSizeControl } from '../components/GridSizeControl';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -58,13 +58,31 @@ export function AlbumDetailPage() {
   useUploadTarget(album?.canEdit ? album : null);
   const isOpen = album !== undefined && (!album.locked || unlocked);
 
-  const { data: page } = useQuery({
+  const { data: page, isFetching: pageLoading } = useQuery({
     queryKey: ['album-assets', id],
     queryFn: () => api.albumAssets(id!),
     enabled: isOpen,
   });
 
   const assets = useMemo(() => page?.items ?? [], [page]);
+
+  // Another album, or its other side: a photo that was open is not part of it.
+  const tab = params.get('tab');
+  useEffect(() => {
+    setLightboxIndex(null);
+    setSelection(new Set());
+  }, [id, tab]);
+
+  // The photo a notification is about, once the album is here and up to date.
+  const linkedPhoto = params.get('photo');
+  const linkedComments = params.has('comments');
+  useEffect(() => {
+    if (!linkedPhoto || !page || pageLoading) return;
+    const index = page.items.findIndex((asset) => asset.id === linkedPhoto);
+    setStartWithComments(linkedComments);
+    setLightboxIndex(index === -1 ? null : index);
+    setParams({}, { replace: true });
+  }, [linkedPhoto, linkedComments, page, pageLoading, setParams]);
 
   const removeFromAlbum = useMutation({
     mutationFn: (assetIds: string[]) => api.removeFromAlbum(id!, assetIds),
@@ -177,7 +195,7 @@ export function AlbumDetailPage() {
     );
   }
   const shared = isShared(album, user?.id);
-  const view = shared && params.get('tab') === 'activity' ? 'activity' : 'photos';
+  const view = shared && tab === 'activity' ? 'activity' : 'photos';
   const message = inviteLink ? inviteMessage(album.name, inviteLink) : '';
 
   return (

@@ -1,12 +1,23 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { ActivityNotice } from '@platen/shared';
+import type { ActivityNotice, WebPushInfo } from '@platen/shared';
+import { config } from '../config.js';
 import { sql } from '../db/index.js';
+import { isPushEndpoint } from '../lib/web-push.js';
 import { auth, requireAuth } from '../middleware/auth.js';
+import { subscribeBrowser, unsubscribeBrowser, vapidKeys } from '../services/webPush.js';
+
+/** Base64url of exactly this many bytes, padded or not. */
+const bytes = (length: number) =>
+  z
+    .string()
+    .max(200)
+    .regex(/^[\w-]+=*$/, 'Not base64url.')
+    .refine((value) => Buffer.from(value, 'base64url').length === length, 'Not the right length.');
 
 /**
- * The phone's side of shared-album notifications: registering where pushes
- * go, and, for a phone that cannot receive them, asking what is new.
+ * The phone's and browser's side of shared-album notifications: registering
+ * where pushes go, and, for a phone that cannot receive them, asking what is new.
  */
 export async function notificationRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
@@ -28,6 +39,30 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
     const { userId } = auth(request);
     const { token } = z.object({ token: z.string().min(10).max(300) }).parse(request.body);
     await sql`DELETE FROM push_tokens WHERE token = ${token} AND user_id = ${userId}`;
+    return reply.code(204).send();
+  });
+
+  /** What a browser needs to subscribe. */
+  app.get('/web', async (): Promise<WebPushInfo> => ({
+    publicKey: config.PUSH_NOTIFICATIONS ? (await vapidKeys()).publicKey : null,
+  }));
+
+  app.post('/web', async (request, reply) => {
+    const { userId } = auth(request);
+    const body = z
+      .object({
+        endpoint: z.string().max(2000).refine(isPushEndpoint, 'Not a push service address.'),
+        keys: z.object({ p256dh: bytes(65), auth: bytes(16) }),
+      })
+      .parse(request.body);
+    await subscribeBrowser(userId, body.endpoint, body.keys);
+    return reply.code(204).send();
+  });
+
+  app.delete('/web', async (request, reply) => {
+    const { userId } = auth(request);
+    const { endpoint } = z.object({ endpoint: z.string().min(1).max(2000) }).parse(request.body);
+    await unsubscribeBrowser(userId, endpoint);
     return reply.code(204).send();
   });
 

@@ -407,6 +407,11 @@ export interface ActivityNotice {
   createdAt: IsoDate;
 }
 
+/** Notifications in the browser: the key to subscribe with, or null when they are turned off on the server. */
+export interface WebPushInfo {
+  publicKey: string | null;
+}
+
 export interface CreateAlbumRequest {
   name: string;
   description?: string;
@@ -540,6 +545,9 @@ export interface PersonMergeSuggestion {
 }
 
 /** A detected face, positioned relative to the asset's preview (0..1). */
+/** Where faces taken from a person go: to someone known, someone new, or (null) nobody in particular. */
+export type FaceDestination = { personId: string } | { name: string } | null;
+
 export interface Face {
   id: string;
   assetId: string;
