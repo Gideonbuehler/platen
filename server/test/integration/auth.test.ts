@@ -123,3 +123,19 @@ describe('the bearer header', () => {
     assert.equal(response.statusCode, 200);
   });
 });
+
+describe('the colour theme', () => {
+  it('is kept with the account, and is a name or a hue', async () => {
+    const save = (theme: string) =>
+      h.app.inject({ method: 'PATCH', url: '/api/auth/me', headers: bearer(accessToken), payload: { theme } });
+    const saved = async () =>
+      (await h.app.inject({ method: 'GET', url: '/api/auth/me', headers: bearer(accessToken) })).json().theme;
+    assert.equal(await saved(), 'violet');
+    for (const theme of ['green', 'hue-210']) {
+      assert.equal((await save(theme)).json().theme, theme);
+      assert.equal(await saved(), theme);
+    }
+    assert.equal((await save('url(//evil)')).statusCode, 400);
+    assert.equal(await saved(), 'hue-210');
+  });
+});

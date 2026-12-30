@@ -73,6 +73,9 @@ platen/
 - **Find albums** — search them by name, sort them by date or name, and show only
   the shared, regular or private (locked) ones. Locked albums stay folded away at
   the bottom. Add a photo to an album from the photo itself, too.
+- **Your colors** — pick a color theme, or any color of your own, and light or
+  dark, in Settings on the web and in the phone app. The color follows your
+  account.
 - **Natural-language search** — CLIP embeddings in pgvector, so "beach at
   sunset" finds the photo without you ever having tagged it. Optional.
 - **Search that combines things** — "Sam at the beach in Spain last summer" is a

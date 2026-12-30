@@ -4,6 +4,7 @@ import { IconAlbums, IconPlus, IconSpinner, IconTrash, IconUsers } from '../comp
 import { ServerSettings } from '../components/ServerSettings';
 import { TwoFactorSettings } from '../components/TwoFactorSettings';
 import { useAuth } from '../hooks/useAuth';
+import { ThemeColorPicker } from '../components/ThemeColorPicker';
 import { useTheme } from '../hooks/useTheme';
 import { api } from '../lib/api';
 import './Settings.css';
@@ -281,6 +282,9 @@ export function SettingsPage() {
             </button>
           ))}
         </div>
+        <h3 className="settings-subtitle">Color</h3>
+        <ThemeColorPicker onError={(text) => setMessage({ kind: 'error', text })} />
+        <p className="settings-hint">Your color follows you to the phone app and other browsers.</p>
       </section>
 
       {/* ---- Storage ------------------------------------------------------ */}

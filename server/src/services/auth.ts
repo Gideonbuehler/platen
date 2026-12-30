@@ -170,6 +170,7 @@ export interface UserRow {
   quota_bytes: string | null;
   created_at: Date;
   totp_enabled?: boolean;
+  theme?: string;
 }
 
 export async function toUserDto(row: UserRow): Promise<User> {
@@ -186,5 +187,6 @@ export async function toUserDto(row: UserRow): Promise<User> {
     usageBytes: Number(usage?.total ?? 0),
     createdAt: row.created_at.toISOString(),
     twoFactorEnabled: row.totp_enabled === true,
+    theme: row.theme ?? 'violet',
   };
 }

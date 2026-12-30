@@ -105,7 +105,7 @@ export async function serverRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/users', { preHandler: requireAdmin }, async () => {
     const rows = await sql<UserRow[]>`
-      SELECT id, email, name, is_admin, quota_bytes, created_at, totp_enabled FROM users ORDER BY created_at
+      SELECT id, email, name, is_admin, quota_bytes, created_at, totp_enabled, theme FROM users ORDER BY created_at
     `;
     return Promise.all(rows.map(toUserDto));
   });
@@ -128,7 +128,7 @@ export async function serverRoutes(app: FastifyInstance): Promise<void> {
     const [row] = await sql<UserRow[]>`
       INSERT INTO users (email, password_hash, name, is_admin, quota_bytes)
       VALUES (${body.email}, ${await hashPassword(body.password)}, ${body.name}, ${body.isAdmin}, ${body.quotaBytes})
-      RETURNING id, email, name, is_admin, quota_bytes, created_at, totp_enabled
+      RETURNING id, email, name, is_admin, quota_bytes, created_at, totp_enabled, theme
     `;
     return reply.code(201).send(await toUserDto(row!));
   });
@@ -173,7 +173,7 @@ export async function serverRoutes(app: FastifyInstance): Promise<void> {
         is_admin    = COALESCE(${body.isAdmin ?? null}, is_admin),
         quota_bytes = ${body.quotaBytes === undefined ? sql`quota_bytes` : body.quotaBytes}
       WHERE id = ${id}
-      RETURNING id, email, name, is_admin, quota_bytes, created_at, totp_enabled
+      RETURNING id, email, name, is_admin, quota_bytes, created_at, totp_enabled, theme
     `;
     return toUserDto(row!);
   });

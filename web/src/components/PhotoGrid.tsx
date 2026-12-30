@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { Asset } from '@platen/shared';
 import { useGridSize } from '../hooks/useGridSize';
 import { assetPreviewUrl, assetThumbnailUrl } from '../lib/api';
+import { DragSelection } from '../lib/dragSelection';
 import { computeLayout, responsiveRowHeight, type LayoutTile } from '../lib/justified';
 import { thumbhashDataUrl } from '../lib/thumbhash';
 import { IconCheck, IconHeart, IconPlay } from './Icons';
@@ -12,6 +13,8 @@ interface PhotoGridProps {
   onOpen: (asset: Asset) => void;
   selection: Set<string>;
   onSelectionChange: (next: Set<string>) => void;
+  /** Dragging the mouse over photos selects them. Not where nothing can be done with a selection. */
+  dragToSelect?: boolean;
   /** Rendered when the list is empty. */
   empty?: React.ReactNode;
   /** Called when the user scrolls near the bottom. */
@@ -63,6 +66,7 @@ export function PhotoGrid({
   onOpen,
   selection,
   onSelectionChange,
+  dragToSelect = true,
   empty,
   onLoadMore,
   loadingMore,
@@ -325,6 +329,17 @@ export function PhotoGrid({
     [assets, selection, onSelectionChange],
   );
 
+  // Click and drag: every photo the box touches, on top of what was selected.
+  const boxRef = useRef<HTMLDivElement>(null);
+  const forDrag = useRef({ layout, selection, onSelectionChange });
+  forDrag.current = { layout, selection, onSelectionChange };
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element || !dragToSelect || !hasAssets) return;
+    const drag = new DragSelection(element, () => boxRef.current, () => forDrag.current);
+    return () => drag.stop();
+  }, [dragToSelect, hasAssets]);
+
   const selectionMode = selection.size > 0;
 
   const handleTileClick = useCallback(
@@ -373,6 +388,7 @@ export function PhotoGrid({
       role="grid"
       aria-label="Photo timeline"
     >
+      <div ref={boxRef} className="grid-drag-box" hidden />
       {layout.sections.map((section) => {
         const last = section.tiles[section.tiles.length - 1];
         const sectionBottom = last ? last.top + last.height : section.headerTop + section.headerHeight;

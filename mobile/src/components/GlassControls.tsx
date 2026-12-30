@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Reanimated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { springy } from '../lib/motion';
 import { useSession } from '../lib/session';
-import { dark, fontSize } from '../lib/theme';
+import { fontSize } from '../lib/theme';
 import { Glass } from './Glass';
 import { PressableScale } from './PressableScale';
 
@@ -26,7 +26,7 @@ export function GlassButton({
   overPhoto?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
-  const { palette } = useSession();
+  const { palette, darkPalette } = useSession();
   return (
     <PressableScale
       scaleTo={0.92}
@@ -37,7 +37,7 @@ export function GlassButton({
       accessibilityLabel={label}
     >
       <Glass radius={BUTTON / 2} overPhoto={overPhoto} />
-      <Ionicons name={icon} size={22} color={overPhoto ? dark.textPrimary : palette.textPrimary} />
+      <Ionicons name={icon} size={22} color={overPhoto ? darkPalette.textPrimary : palette.textPrimary} />
     </PressableScale>
   );
 }

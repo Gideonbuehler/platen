@@ -13,8 +13,12 @@ import Reanimated, {
 import { bubblesFor, nameOf } from '../lib/activityFeed';
 import { duration } from '../lib/motion';
 import { fontSize, spacing } from '../lib/theme';
+import { useSession } from '../lib/session';
+import { tint } from '../lib/tint';
 import type { PhotoSocial } from '../types';
 import { Avatar } from './Avatar';
+
+const TINT = Platform.OS === 'ios' ? 'rgba(74,54,158,0.42)' : 'rgba(58,42,122,0.86)';
 
 /** Tells whether a tap at this point of the screen was on a bubble. */
 export type BubbleHit = (x: number, y: number) => boolean;
@@ -123,6 +127,7 @@ export function PhotoBubbles({
 
 /** The action bar's material: frosted on iOS, a deeper tint on Android, where blur is still experimental. */
 function Glass() {
+  const { color } = useSession();
   return (
     <>
       {Platform.OS === 'ios' ? (
@@ -130,7 +135,7 @@ function Glass() {
       ) : (
         <View style={[StyleSheet.absoluteFill, styles.sheen]} />
       )}
-      <View style={[StyleSheet.absoluteFill, styles.tint]} />
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: tint(TINT, color) }]} />
     </>
   );
 }
@@ -164,7 +169,6 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth * 2,
     borderColor: 'rgba(255,255,255,0.14)',
   },
-  tint: { backgroundColor: Platform.OS === 'ios' ? 'rgba(74,54,158,0.42)' : 'rgba(58,42,122,0.86)' },
   sheen: { borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.10)', borderRadius: 23 },
   words: { flexShrink: 1 },
   name: { fontSize: 12, lineHeight: 15, fontWeight: '600', color: 'rgba(255,255,255,0.8)' },

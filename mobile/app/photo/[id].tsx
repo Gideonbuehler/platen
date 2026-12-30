@@ -97,6 +97,7 @@ import { Filmstrip, FILMSTRIP_HEIGHT } from '../../src/components/Filmstrip';
 import { Glass } from '../../src/components/Glass';
 import { GlassButton } from '../../src/components/GlassControls';
 import { AmbientBackdrop } from '../../src/components/AmbientBackdrop';
+import { tint } from '../../src/lib/tint';
 import { ambientFor, DEFAULT_AMBIENT } from '../../src/lib/ambient';
 import { useAmbientViewer } from '../../src/lib/ambientSetting';
 
@@ -302,7 +303,7 @@ export default function PhotoScreen() {
   // phone's library cannot be read (no photo access yet).
   // `comments`: opened from a comment in a shared album's feed, with the comments showing.
   const { id, from, comments } = useLocalSearchParams<{ id: string; from?: string; comments?: string }>();
-  const { palette, user } = useSession();
+  const { palette, user, darkPalette: viewerPalette, color: themeColor } = useSession();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const styles = stylesFor(palette);
@@ -1097,7 +1098,12 @@ export default function PhotoScreen() {
         : undefined,
     [asset, auth],
   );
-  const look = ambientOn && asset ? ambientFor(asset.dominantColor) : DEFAULT_AMBIENT;
+  const photoLook = ambientOn && asset ? ambientFor(asset.dominantColor) : DEFAULT_AMBIENT;
+  // Without a colour from the photo, the theme's.
+  const look =
+    photoLook === DEFAULT_AMBIENT
+      ? { ...photoLook, accent: viewerPalette.accent, onAccent: viewerPalette.accentContrast }
+      : photoLook;
 
   // The photos either side are fetched ahead, so a swipe lands on a sharp one.
   useEffect(() => {
@@ -1506,7 +1512,7 @@ export default function PhotoScreen() {
             {videoControls && asset && <VideoMuteButton key={asset.id} player={videoControls} onActivity={onControlsActivity} />}
             {stack && asset && (
               <View
-                style={styles.stackPill}
+                style={[styles.stackPill, { backgroundColor: tint(PILL, themeColor) }]}
                 accessible
                 accessibilityLabel={`Photo ${stack.indexOf(asset.id) + 1} of ${stack.length} in a stack of lookalikes`}
               >
@@ -1519,7 +1525,7 @@ export default function PhotoScreen() {
 
             {/* A photo with a clip in it says so; holding the photo plays it. */}
             {asset?.type === 'image' && asset.motionPhoto && !isLocalOnly(asset) && (
-              <View style={styles.stackPill} accessibilityLabel="Motion photo. Press and hold the photo to play it.">
+              <View style={[styles.stackPill, { backgroundColor: tint(PILL, themeColor) }]} accessibilityLabel="Motion photo. Press and hold the photo to play it.">
                 <Ionicons name="radio-button-on-outline" size={14} color="#fff" />
               </View>
             )}
@@ -1573,6 +1579,7 @@ export default function PhotoScreen() {
           <Animated.View
             style={[
               styles.stackStrip,
+              { backgroundColor: tint(PILL, themeColor) },
               { opacity: chrome, maxWidth: width - spacing.md * 2, bottom: aboveBar },
             ]}
             pointerEvents={chromeVisible ? 'auto' : 'none'}
@@ -1752,6 +1759,8 @@ const ACTION_BAR_MAX_WIDTH = 520;
 const STACK_STRIP_HEIGHT = 52;
 /** The viewer is always dark, whatever the app's theme: its colours come from the dark palette. */
 const viewerTint = darkPalette;
+/** Behind small things over the photo, in violet as the themes expect it (lib/tint). */
+const PILL = 'rgba(30,23,50,0.82)';
 
 /** One action on the bar, or under More. */
 interface ActionSpec {
@@ -1964,7 +1973,6 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       height: 32,
       paddingHorizontal: 10,
       borderRadius: radius.full,
-      backgroundColor: 'rgba(30,23,50,0.8)',
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: 'rgba(255,255,255,0.14)',
     },
@@ -1977,7 +1985,6 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       alignSelf: 'center',
       padding: 4,
       borderRadius: radius.lg,
-      backgroundColor: 'rgba(30,23,50,0.85)',
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: 'rgba(255,255,255,0.14)',
     },

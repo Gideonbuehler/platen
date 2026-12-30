@@ -152,6 +152,7 @@ export function SharePage() {
         onOpen={(asset) => setLightboxIndex(assets.findIndex((a) => a.id === asset.id))}
         selection={new Set()}
         onSelectionChange={() => {}}
+        dragToSelect={false}
         thumbnailUrl={(asset) => shareThumbnailUrl(key!, asset.id, token)}
         empty={<p className="share-empty">There is nothing in this share yet.</p>}
       />

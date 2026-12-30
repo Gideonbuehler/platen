@@ -19,7 +19,7 @@ import {
 import * as twoFactor from '../services/twoFactor.js';
 import { acceptInvite, findInvite } from '../services/invites.js';
 
-const USER_COLUMNS = sql`id, email, name, is_admin, quota_bytes, created_at, totp_enabled`;
+const USER_COLUMNS = sql`id, email, name, is_admin, quota_bytes, created_at, totp_enabled, theme`;
 
 const credentials = z.object({
   email: z.string().email('Enter a valid email address'),
@@ -190,6 +190,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         name: z.string().min(1).max(120).optional(),
         password: z.string().min(8).optional(),
         currentPassword: z.string().optional(),
+        theme: z.string().regex(/^([a-z]{1,20}|hue-\d{1,3})$/).optional(),
       })
       .parse(request.body);
 
@@ -211,6 +212,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
     if (body.name) {
       await sql`UPDATE users SET name = ${body.name} WHERE id = ${userId}`;
+    }
+
+    if (body.theme) {
+      await sql`UPDATE users SET theme = ${body.theme} WHERE id = ${userId}`;
     }
 
     const rows = await sql<UserRow[]>`SELECT ${USER_COLUMNS} FROM users WHERE id = ${userId}`;

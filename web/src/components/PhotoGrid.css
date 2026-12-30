@@ -22,6 +22,21 @@
   }
 }
 
+.grid-drag-box {
+  position: absolute;
+  z-index: 5;
+  border: 1px solid var(--accent-text);
+  border-radius: 6px;
+  background: var(--accent-muted);
+  pointer-events: none;
+}
+
+.photo-grid.is-dragging {
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .grid-empty {
   display: flex;
   align-items: center;
@@ -182,7 +197,7 @@
   gap: 4px;
   padding: 3px 7px 3px 5px;
   border-radius: var(--radius-full);
-  background: rgba(20, 14, 34, 0.68);
+  background: var(--photo-scrim);
   color: #fff;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;

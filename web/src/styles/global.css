@@ -156,6 +156,18 @@ body::before {
   background-image: url('./aurora-light.webp');
 }
 
+/* A colour theme: the same light with no colour of its own, in the theme's. */
+:root[data-tinted] body::before {
+  background: var(--aurora-tint);
+  -webkit-mask: url('./aurora-glow-dark.webp') center / 100% 100% no-repeat;
+  mask: url('./aurora-glow-dark.webp') center / 100% 100% no-repeat;
+}
+
+:root[data-tinted][data-theme='light'] body::before {
+  -webkit-mask-image: url('./aurora-glow-light.webp');
+  mask-image: url('./aurora-glow-light.webp');
+}
+
 .glass {
   background: var(--glass);
   border: 1px solid var(--glass-edge);

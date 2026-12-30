@@ -21,6 +21,8 @@ export interface User {
   usageBytes: number;
   createdAt: string;
   twoFactorEnabled?: boolean;
+  /** Their colour theme (lib/tint). */
+  theme?: string;
 }
 
 export interface AuthTokens {

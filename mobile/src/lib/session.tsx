@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppState, Platform, useColorScheme } from 'react-native';
+import { Appearance, AppState, Platform, useColorScheme } from 'react-native';
 import * as Battery from 'expo-battery';
 import { api, ApiError, getServerUrl, isSignedIn } from './api';
 import { getSettings, runBackup, syncLedgerFromServer } from './backup';
@@ -19,17 +19,28 @@ import { checkSharedActivity, forgetNotifications, setUpNotifications } from './
 import { runAutoSave } from './sharedSave';
 import { isPluggedIn } from './nativeMedia';
 import { dark, light, type Palette } from './theme';
+import { DEFAULT_THEME, knownTheme, tintPalette } from './tint';
 import { relockAll } from './unlocks';
 import { stopWarmingThumbnails } from './thumbnailCache';
 import { clearWidgets, refreshWidgets } from '../widgets/update';
 import type { User } from '../types';
+
+export type ThemeMode = 'system' | 'dark' | 'light';
 
 interface SessionValue {
   user: User | null;
   serverUrl: string | null;
   loading: boolean;
   palette: Palette;
+  /** The dark one, whatever the theme: for what lies over photos. */
+  darkPalette: Palette;
   isDark: boolean;
+  /** Light, dark, or as the phone is. For this phone. */
+  mode: ThemeMode;
+  setMode: (mode: ThemeMode) => void;
+  /** The colour theme (lib/tint). Kept with the account. */
+  color: string;
+  setColor: (color: string) => Promise<void>;
   signIn: (user: User) => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -41,6 +52,8 @@ const SessionContext = createContext<SessionValue | null>(null);
  * gallery when the server cannot be reached.
  */
 const USER_KEY = 'platen.session.user';
+const MODE_KEY = 'platen.theme.mode';
+const COLOR_KEY = 'platen.theme.color';
 /** The phone's albums are re-read at most this often from app opens. */
 const MIRROR_INTERVAL = 2 * 60 * 1000;
 
@@ -64,14 +77,55 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [serverUrl, setServerUrlState] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const isDark = scheme !== 'light';
-  const palette = isDark ? dark : (light as unknown as Palette);
+  const [mode, setModeState] = useState<ThemeMode>('system');
+  const [color, setColorState] = useState<string>(DEFAULT_THEME);
+  const isDark = (mode === 'system' ? scheme : mode) !== 'light';
+  const darkPalette = useMemo(() => tintPalette(dark, color), [color]);
+  const palette = useMemo(
+    () => (isDark ? darkPalette : tintPalette(light as unknown as Palette, color)),
+    [isDark, darkPalette, color],
+  );
+
+  const setMode = useCallback((next: ThemeMode) => {
+    setModeState(next);
+    // The keyboard and the system's own dialogs too.
+    Appearance.setColorScheme(next === 'system' ? null : next);
+    void AsyncStorage.setItem(MODE_KEY, next).catch(() => {});
+  }, []);
+
+  const showColor = useCallback((next: string) => {
+    const known = knownTheme(next);
+    setColorState(known);
+    void AsyncStorage.setItem(COLOR_KEY, known).catch(() => {});
+  }, []);
+  const setColor = useCallback(
+    async (next: string) => {
+      showColor(next);
+      const me = await api.saveTheme(next);
+      saveUser(me);
+    },
+    [showColor],
+  );
+  // The one chosen on another device, or by whoever signs in here.
+  const theirs = user?.theme;
+  useEffect(() => {
+    if (theirs) showColor(theirs);
+  }, [theirs, showColor]);
 
   // Restore the session on launch.
   useEffect(() => {
     let cancelled = false;
 
     (async () => {
+      const [savedMode, savedColor] = await Promise.all([
+        AsyncStorage.getItem(MODE_KEY),
+        AsyncStorage.getItem(COLOR_KEY),
+      ]).catch(() => [null, null]);
+      if (!cancelled) {
+        if (savedMode === 'dark' || savedMode === 'light') setMode(savedMode);
+        setColorState(knownTheme(savedColor));
+      }
+
       const url = await getServerUrl();
       if (!cancelled) setServerUrlState(url);
 
@@ -96,7 +150,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [setMode]);
 
   // Opening the app is the one moment we are guaranteed foreground time, so it
   // is also the most reliable point to sync. On iOS especially, this — not the
@@ -185,8 +239,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, serverUrl, loading, palette, isDark, signIn, signOut }),
-    [user, serverUrl, loading, palette, isDark, signIn, signOut],
+    () => ({ user, serverUrl, loading, palette, darkPalette, isDark, mode, setMode, color, setColor, signIn, signOut }),
+    [user, serverUrl, loading, palette, darkPalette, isDark, mode, setMode, color, setColor, signIn, signOut],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
