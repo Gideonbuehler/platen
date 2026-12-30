@@ -267,6 +267,19 @@ export const originalUrl = (id: string) => mediaUrl(`/assets/${id}/original`);
 
 // --- endpoints --------------------------------------------------------------
 
+/** The server takes at most this many photos in one request. */
+const SECURE_BATCH = 1000;
+
+/** However many were selected, a batch at a time. */
+async function moveSecure(path: string, ids: string[]): Promise<{ moved: number }> {
+  let moved = 0;
+  for (let start = 0; start < ids.length; start += SECURE_BATCH) {
+    const body = { ids: ids.slice(start, start + SECURE_BATCH) };
+    moved += (await request<{ moved: number }>(path, { method: 'POST', body })).moved;
+  }
+  return { moved };
+}
+
 export const api = {
   /** Validates a URL before we ask for credentials — a far better error than
    *  "login failed" when someone typos the address. */
@@ -461,8 +474,8 @@ export const api = {
     request<Album>(`/albums/${id}`, { method: 'PATCH', body: { coverHidden } }),
   unlockSecure: (password: string) => request<Unlocked>('/secure/unlock', { method: 'POST', body: { password } }),
   securePhotos: (trashed: boolean) => request<Page<Asset>>(`/secure${trashed ? '?trashed=true' : ''}`),
-  addToSecure: (ids: string[]) => request<{ moved: number }>('/secure/add', { method: 'POST', body: { ids } }),
-  removeFromSecure: (ids: string[]) => request<{ moved: number }>('/secure/remove', { method: 'POST', body: { ids } }),
+  addToSecure: (ids: string[]) => moveSecure('/secure/add', ids),
+  removeFromSecure: (ids: string[]) => moveSecure('/secure/remove', ids),
   deleteForever: (ids: string[]) =>
     request<void>('/assets/delete', { method: 'POST', body: { ids, permanent: true }, raw: true }),
 
