@@ -257,7 +257,7 @@ export interface UnlockResponse {
   expiresIn: number;
 }
 
-/** A person's one PIN for all the albums they lock. Null until they choose one. */
+/** A person's one PIN for all the locked albums they own or are in. Null until they choose one. */
 export interface AlbumPin {
   length: number | null;
 }
@@ -277,8 +277,10 @@ export interface Album {
    * listed, and `assetCount` is 0.
    */
   locked: boolean;
-  /** While locked: how many digits its PIN has. Null when its password is from before PINs. */
+  /** While locked: how many digits your PIN has. Null when its password is from before PINs. */
   pinLength: number | null;
+  /** Locked, and you have yet to choose a PIN of your own to open it with. */
+  needsPin: boolean;
   assetCount: number;
   /** Users this album has been shared with in-app (not public links). */
   sharedWith: AlbumMember[];

@@ -14,6 +14,7 @@ import {
   shownInAlbum,
   albumPin,
   checkPin,
+  opensWith,
   setAlbumPin,
   unlockAlbum,
   unlocksOf,
@@ -43,7 +44,9 @@ interface AlbumRow {
   mirror_device_id: string | null;
   mirror_source_id: string | null;
   password_hash: string | null;
-  pin_length: number | null;
+  /** What the asking user opens it with: a PIN of their own. Null until they choose one. */
+  opens_with: string | null;
+  opens_length: number | null;
   cover_hidden: boolean;
 }
 
@@ -57,7 +60,8 @@ export const toAlbumDto = (row: AlbumRow, userId: string, unlocked = false): Alb
   coverThumbhash: row.cover_hidden || row.password_hash ? null : row.cover_thumbhash,
   coverHidden: row.cover_hidden,
   locked: row.password_hash !== null,
-  pinLength: row.password_hash ? row.pin_length : null,
+  pinLength: row.password_hash ? row.opens_length : null,
+  needsPin: row.password_hash !== null && row.opens_with === null,
   assetCount: row.password_hash && !unlocked ? 0 : Number(row.asset_count),
   sharedWith: row.shared_with ?? [],
   ownerName: row.owner_name,
@@ -74,7 +78,9 @@ export const toAlbumDto = (row: AlbumRow, userId: string, unlocked = false): Alb
 /** The columns of an album as seen by `userId`, for the queries below. */
 const albumColumns = (userId: string) => sql`
   al.id, al.owner_id, al.name, al.description, cover.id AS cover_asset_id, cover.thumbhash AS cover_thumbhash,
-  al.password_hash, al.pin_length, al.cover_hidden,
+  al.password_hash, ${opensWith(userId)} AS opens_with, al.cover_hidden,
+  CASE WHEN al.owner_id = ${userId} THEN al.pin_length
+       ELSE (SELECT album_pin_length FROM users WHERE id = ${userId}) END AS opens_length,
   al.created_at, al.updated_at, al.mirror_device_id, al.mirror_source_id,
   (SELECT name FROM users WHERE id = al.owner_id) AS owner_name,
   (SELECT COUNT(*)::int FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
@@ -164,21 +170,22 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       .object({ pin: newPin, currentPin: z.string().max(200).optional(), accountPassword: z.string().max(200).optional() })
       .parse(request.body);
     const { hash } = await albumPin(userId);
-    if (currentPin && hash) await checkPin(userId, userId, hash, currentPin);
+    if (currentPin && hash) await checkPin(userId, hash, currentPin);
     else await checkAccountPassword(userId, accountPassword ?? '');
     await setAlbumPin(userId, pin);
     return reply.code(204).send();
   });
 
-  /** Opens a locked album for an hour. */
+  /** Opens a locked album for an hour, with the PIN of whoever asks. */
   app.post('/:id/unlock', PASSWORD_ATTEMPTS, async (request) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const { password } = z.object({ password: z.string().min(1).max(200) }).parse(request.body);
-    const { password_hash, owner_id } = await loadAccessibleAlbum(id, userId, 'read', 'evenLocked');
+    const { password_hash, opens_with } = await loadAccessibleAlbum(id, userId, 'read', 'evenLocked');
     if (!password_hash) throw badRequest('This album is not locked.');
-    await checkPin(userId, owner_id, password_hash, password);
-    return unlockAlbum(userId, id, password_hash);
+    if (!opens_with) throw badRequest('Choose a PIN of your own for locked albums first.');
+    await checkPin(userId, opens_with, password);
+    return unlockAlbum(userId, id, opens_with);
   });
 
   /** Locks it with its owner's PIN. `pin`: the first time, to choose one. */
@@ -316,7 +323,7 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
     const { password_hash } = await loadAccessibleAlbum(id, userId, 'own', pin ? 'evenLocked' : await unlocksOf(request));
     if (password_hash) {
       if (!pin) throw forbidden('Enter your PIN to delete a locked album.');
-      await checkPin(userId, userId, password_hash, pin);
+      await checkPin(userId, password_hash, pin);
     }
     // Deleting an album never deletes the photos in it.
     await sql`DELETE FROM albums WHERE id = ${id}`;

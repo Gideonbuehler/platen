@@ -57,6 +57,15 @@ function tokensOf(request: FastifyRequest): string[] {
   return [];
 }
 
+/**
+ * What opens a locked album (`al`) for this person: its owner's PIN for its
+ * owner, and for the people in it the one they have themselves. So nobody has
+ * to give theirs away. Null for someone in it who has not chosen one.
+ */
+export const opensWith = (userId: string) =>
+  sql`CASE WHEN al.owner_id = ${userId} THEN al.password_hash
+           ELSE (SELECT album_pin_hash FROM users WHERE id = ${userId}) END`;
+
 export async function unlocksOf(request: FastifyRequest): Promise<Unlocks> {
   const tokens = tokensOf(request);
   if (tokens.length === 0) return NONE;
@@ -79,8 +88,8 @@ export async function unlocksOf(request: FastifyRequest): Promise<Unlocks> {
     : [];
   const ids = [...scopes.keys()].filter((scope) => scope !== SECURE);
   const albums = ids.length
-    ? await sql<{ id: string; password_hash: string }[]>`
-        SELECT id, password_hash FROM albums al
+    ? await sql<{ id: string; opens_with: string | null }[]>`
+        SELECT id, ${opensWith(userId)} AS opens_with FROM albums al
         WHERE id = ANY(${ids}::uuid[]) AND password_hash IS NOT NULL
           AND (owner_id = ${userId}
                OR EXISTS (SELECT 1 FROM album_users au WHERE au.album_id = al.id AND au.user_id = ${userId}))
@@ -88,7 +97,9 @@ export async function unlocksOf(request: FastifyRequest): Promise<Unlocks> {
     : [];
   return {
     secure: user !== undefined && stamp(user.password_hash) === wantsSecure,
-    albumIds: albums.filter((album) => stamp(album.password_hash) === scopes.get(album.id)).map((album) => album.id),
+    albumIds: albums
+      .filter((album) => album.opens_with && stamp(album.opens_with) === scopes.get(album.id))
+      .map((album) => album.id),
   };
 }
 
@@ -155,7 +166,7 @@ export interface StoredPin {
   length: number | null;
 }
 
-/** The person's PIN for the albums they lock, if they have chosen one. */
+/** The person's PIN for the locked albums they own or are in, if they have chosen one. */
 export async function albumPin(userId: string): Promise<StoredPin> {
   const [pin] = await sql<StoredPin[]>`
     SELECT album_pin_hash AS hash, album_pin_length AS length FROM users WHERE id = ${userId}`;
@@ -181,10 +192,10 @@ export async function setAlbumPin(userId: string, pin: string, everywhere = true
   return { hash, length: pin.length };
 }
 
-/** Counted by whose PIN it is, so that more locked albums do not mean more guesses. */
-export const checkPin = (userId: string, ownerId: string, hash: string, pin: string): Promise<void> =>
-  check(`${userId}:pin:${ownerId}`, hash, pin, 'That PIN is not correct.');
+/** Counted over all their albums, so that more of them do not mean more guesses. */
+export const checkPin = (userId: string, hash: string, pin: string): Promise<void> =>
+  check(`${userId}:pin`, hash, pin, 'That PIN is not correct.');
 
-/** For whoever has just given its PIN, or set it. */
+/** For whoever has just given the PIN that opens it for them, or set it. */
 export const unlockAlbum = (userId: string, albumId: string, passwordHash: string): Promise<UnlockResponse> =>
   signUnlock(userId, albumId, passwordHash);

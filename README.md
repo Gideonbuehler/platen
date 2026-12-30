@@ -61,7 +61,8 @@ platen/
   digits, the same for all the albums you lock, or move photos into a secure
   folder opened with your account password. Locked photos leave the timeline,
   search, People, Places, memories and public links. Locking works on shared
-  albums too: the people in one need its owner's PIN. Deleting a locked album
+  albums too: each person in one opens it with a PIN of their
+  own, so nobody has to give theirs away. Deleting a locked album
   asks for the PIN again. Any album can also just hide its cover. This keeps
   people using your account or phone out; it does not encrypt the files, so
   whoever can read the server's disk still can. A phone's own gallery app also
