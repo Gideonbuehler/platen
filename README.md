@@ -57,14 +57,21 @@ platen/
 - **Albums and sharing** — share with another account on your server, or mint a
   public link with an optional password and expiry. A public link shows only
   your own photos, never ones a collaborator added to the album.
-- **Locked albums and a secure folder** — give an album its own password, or
-  move photos into a secure folder opened with your account password. Locked
-  photos leave the timeline, search, People, Places, memories and public links.
-  Any album can also just hide its cover. This keeps people using your account
-  or phone out; it does not encrypt the files, so whoever can read the server's
-  disk still can. A phone's own gallery app also keeps its copy, unless you
-  delete it there. Forgot an album's password? Its owner can reset it with their
-  account password.
+- **Locked albums and a secure folder** — lock albums with one PIN of 4 to 6
+  digits, the same for all the albums you lock, or move photos into a secure
+  folder opened with your account password. Locked photos leave the timeline,
+  search, People, Places, memories and public links. Locking works on shared
+  albums too: the people in one need its owner's PIN. Deleting a locked album
+  asks for the PIN again. Any album can also just hide its cover. This keeps
+  people using your account or phone out; it does not encrypt the files, so
+  whoever can read the server's disk still can. A phone's own gallery app also
+  keeps its copy, unless you delete it there. Forgot the PIN? Choose a new one
+  with your account password. For now, while this is being tested, PINs (never
+  account passwords) are also kept in plain text in the database's
+  `plain_album_pins` table, so use one you use nowhere else.
+- **Find albums** — search them by name, sort them by date or name, and show only
+  the shared, regular or private (locked) ones. Locked albums stay folded away at
+  the bottom. Add a photo to an album from the photo itself, too.
 - **Natural-language search** — CLIP embeddings in pgvector, so "beach at
   sunset" finds the photo without you ever having tagged it. Optional.
 - **Search that combines things** — "Sam at the beach in Spain last summer" is a

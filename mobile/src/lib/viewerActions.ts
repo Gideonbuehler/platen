@@ -50,6 +50,7 @@ export function viewerActions(context: ViewerContext): ViewerActionKey[] {
       ...(context.ownPhoto ? (['delete'] as const) : []),
       ...(context.onPhone ? [] : (['save'] as const)),
       'info',
+      ...(context.ownPhoto && !context.locked ? (['album'] as const) : []),
     ];
   }
   // An edited copy would be saved to the phone's gallery, out in the open.

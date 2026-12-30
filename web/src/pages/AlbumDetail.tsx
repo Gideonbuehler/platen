@@ -42,6 +42,9 @@ export function AlbumDetailPage() {
   const [shareError, setShareError] = useState<string | null>(null);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
 
+  // A locked album takes the PIN again before it is deleted.
+  const [deleting, setDeleting] = useState(false);
+  const [deletePin, setDeletePin] = useState('');
   const [lockPanelOpen, setLockPanelOpen] = useState(false);
   const unlocked = useUnlocked(id!);
 
@@ -73,7 +76,7 @@ export function AlbumDetailPage() {
   });
 
   const deleteAlbum = useMutation({
-    mutationFn: () => api.deleteAlbum(id!),
+    mutationFn: (pin?: string) => api.deleteAlbum(id!, pin),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['albums'] });
       navigate('/albums');
@@ -153,14 +156,15 @@ export function AlbumDetailPage() {
           key={album.id}
           scope={album.id}
           title={album.name}
-          hint={owned ? 'This album is locked.' : `${album.ownerName} locked this album. Ask them for its password.`}
-          label="Album password"
+          hint={owned ? 'This album is locked.' : `${album.ownerName} locked this album. Ask them for its PIN.`}
+          label={album.pinLength ? 'PIN' : 'Album password'}
+          pinLength={album.pinLength}
           autoComplete="off"
           open={(password) => api.unlockAlbum(album.id, password)}
         >
           {owned && !lockPanelOpen && (
             <button type="button" className="btn btn-ghost" onClick={() => setLockPanelOpen(true)}>
-              Forgot the password?
+              Forgot the PIN?
             </button>
           )}
         </LockScreen>
@@ -210,8 +214,8 @@ export function AlbumDetailPage() {
             <button
               type="button"
               className="btn btn-secondary btn-icon"
-              aria-label="Password and cover"
-              title="Password and cover"
+              aria-label="Lock and cover"
+              title="Lock and cover"
               aria-expanded={lockPanelOpen}
               onClick={() => setLockPanelOpen((open) => !open)}
             >
@@ -224,8 +228,9 @@ export function AlbumDetailPage() {
               className="btn btn-danger btn-icon"
               aria-label="Delete album"
               onClick={() => {
-                if (window.confirm(`Delete the album "${album.name}"? The photos themselves are kept${album.locked ? ', and show in Photos again' : ''}.`)) {
-                  deleteAlbum.mutate();
+                if (album.locked) setDeleting((open) => !open);
+                else if (window.confirm(`Delete the album "${album.name}"? The photos themselves are kept.`)) {
+                  deleteAlbum.mutate(undefined);
                 }
               }}
             >
@@ -234,6 +239,47 @@ export function AlbumDetailPage() {
           )}
         </div>
       </header>
+
+      {deleting && owned && album.locked && (
+        <section className="album-share-panel card">
+          <h3>Delete “{album.name}”?</h3>
+          <p className="album-share-hint">
+            Enter your PIN to delete it. The photos themselves are kept, and show in Photos again.
+          </p>
+          <form
+            className="album-lock-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (deletePin) deleteAlbum.mutate(deletePin, { onError: () => setDeletePin('') });
+            }}
+          >
+            <input
+              type="password"
+              className="input"
+              placeholder={album.pinLength ? 'Your PIN' : 'Album password'}
+              aria-label={album.pinLength ? 'Your PIN' : 'Album password'}
+              inputMode={album.pinLength ? 'numeric' : undefined}
+              autoComplete="off"
+              value={deletePin}
+              onChange={(event) => setDeletePin(event.target.value)}
+              autoFocus
+            />
+            <div className="album-share-row">
+              <button type="submit" className="btn btn-danger" disabled={!deletePin || deleteAlbum.isPending}>
+                Delete album
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => setDeleting(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+          {deleteAlbum.isError && (
+            <p className="login-error" role="alert">
+              {deleteAlbum.error instanceof Error ? deleteAlbum.error.message : 'Could not delete it.'}
+            </p>
+          )}
+        </section>
+      )}
 
       {lockPanelOpen && owned && (
         <AlbumLockPanel key={String(album.locked)} album={album} onDone={() => setLockPanelOpen(false)} />
@@ -461,6 +507,7 @@ export function AlbumDetailPage() {
           index={lightboxIndex}
           onIndexChange={setLightboxIndex}
           onClose={() => setLightboxIndex(null)}
+          canAddToAlbum={!album.locked}
           album={shared ? { id: album.id, ownsAlbum: owned, self: user?.id } : undefined}
           startWithComments={startWithComments}
         />

@@ -6,6 +6,7 @@ import { normaliseServerUrl } from './url';
 import type {
   AlbumMirrorResult,
   Album,
+  AlbumPin,
   Asset,
   CombinedSearch,
   AuthResponse,
@@ -460,14 +461,20 @@ export const api = {
   removeFromAlbum: (id: string, assetIds: string[]) =>
     request<void>(`/albums/${id}/assets`, { method: 'DELETE', body: { assetIds }, raw: true }),
   renameAlbum: (id: string, name: string) => request<Album>(`/albums/${id}`, { method: 'PATCH', body: { name } }),
-  deleteAlbum: (id: string) => request<void>(`/albums/${id}`, { method: 'DELETE', raw: true }),
+  /** `pin`: asked for again when the album is locked. */
+  deleteAlbum: (id: string, pin?: string) =>
+    request<void>(`/albums/${id}`, { method: 'DELETE', ...(pin ? { body: { pin } } : {}), raw: true }),
 
   // --- locks (see unlocks.ts) ---
   unlockAlbum: (id: string, password: string) =>
     request<Unlocked>(`/albums/${id}/unlock`, { method: 'POST', body: { password } }),
-  /** Sets or changes its password. `accountPassword`: for when the present one is forgotten. */
-  lockAlbum: (id: string, password: string, accountPassword?: string) =>
-    request<Unlocked>(`/albums/${id}/lock`, { method: 'PUT', body: { password, accountPassword } }),
+  /** Whether you have a PIN for the albums you lock, and its length. */
+  albumPin: () => request<AlbumPin>('/albums/pin'),
+  /** Changes it, for every album you have locked. */
+  changeAlbumPin: (pin: string, proof: { currentPin?: string; accountPassword?: string }) =>
+    request<void>('/albums/pin', { method: 'PUT', body: { pin, ...proof }, raw: true }),
+  /** Locks an album with your PIN; `pin` chooses it, the first time. */
+  lockAlbum: (id: string, pin?: string) => request<Unlocked>(`/albums/${id}/lock`, { method: 'PUT', body: { pin } }),
   unlockAlbumForGood: (id: string, accountPassword?: string) =>
     request<void>(`/albums/${id}/lock`, { method: 'DELETE', body: { accountPassword }, raw: true }),
   hideAlbumCover: (id: string, coverHidden: boolean) =>

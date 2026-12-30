@@ -10,31 +10,37 @@ interface LockScreenProps {
   label: string;
   /** The account's password may be filled in by the browser; an album's is another one. */
   autoComplete: 'current-password' | 'off';
+  /** A PIN of this many digits: opens by itself once they are typed. */
+  pinLength?: number | null;
   open: (password: string) => Promise<UnlockResponse>;
   children?: ReactNode;
 }
 
 /** Asks for the password of a locked album, or of the secure folder. */
-export function LockScreen({ scope, title, hint, label, autoComplete, open, children }: LockScreenProps) {
+export function LockScreen({ scope, title, hint, label, autoComplete, pinLength, open, children }: LockScreenProps) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const submit = (typed: string) => {
+    if (!typed || busy) return;
+    setBusy(true);
+    setError(null);
+    open(typed)
+      .then((answer) => unlock(scope, answer))
+      .catch((reason: unknown) => {
+        setError(reason instanceof Error ? reason.message : 'Could not open it.');
+        setPassword('');
+        setBusy(false);
+      });
+  };
 
   return (
     <form
       className="lock-screen card"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!password || busy) return;
-        setBusy(true);
-        setError(null);
-        open(password)
-          .then((answer) => unlock(scope, answer))
-          .catch((reason: unknown) => {
-            setError(reason instanceof Error ? reason.message : 'Could not open it.');
-            setPassword('');
-            setBusy(false);
-          });
+        submit(password);
       }}
     >
       <span className="lock-screen-icon">
@@ -48,8 +54,15 @@ export function LockScreen({ scope, title, hint, label, autoComplete, open, chil
         aria-label={label}
         placeholder={label}
         autoComplete={autoComplete}
+        inputMode={pinLength ? 'numeric' : undefined}
+        maxLength={pinLength ?? undefined}
         value={password}
-        onChange={(event) => setPassword(event.target.value)}
+        onChange={(event) => {
+          if (busy) return;
+          const typed = pinLength ? event.target.value.replace(/\D/g, '') : event.target.value;
+          setPassword(typed);
+          if (typed.length === pinLength) submit(typed);
+        }}
         autoFocus
       />
       {error && (

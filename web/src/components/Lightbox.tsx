@@ -8,7 +8,10 @@ import { useViewerSwipe } from '../hooks/useViewerSwipe';
 import { useZoomPan } from '../hooks/useZoomPan';
 import { REACTIONS } from '../lib/reactions';
 import { FaceOverlay, FacesPanel } from './FacesPanel';
+import { AddToAlbumDialog } from './AddToAlbumDialog';
 import {
+  IconAddToAlbum,
+  IconCheck,
   IconChevronLeft,
   IconChevronRight,
   IconClose,
@@ -36,6 +39,8 @@ interface LightboxProps {
   originalUrl?: (asset: Asset) => string;
   downloadUrl?: (asset: Asset) => string;
   readOnly?: boolean;
+  /** Not from the secure folder or a locked album. */
+  canAddToAlbum?: boolean;
   allowDownload?: boolean;
   /**
    * The shared album the photos are in, seen by an account that is in it:
@@ -78,6 +83,7 @@ export function Lightbox({
       ? assetLiveDownloadUrl(asset.id, asset.updatedAt)
       : assetDownloadUrl(asset.id, asset.updatedAt),
   readOnly = false,
+  canAddToAlbum = true,
   allowDownload = true,
   album,
   startWithComments = false,
@@ -93,6 +99,10 @@ export function Lightbox({
   const [bare, setBare] = useState(false);
   const [showComments, setShowComments] = useState(startWithComments);
   const [reacting, setReacting] = useState(false);
+
+  // The photo to put in an album, and the last one that was.
+  const [adding, setAdding] = useState<string | null>(null);
+  const [added, setAdded] = useState<string | null>(null);
 
   const zoom = useZoomPan(stageRef);
 
@@ -174,6 +184,10 @@ export function Lightbox({
   // --- keyboard -----------------------------------------------------------
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (adding) {
+        if (event.key === 'Escape') setAdding(null);
+        return;
+      }
       // Writing a comment: the letters and arrows are the comment's.
       const writing = event.target instanceof HTMLElement && event.target.matches('input, textarea');
       if (writing && event.key !== 'Escape') return;
@@ -222,7 +236,7 @@ export function Lightbox({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [index, goTo, onClose, asset, onToggleFavorite, zoom, album, showComments]);
+  }, [index, goTo, onClose, asset, onToggleFavorite, zoom, album, showComments, adding]);
 
   // Lock the page behind the overlay, and restore the exact scroll position on
   // close — otherwise closing a lightbox halfway down a long timeline throws
@@ -309,6 +323,17 @@ export function Lightbox({
     >
       <div className="lightbox-backdrop" onClick={onClose} />
 
+      {adding && (
+        <AddToAlbumDialog
+          assetIds={[adding]}
+          onClose={() => setAdding(null)}
+          onDone={() => {
+            setAdded(adding);
+            setAdding(null);
+          }}
+        />
+      )}
+
       <header className="lightbox-header">
         <button type="button" className="btn btn-icon lightbox-btn" onClick={onClose} aria-label="Close">
           <IconClose size={20} />
@@ -366,6 +391,19 @@ export function Lightbox({
               aria-label={asset.isFavorite ? 'Remove from favourites' : 'Add to favourites'}
             >
               <IconHeart size={20} filled={asset.isFavorite} />
+            </button>
+          )}
+
+          {/* Only your own can go in an album. */}
+          {!readOnly && canAddToAlbum && (!album || asset.ownerId === album.self) && (
+            <button
+              type="button"
+              className={`btn btn-icon lightbox-btn${added === asset.id ? ' is-active' : ''}`}
+              onClick={() => setAdding(asset.id)}
+              aria-label={added === asset.id ? 'Added. Add to another album' : 'Add to album'}
+              title="Add to album"
+            >
+              {added === asset.id ? <IconCheck size={20} /> : <IconAddToAlbum size={20} />}
             </button>
           )}
 

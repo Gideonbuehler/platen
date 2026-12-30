@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native';
 import { api } from '../lib/api';
 import { syncLedgerFromServer } from '../lib/backup';
@@ -7,7 +7,7 @@ import { announceChange } from '../lib/galleryChanges';
 import { useSession } from '../lib/session';
 import { fontSize, radius, spacing } from '../lib/theme';
 import { unlock } from '../lib/unlocks';
-import type { Album } from '../types';
+import type { Album, AlbumPin } from '../types';
 import { PressableScale } from './PressableScale';
 import { Sheet } from './Sheet';
 
@@ -18,8 +18,9 @@ async function locksChanged(): Promise<void> {
 }
 
 /**
- * Sets, changes or takes off an album's password. `forgotten`: over a locked
- * album, by the account's password instead.
+ * Locks an album with its owner's PIN (one for all the albums they lock), takes
+ * the lock off, or changes the PIN. `forgotten`: over a locked album, by the
+ * account's password instead.
  */
 export function AlbumLockSheet({
   album,
@@ -34,18 +35,34 @@ export function AlbumLockSheet({
 }) {
   const { palette } = useSession();
   const styles = useMemo(() => makeStyles(palette), [palette]);
-  const [account, setAccount] = useState('');
+  const [present, setPresent] = useState<AlbumPin | null>(null);
+  useEffect(() => {
+    api.albumPin().then(setPresent, (err: unknown) => {
+      showError('Could not load your PIN settings', err);
+      onClose();
+    });
+    // Once, as it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const [proof, setProof] = useState('');
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
   const [busy, setBusy] = useState(false);
-  const allowed = !busy && (!forgotten || account !== '');
+  const hasPin = present?.length != null;
+  // Locking with the PIN there is takes nothing more; choosing or changing one does.
+  const choosing = album.locked === true || !hasPin;
+  const byPin = hasPin && !forgotten;
   const mismatch = again !== '' && !password.startsWith(again);
-  const ready = allowed && password.length >= 4 && password === again;
+  const ready =
+    !busy && present !== null && (!choosing || (password.length >= 4 && password === again)) && (!album.locked || proof !== '');
+  const mayRemove = !busy && (!forgotten || proof !== '');
 
-  const field = (value: string, onChange: (text: string) => void, label: string, isNew: boolean) => (
+  const field = (value: string, onChange: (text: string) => void, label: string, isPin: boolean) => (
     <TextInput
       value={value}
-      onChangeText={onChange}
+      onChangeText={(text) => onChange(isPin ? text.replace(/\D/g, '') : text)}
+      keyboardType={isPin ? 'number-pad' : 'default'}
+      maxLength={isPin ? 6 : 200}
       placeholder={label}
       accessibilityLabel={label}
       placeholderTextColor={palette.textTertiary}
@@ -53,7 +70,7 @@ export function AlbumLockSheet({
       secureTextEntry
       autoCapitalize="none"
       autoCorrect={false}
-      autoComplete={isNew ? 'off' : 'current-password'}
+      autoComplete={isPin ? 'off' : 'current-password'}
     />
   );
 
@@ -75,46 +92,58 @@ export function AlbumLockSheet({
             setBusy(false);
           }
         };
-        const accountPassword = forgotten ? account : undefined;
         return (
           <View style={styles.body}>
             <Text style={styles.title}>
-              {forgotten ? 'Forgot the password?' : album.locked ? 'Change the password' : 'Lock with a password'}
+              {forgotten ? 'Forgot the PIN?' : album.locked ? 'Lock and PIN' : 'Lock this album'}
             </Text>
             <Text style={styles.hint}>
               {forgotten
-                ? 'Choose a new one, or take the lock off, with the password you sign in with.'
-                : `Its photos only show in here, for whoever knows the password. They leave Photos, search, People, Places and memories, and public links to them stop working.${
-                    album.sharedWith.length > 0 ? ' The people in it need the password too: tell them yourself.' : ''
-                  }`}
+                ? 'Choose a new one, or take the lock off, with the password you sign in with. The new PIN is for all the albums you have locked.'
+                : album.locked
+                  ? 'A new PIN is for all the albums you have locked.'
+                  : `Its photos only show in here, for whoever knows your PIN. They leave Photos, search, People, Places and memories, and public links to them stop working. ${
+                      hasPin ? 'It opens with the same PIN as your other locked albums.' : 'One PIN opens all the albums you lock.'
+                    }${
+                      album.sharedWith.length > 0
+                        ? ' The people in it need your PIN too: tell them yourself. It also opens any other locked album you share with them.'
+                        : ''
+                    }`}
             </Text>
-            {forgotten && field(account, setAccount, 'Your account password', false)}
-            {field(password, setPassword, 'New album password', true)}
-            {field(again, setAgain, 'The same again', true)}
-            {mismatch && <Text style={styles.error}>The two passwords are not the same.</Text>}
+            {album.locked && field(proof, setProof, byPin ? 'Your PIN now' : 'Your account password', byPin)}
+            {choosing && field(password, setPassword, 'New PIN (4 to 6 digits)', true)}
+            {choosing && field(again, setAgain, 'The same again', true)}
+            {mismatch && <Text style={styles.error}>The two PINs are not the same.</Text>}
             <PressableScale
               style={[styles.button, !ready && styles.disabled]}
               disabled={!ready}
               onPress={() =>
                 void run(
-                  async () => unlock(album.id, await api.lockAlbum(album.id, password, accountPassword)),
-                  album.locked ? 'Password changed' : 'Album locked',
+                  async () => {
+                    if (!album.locked) {
+                      unlock(album.id, await api.lockAlbum(album.id, hasPin ? undefined : password));
+                      return;
+                    }
+                    await api.changeAlbumPin(password, byPin ? { currentPin: proof } : { accountPassword: proof });
+                    unlock(album.id, await api.unlockAlbum(album.id, password));
+                  },
+                  album.locked ? 'PIN changed for all your locked albums' : 'Album locked',
                 )
               }
             >
-              {busy ? (
+              {busy || !present ? (
                 <ActivityIndicator color="#fff" />
               ) : (
-                <Text style={styles.buttonText}>{album.locked ? 'Change password' : 'Lock album'}</Text>
+                <Text style={styles.buttonText}>{album.locked ? 'Change PIN' : 'Lock album'}</Text>
               )}
             </PressableScale>
             {album.locked && (
               <PressableScale
-                style={[styles.button, styles.plain, !allowed && styles.disabled]}
-                disabled={!allowed}
+                style={[styles.button, styles.plain, !mayRemove && styles.disabled]}
+                disabled={!mayRemove}
                 onPress={() =>
                   void run(
-                    () => api.unlockAlbumForGood(album.id, accountPassword),
+                    () => api.unlockAlbumForGood(album.id, forgotten ? proof : undefined),
                     'Lock removed: its photos show in Photos again',
                   )
                 }

@@ -1,0 +1,63 @@
+.check-menu {
+  position: relative;
+}
+
+/* As tall as the search beside it. */
+.check-menu-button {
+  height: 100%;
+}
+
+.check-menu-button.is-active {
+  color: var(--accent-text);
+  border-color: currentColor;
+}
+
+.check-menu-list {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: var(--z-dropdown);
+  min-width: 190px;
+  padding: var(--space-1);
+  background: var(--surface-overlay);
+  border: 1px solid var(--border-default);
+  border-radius: 18px;
+  box-shadow: var(--shadow-lg);
+  animation: rise-in var(--duration-base) var(--ease);
+}
+
+.check-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 40px;
+  padding: 0 var(--space-3);
+  border-radius: 14px;
+  font-size: var(--text-sm);
+  text-align: left;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.check-menu-item:hover,
+.check-menu-item[aria-checked='true'] {
+  color: var(--text-primary);
+}
+
+.check-menu-item:hover {
+  background: var(--surface-hover);
+}
+
+.check-menu-mark {
+  display: inline-flex;
+  width: 18px;
+  color: var(--accent-text);
+}
+
+/* The icons say enough where the search needs the room. */
+@media (max-width: 600px) {
+  .check-menu-text {
+    display: none;
+  }
+}

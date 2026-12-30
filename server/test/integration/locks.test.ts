@@ -12,6 +12,8 @@ const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: st
   const response = await h.app.inject({
     method,
     url,
+    // Not the limit on requests from one address, which is not what is tested here.
+    remoteAddress: `10.9.${(requests >> 8) & 255}.${requests++ & 255}`,
     headers: { ...bearer(as.token), ...(unlock ? { 'x-platen-unlock': unlock } : {}) },
     ...(payload === undefined ? {} : { payload: payload as object }),
   });
@@ -21,7 +23,14 @@ const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: st
 const newPhoto = async (as = owner) => (await upload(h.app, as.token, uniqueBytes())).asset.id;
 const newAlbum = async (name: string, assetIds: string[]) =>
   (await call('POST', '/api/albums', owner, { name, assetIds })).json.id as string;
-const lock = async (id: string, password = '4711') => (await call('PUT', `/api/albums/${id}/lock`, owner, { password })).json.token as string;
+const lock = async (id: string, as = owner) => {
+  // The PIN is chosen with the first album locked, and is the same for the rest.
+  const { length } = (await call('GET', '/api/albums/pin', as)).json;
+  const { status, json, text } = await call('PUT', `/api/albums/${id}/lock`, as, length ? {} : { pin: '4711' });
+  assert.equal(status, 200, text);
+  return json.token as string;
+};
+let requests = 0;
 
 /** Every way the owner has of coming across a photo without a password. */
 const listings = async (id: string): Promise<string[]> => {
@@ -104,7 +113,7 @@ describe('a locked album', () => {
   it('cannot be got round by changing, deleting or emptying it', async () => {
     for (const [method, path, body] of [
       ['DELETE', '', undefined], ['PATCH', '', { name: 'x' }], ['DELETE', '/assets', { assetIds: [photo] }],
-      ['DELETE', '/lock', {}], ['PUT', '/lock', { password: 'mine now' }],
+      ['DELETE', '/lock', {}], ['PUT', '/lock', {}],
     ] as const) {
       assert.equal((await call(method, `/api/albums/${album}${path}`, owner, body)).status, 423, method + path);
     }
@@ -160,23 +169,32 @@ describe('a locked album', () => {
     assert.equal((await call('POST', '/api/shares', owner, { assetId: shot })).status, 400);
   });
 
-  it('forgets who had the old password when it changes, and opens to the account password', async () => {
-    assert.equal((await call('PUT', `/api/albums/${album}/lock`, owner, { password: '9999', accountPassword: 'nope' })).status, 403);
-    const changed = await call('PUT', `/api/albums/${album}/lock`, owner, { password: '9999', accountPassword: PASSWORD });
-    assert.equal(changed.status, 200);
+  it('changes its PIN with the old one or the account password, which ends old unlocks', async () => {
+    const change = (body: object) => call('PUT', '/api/albums/pin', owner, body);
+    assert.equal((await change({ pin: '9999' })).status, 403);
+    assert.equal((await change({ pin: '9999', accountPassword: 'nope' })).status, 403);
+    assert.equal((await change({ pin: '9999', currentPin: '0000' })).status, 403);
+    assert.equal((await change({ pin: '9999', accountPassword: PASSWORD })).status, 204);
     assert.equal((await call('GET', `/api/albums/${album}/assets`, owner, undefined, unlock)).status, 423);
-    assert.equal((await call('DELETE', `/api/albums/${album}/lock`, owner, {}, changed.json.token)).status, 204);
+    assert.equal((await change({ pin: '4711', currentPin: '9999' })).status, 204);
+    const opened = await call('POST', `/api/albums/${album}/unlock`, owner, { password: '4711' });
+    assert.equal((await call('DELETE', `/api/albums/${album}/lock`, owner, {}, opened.json.token)).status, 204);
     assert.ok((await listings(photo)).includes('/api/assets'));
   });
 
-  it('stops listening after too many guesses', async () => {
-    const guessed = await newAlbum('Guess me', []);
-    await lock(guessed, '1234');
-    for (let i = 0; i < 10; i++) {
-      await h.app.inject({ method: 'POST', url: `/api/albums/${guessed}/unlock`, headers: bearer(owner.token), remoteAddress: `10.0.0.${i}`, payload: { password: `no${i}` } });
+  it('stops listening after too many guesses, over all the albums together', async () => {
+    const made = await createUser(h.app, owner.token, 'guesser@example.com');
+    const guesser = { token: made.accessToken, id: made.user.id };
+    const albums: string[] = [];
+    for (const name of ['One', 'Two']) {
+      const id = (await call('POST', '/api/albums', guesser, { name })).json.id;
+      await lock(id, guesser);
+      albums.push(id);
     }
-    const right = await h.app.inject({ method: 'POST', url: `/api/albums/${guessed}/unlock`, headers: bearer(owner.token), remoteAddress: '10.0.1.1', payload: { password: '1234' } });
-    assert.equal(right.statusCode, 429);
+    for (let i = 0; i < 10; i++) {
+      assert.equal((await call('POST', `/api/albums/${albums[i % 2]}/unlock`, guesser, { password: `000${i}` })).status, 403);
+    }
+    assert.equal((await call('POST', `/api/albums/${albums[0]}/unlock`, guesser, { password: '4711' })).status, 429);
   });
 });
 
@@ -245,4 +263,71 @@ it('a hidden cover locks nothing', async () => {
   const { json } = await call('PATCH', `/api/albums/${album}`, owner, { coverHidden: true });
   assert.deepEqual([json.coverHidden, json.locked, json.coverAssetId, json.assetCount], [true, false, null, 1]);
   assert.ok((await listings(photo)).includes('/api/assets'));
+});
+
+describe('the PIN for locked albums', () => {
+  it('is one for all of them, and opens shared ones for everyone in them', async () => {
+    const photo = await newPhoto();
+    const shared = await newAlbum('Shared', [photo]);
+    const other = await newAlbum('Other', [await newPhoto()]);
+    await call('POST', `/api/albums/${shared}/share`, owner, { email: 'member@example.com', canEdit: true });
+    await lock(shared);
+    await lock(other);
+    for (const id of [shared, other]) {
+      assert.equal((await call('POST', `/api/albums/${id}/unlock`, owner, { password: '4711' })).status, 200);
+    }
+    assert.equal((await call('GET', `/api/albums/${shared}/assets`, member)).status, 423);
+    assert.equal((await call('GET', `/api/albums/${shared}`, member)).json.pinLength, 4);
+    const { json } = await call('POST', `/api/albums/${shared}/unlock`, member, { password: '4711' });
+    assert.ok((await call('GET', `/api/albums/${shared}/assets`, member, undefined, json.token)).text.includes(photo));
+    assert.equal((await call('POST', `/api/albums/${other}/unlock`, member, { password: '4711' })).status, 403);
+
+    assert.equal((await call('PUT', '/api/albums/pin', owner, { pin: '654321', currentPin: '4711' })).status, 204);
+    for (const id of [shared, other]) {
+      assert.equal((await call('POST', `/api/albums/${id}/unlock`, owner, { password: '4711' })).status, 403);
+      assert.equal((await call('POST', `/api/albums/${id}/unlock`, owner, { password: '654321' })).status, 200);
+    }
+    assert.deepEqual((await call('GET', '/api/albums/pin', owner)).json, { length: 6 });
+    assert.equal((await call('PUT', '/api/albums/pin', owner, { pin: '4711', currentPin: '654321' })).status, 204);
+  });
+
+  it('is 4 to 6 digits', async () => {
+    for (const pin of ['123', '1234567', 'abcd', '12a4', '12 34']) {
+      assert.equal((await call('PUT', '/api/albums/pin', owner, { pin, currentPin: '4711' })).status, 400, pin);
+    }
+    const album = await newAlbum('Second', []);
+    assert.equal((await call('PUT', `/api/albums/${album}/lock`, owner, { pin: '1234' })).status, 400, 'one is chosen already');
+    assert.equal((await call('PUT', `/api/albums/${await newAlbum('First', [])}/lock`, member, {})).status, 403);
+  });
+
+  it('is asked for again to delete a locked album, open or not', async () => {
+    const album = await newAlbum('Going', [await newPhoto()]);
+    const token = await lock(album);
+    assert.equal((await call('DELETE', `/api/albums/${album}`, owner)).status, 423);
+    assert.equal((await call('DELETE', `/api/albums/${album}`, owner, undefined, token)).status, 403);
+    assert.equal((await call('DELETE', `/api/albums/${album}`, owner, { pin: '0000' }, token)).status, 403);
+    assert.equal((await call('DELETE', `/api/albums/${album}`, owner, { pin: '4711' })).status, 204);
+    assert.equal((await call('DELETE', `/api/albums/${await newAlbum('Plain', [])}`, owner)).status, 204);
+  });
+
+  it('is kept in plain text on the server, and never sent out', async () => {
+    await call('PUT', '/api/albums/pin', owner, { pin: '902107', currentPin: '4711' });
+    const [kept] = await sql`SELECT pin FROM plain_album_pins WHERE user_id = ${owner.id}`;
+    assert.equal(kept?.pin, '902107');
+    for (const url of ['/api/albums', '/api/albums/pin', '/api/auth/me']) {
+      assert.ok(!(await call('GET', url, owner)).text.includes('902107'), url);
+    }
+    await call('PUT', '/api/albums/pin', owner, { pin: '4711', currentPin: '902107' });
+  });
+
+  it('takes the place of a password from before PINs', async () => {
+    const { hashPassword } = await import('../../src/services/auth.js');
+    const album = await newAlbum('Old', [await newPhoto()]);
+    await sql`UPDATE albums SET password_hash = ${await hashPassword('letters')} WHERE id = ${album}`;
+    assert.equal((await call('GET', `/api/albums/${album}`, owner)).json.pinLength, null);
+    assert.equal((await call('POST', `/api/albums/${album}/unlock`, owner, { password: 'letters' })).status, 200);
+    await call('PUT', '/api/albums/pin', owner, { pin: '4711', accountPassword: PASSWORD });
+    assert.equal((await call('POST', `/api/albums/${album}/unlock`, owner, { password: 'letters' })).status, 403);
+    assert.equal((await call('POST', `/api/albums/${album}/unlock`, owner, { password: '4711' })).status, 200);
+  });
 });

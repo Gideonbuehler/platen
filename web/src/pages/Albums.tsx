@@ -1,11 +1,23 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { IconAlbums, IconLock, IconPlus, IconSpinner, IconUsers } from '../components/Icons';
+import { IconAlbums, IconChevronRight, IconFilter, IconLock, IconPlus, IconSort, IconSpinner, IconUsers } from '../components/Icons';
+import { CheckMenu } from '../components/CheckMenu';
 import type { Album } from '@platen/shared';
 import { useAuth } from '../hooks/useAuth';
 import { api, assetThumbnailUrl } from '../lib/api';
+import { ALBUM_FILTERS, ALBUM_SORTS, organiseAlbums, toggleKind, type AlbumKind, type AlbumSort } from '../lib/albumOrder';
 import './Albums.css';
+
+const SORT_KEY = 'platen.albums.sort';
+function savedSort(): AlbumSort {
+  try {
+    const saved = localStorage.getItem(SORT_KEY);
+    return ALBUM_SORTS.find(({ key }) => key === saved)?.key ?? 'updated';
+  } catch {
+    return 'updated';
+  }
+}
 
 export function AlbumsPage() {
   const queryClient = useQueryClient();
@@ -15,9 +27,17 @@ export function AlbumsPage() {
 
   const { user } = useAuth();
   const { data: albums, isLoading } = useQuery({ queryKey: ['albums'], queryFn: api.albums });
+  const [search, setSearch] = useState('');
+  // Which to show; none chosen is all of them.
+  const [kinds, setKinds] = useState<AlbumKind[]>([]);
+  const isShown = (key: AlbumKind | 'all') => (key === 'all' ? kinds.length === 0 : kinds.includes(key));
+  // Folded away each time the page is opened.
+  const [lockedOpen, setLockedOpen] = useState(false);
+  const [sort, setSort] = useState<AlbumSort>(savedSort);
+  const { open, locked } = organiseAlbums(albums ?? [], { search, sort, kinds, self: user?.id });
   // Albums other people made and shared with you come first: they are the new ones.
-  const sharedWithMe = (albums ?? []).filter((album) => album.ownerId !== user?.id);
-  const mine = (albums ?? []).filter((album) => album.ownerId === user?.id);
+  const sharedWithMe = open.filter((album) => album.ownerId !== user?.id);
+  const mine = open.filter((album) => album.ownerId === user?.id);
 
   const createAlbum = useMutation({
     mutationFn: (albumName: string) => api.createAlbum({ name: albumName }),
@@ -94,6 +114,47 @@ export function AlbumsPage() {
         </div>
       ) : (
         <>
+          <div className="albums-tools">
+            <input
+              type="search"
+              className="input"
+              placeholder="Search albums"
+              aria-label="Search albums"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            <CheckMenu
+              label="Show"
+              icon={<IconFilter size={17} />}
+              text={kinds.length === 0 ? 'All' : ALBUM_FILTERS.filter(({ key }) => isShown(key)).map(({ label }) => label).join(', ')}
+              active={kinds.length > 0}
+              items={ALBUM_FILTERS}
+              checked={isShown}
+              multiple
+              onPick={(key) => {
+                const next = toggleKind(kinds, key);
+                setKinds(next);
+                // Asked for by name, they are not kept folded away.
+                setLockedOpen(next.includes('private'));
+              }}
+            />
+            <CheckMenu
+              label="Sort"
+              icon={<IconSort size={17} />}
+              text={ALBUM_SORTS.find(({ key }) => key === sort)!.label}
+              items={ALBUM_SORTS}
+              checked={(key) => key === sort}
+              onPick={(next) => {
+                setSort(next);
+                try {
+                  localStorage.setItem(SORT_KEY, next);
+                } catch {
+                  // Storage is off: it holds until the page is left.
+                }
+              }}
+            />
+          </div>
+          {open.length + locked.length === 0 && <p className="albums-none">No albums match.</p>}
           {sharedWithMe.length > 0 && (
             <>
               <h2 className="albums-section-title">Shared with you</h2>
@@ -112,6 +173,25 @@ export function AlbumsPage() {
                   <AlbumCard key={album.id} album={album} mine />
                 ))}
               </div>
+            </>
+          )}
+          {locked.length > 0 && (
+            <>
+              <h2 className="albums-section-title albums-locked">
+                <button type="button" aria-expanded={lockedOpen} onClick={() => setLockedOpen((shown) => !shown)}>
+                  <IconLock size={16} />
+                  Locked
+                  <span className="albums-locked-count">{locked.length}</span>
+                  <IconChevronRight size={16} />
+                </button>
+              </h2>
+              {lockedOpen && (
+                <div className="albums-grid">
+                  {locked.map((album) => (
+                    <AlbumCard key={album.id} album={album} mine={album.ownerId === user?.id} />
+                  ))}
+                </div>
+              )}
             </>
           )}
         </>

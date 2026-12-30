@@ -9,6 +9,8 @@ import { Sheet } from './Sheet';
 /** Asks for one line of text, such as an album's new name. */
 export function PromptSheet({
   title,
+  message,
+  secret,
   initial = '',
   placeholder,
   confirmLabel,
@@ -17,6 +19,9 @@ export function PromptSheet({
   onClose,
 }: {
   title: string;
+  message?: string;
+  /** What is typed is hidden; a PIN gets the number keys. */
+  secret?: 'pin' | 'password';
   initial?: string;
   placeholder?: string;
   confirmLabel: string;
@@ -49,6 +54,7 @@ export function PromptSheet({
         return (
           <View style={styles.body}>
             <Text style={styles.title}>{title}</Text>
+            {message && <Text style={styles.message}>{message}</Text>}
             <View style={styles.row}>
               <TextInput
                 value={value}
@@ -56,6 +62,9 @@ export function PromptSheet({
                 placeholder={placeholder}
                 placeholderTextColor={palette.textTertiary}
                 style={styles.input}
+                secureTextEntry={secret !== undefined}
+                keyboardType={secret === 'pin' ? 'number-pad' : 'default'}
+                autoCapitalize={secret ? 'none' : undefined}
                 autoFocus
                 selectTextOnFocus
                 returnKeyType="done"
@@ -76,6 +85,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
     body: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm, gap: spacing.md },
     title: { fontSize: fontSize.md, fontWeight: '600', color: p.textPrimary },
+    message: { fontSize: fontSize.sm, color: p.textSecondary, lineHeight: 20 },
     row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     input: {
       flex: 1,
