@@ -42,18 +42,20 @@ export default function PhoneAlbumScreen() {
     if (run.current) run.current.cancelled = true;
     const signal = { cancelled: false };
     run.current = signal;
-    const { links, backedUp } = await getGalleryLinks();
+    const { links, backedUp, locked } = await getGalleryLinks();
+    // Behind a password in Platen: not shown here either.
+    const open = (list: LocalItem[]) => list.filter((item) => !locked.has(item.id));
     setSent(new Set([...backedUp, ...Object.keys(links)]));
     try {
       const all = await readLocalLibrary(
         (soFar) => {
-          setItems(soFar);
+          setItems(open(soFar));
           setLoading(false);
         },
         signal,
         id,
       );
-      if (!signal.cancelled) setItems(all);
+      if (!signal.cancelled) setItems(open(all));
     } catch {
       // An iPhone refuses to read an album once access is cut back to "Selected photos".
     } finally {

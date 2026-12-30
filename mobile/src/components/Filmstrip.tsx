@@ -6,6 +6,7 @@ import type { MediaAuth } from '../lib/mediaSource';
 import { mediaSource } from '../lib/mediaSource';
 import { springy } from '../lib/motion';
 import { thumbhashSource } from '../lib/thumbhash';
+import { imageCache } from '../lib/unlocks';
 import type { Asset } from '../types';
 
 export const FILMSTRIP_HEIGHT = 46;
@@ -177,7 +178,7 @@ const Frame = memo(function Frame({
           placeholderContentFit="cover"
           style={StyleSheet.absoluteFill}
           contentFit="cover"
-          cachePolicy="memory-disk"
+          cachePolicy={imageCache()}
           recyclingKey={asset.id}
         />
       </Reanimated.View>

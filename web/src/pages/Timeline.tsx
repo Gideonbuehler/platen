@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { GridSizeControl } from '../components/GridSizeControl';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Asset } from '@platen/shared';
 import { AddToAlbumDialog } from '../components/AddToAlbumDialog';
 import { IconArchive, IconHeart, IconPhotos, IconSpinner, IconTrash } from '../components/Icons';
@@ -10,6 +10,7 @@ import { PhotoGrid } from '../components/PhotoGrid';
 import { SelectionBar } from '../components/SelectionBar';
 import { TimelineScrubber } from '../components/TimelineScrubber';
 import { api } from '../lib/api';
+import { moveToSecureQuestion } from '../lib/unlocks';
 import { useTimeline, type TimelineVariant } from '../hooks/useTimeline';
 import './Timeline.css';
 
@@ -99,6 +100,7 @@ export function TimelinePage({ variant }: { variant: TimelineVariant }) {
   );
 
   const selectedIds = useMemo(() => [...selection], [selection]);
+  const queryClient = useQueryClient();
   const clearSelection = useCallback(() => setSelection(new Set()), []);
 
   const openAt = useCallback(
@@ -198,6 +200,14 @@ export function TimelinePage({ variant }: { variant: TimelineVariant }) {
           clearSelection();
         }}
         onAddToAlbum={() => setAlbumDialogOpen(true)}
+        onSecure={() => {
+          if (!window.confirm(moveToSecureQuestion(selectedIds.length))) return;
+          api
+            .addToSecure(selectedIds)
+            .catch((reason: unknown) => window.alert(reason instanceof Error ? reason.message : 'Could not move them.'))
+            .finally(() => void queryClient.invalidateQueries());
+          clearSelection();
+        }}
         onArchive={() => {
           archiveAssets.mutate({ ids: selectedIds, archived: variant !== 'archive' });
           clearSelection();

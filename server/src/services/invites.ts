@@ -20,14 +20,15 @@ export interface InviteRow {
  */
 export async function findInvite(token: string): Promise<InviteRow> {
   const [row] = await sql<InviteRow[]>`
-    SELECT i.id, i.album_id, al.name AS album_name, al.owner_id, al.cover_asset_id,
+    SELECT i.id, i.album_id, al.name AS album_name, al.owner_id, cover.id AS cover_asset_id,
            cover.owner_id AS cover_owner_id, u.name AS inviter_name, i.can_edit,
            (SELECT COUNT(*)::int FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
-             WHERE aa.album_id = al.id AND a.deleted_at IS NULL AND a.live_photo_id IS NULL) AS asset_count
+             WHERE aa.album_id = al.id AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked) AS asset_count
     FROM album_invites i
     JOIN albums al ON al.id = i.album_id
     JOIN users u ON u.id = i.created_by
     LEFT JOIN assets cover ON cover.id = al.cover_asset_id AND cover.deleted_at IS NULL
+      AND NOT cover.is_locked AND NOT al.cover_hidden AND al.password_hash IS NULL
     WHERE i.token = ${token} AND i.expires_at > now()
   `;
   if (!row) throw notFound('This invitation is no longer valid. Ask for a new one.');

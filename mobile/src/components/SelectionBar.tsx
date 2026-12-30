@@ -11,6 +11,8 @@ import { useMediaAuth } from '../lib/mediaAuth';
 import { duration } from '../lib/motion';
 import { ensureInPlaten } from '../lib/platenCopies';
 import { useSession } from '../lib/session';
+import { moveToSecureFolder } from '../lib/secureFolder';
+import { syncLedgerFromServer } from '../lib/backup';
 import { shareAssets } from '../lib/shareMedia';
 import { fontSize, spacing } from '../lib/theme';
 import type { Asset } from '../types';
@@ -19,7 +21,7 @@ import { Glass } from './Glass';
 import { PressableScale } from './PressableScale';
 import { markSaved, saveToPhone } from '../lib/sharedSave';
 
-type Busy = 'share' | 'favourite' | 'album' | 'unalbum' | 'save' | null;
+type Busy = 'secure' | 'share' | 'favourite' | 'album' | 'unalbum' | 'save' | null;
 
 const items = (count: number) => (count === 1 ? '1 item' : `${count} items`);
 
@@ -37,12 +39,15 @@ export function SelectionBar({
   selected,
   bottom,
   album,
+  secure,
   onClose,
 }: {
   selected: Asset[];
   bottom: number;
   /** In an album the person can change: offers taking photos out of it. */
   album?: { id: string; name: string; onRemoved: (ids: string[]) => void };
+  /** In the secure folder, or among what was deleted from it. */
+  secure?: { trashed: boolean };
   onClose: () => void;
 }) {
   const { palette, user } = useSession();
@@ -144,11 +149,43 @@ export function SelectionBar({
     );
   };
 
+  const inSecure = async (action: (ids: string[]) => Promise<unknown>, done: string, back = true) => {
+    setBusy('secure');
+    const ids = selected.map((asset) => asset.id);
+    try {
+      await action(ids);
+      // Out in the open again, so are the phone's own copies.
+      await syncLedgerFromServer();
+      announceChange(back ? { returned: ids, locks: true } : { removed: ids });
+      onClose();
+      showToast(done, { tone: 'success' });
+    } catch (err) {
+      showError('Could not do that', err);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const deleteForever = () =>
+    showAlert(
+      `Delete ${items(selected.length)} for good?`,
+      'This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete forever', style: 'destructive', onPress: () => void inSecure(api.deleteForever, 'Deleted for good', false) },
+      ],
+      { icon: 'trash-outline', tone: 'danger' },
+    );
+
   const remove = () =>
     void confirmAndDelete(selected, (outcome) => {
       announceChange({ removed: outcome.removed, leftPhone: outcome.leftPhone });
       onClose();
     });
+
+  const canSecure = allMine && !secure;
+  // Seven buttons on a narrow phone leave room for the number alone.
+  const crowded = canSecure && notOnPhone.length > 0;
+  const bin = { styles, palette, busy: busy === 'secure' };
 
   return (
     <>
@@ -161,12 +198,25 @@ export function SelectionBar({
         <PressableScale onPress={onClose} hitSlop={10} style={styles.button} accessibilityLabel="Clear selection">
           <Ionicons name="close" size={20} color={palette.textPrimary} />
         </PressableScale>
-        <Text style={styles.count} numberOfLines={1}>
-          {selected.length} selected
+        <Text style={styles.count} numberOfLines={1} accessibilityLabel={`${selected.length} selected`}>
+          {crowded ? selected.length : `${selected.length} selected`}
         </Text>
 
+        {secure?.trashed ? (
+          <>
+            <BarButton
+              {...bin}
+              icon="arrow-undo-outline"
+              label="Restore"
+              onPress={() => void inSecure(api.restoreAssets, 'Restored')}
+            />
+            <BarButton {...bin} icon="trash-outline" label="Delete forever" onPress={deleteForever} />
+          </>
+        ) : (
+          <>
+
         <BarButton icon="share-outline" label="Share" busy={busy === 'share'} onPress={share} styles={styles} palette={palette} />
-        {allMine && (
+        {allMine && !secure && (
           <BarButton
             icon={allFavourite ? 'heart' : 'heart-outline'}
             label={allFavourite ? 'Remove from favourites' : 'Favourite'}
@@ -196,6 +246,13 @@ export function SelectionBar({
             styles={styles}
             palette={palette}
           />
+        ) : secure ? (
+          <BarButton
+            {...bin}
+            icon="lock-open-outline"
+            label="Move out of the secure folder"
+            onPress={() => void inSecure(api.removeFromSecure, 'Moved out: back in Photos')}
+          />
         ) : allMine ? (
           <BarButton
             icon="albums-outline"
@@ -206,7 +263,23 @@ export function SelectionBar({
             palette={palette}
           />
         ) : null}
+        {canSecure && (
+          <BarButton
+            icon="lock-closed-outline"
+            label="Move to secure folder"
+            onPress={() =>
+              moveToSecureFolder(selected, () => {
+                album?.onRemoved(selected.map((asset) => asset.id));
+                onClose();
+              })
+            }
+            styles={styles}
+            palette={palette}
+          />
+        )}
         {allMine && <BarButton icon="trash-outline" label="Delete" onPress={remove} styles={styles} palette={palette} />}
+          </>
+        )}
       </Reanimated.View>
 
       {albumIds && (

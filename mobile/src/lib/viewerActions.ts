@@ -16,6 +16,7 @@ export type ViewerActionKey =
   | 'edit'
   | 'info'
   | 'backup'
+  | 'secure'
   | 'delete';
 
 export interface ViewerContext {
@@ -30,6 +31,8 @@ export interface ViewerContext {
   video: boolean;
   /** This phone can trim videos. */
   canTrim: boolean;
+  /** From an open locked album or the secure folder. */
+  locked?: boolean;
 }
 
 /** The actions for a photo, most used first. */
@@ -49,6 +52,8 @@ export function viewerActions(context: ViewerContext): ViewerActionKey[] {
       'info',
     ];
   }
+  // An edited copy would be saved to the phone's gallery, out in the open.
+  if (context.locked) return ['share', 'delete', 'info'];
   return [
     'favourite',
     ...(context.ownPhoto ? (['album'] as const) : []),
@@ -56,6 +61,7 @@ export function viewerActions(context: ViewerContext): ViewerActionKey[] {
     'delete',
     'info',
     ...(editable ? (['edit'] as const) : []),
+    ...(context.ownPhoto ? (['secure'] as const) : []),
   ];
 }
 

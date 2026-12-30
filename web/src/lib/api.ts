@@ -32,11 +32,13 @@ import type {
   TimelineBucket,
   UploadActivity,
   UploadActivityReport,
+  UnlockResponse,
   UploadCheckResponse,
   UploadResult,
   User,
 } from '@platen/shared';
 import { localDay } from './searchWords';
+import { relockAll, unlockTokens } from './unlocks';
 import { PIECES_FROM, sendInPieces, xhrSend } from './transfer';
 
 const STORAGE_KEY = 'platen.auth';
@@ -174,6 +176,8 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   const send = async (token: string | null): Promise<Response> => {
     const finalHeaders = new Headers(headers);
     if (token && !anonymous) finalHeaders.set('Authorization', `Bearer ${token}`);
+    const unlocked = anonymous ? null : unlockTokens();
+    if (unlocked) finalHeaders.set('X-Platen-Unlock', unlocked);
 
     let payload: BodyInit | undefined;
     if (body instanceof FormData) {
@@ -206,6 +210,9 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       announce(false);
     }
   }
+
+  // The password was changed since, or the hour is over: ask again.
+  if (response.status === 423) relockAll();
 
   if (!response.ok) {
     let detail: ApiError | null = null;
@@ -250,6 +257,8 @@ function mediaUrl(path: string, version?: string): string {
   const params = new URLSearchParams();
   if (token) params.set('token', token);
   if (version) params.set('v', version);
+  const unlocked = unlockTokens();
+  if (unlocked) params.set('unlock', unlocked);
   const query = params.toString();
   return query ? `/api${path}?${query}` : `/api${path}`;
 }
@@ -592,6 +601,20 @@ export const api = {
   updateAlbum: (id: string, body: Record<string, unknown>) =>
     request<Album>(`/albums/${id}`, { method: 'PATCH', body }),
   deleteAlbum: (id: string) => request<void>(`/albums/${id}`, { method: 'DELETE', raw: true }),
+  // --- locks (see lib/unlocks.ts) ---
+  unlockAlbum: (id: string, password: string) =>
+    request<UnlockResponse>(`/albums/${id}/unlock`, { method: 'POST', body: { password } }),
+  /** Sets or changes its password. `accountPassword`: for when the present one is forgotten. */
+  lockAlbum: (id: string, password: string, accountPassword?: string) =>
+    request<UnlockResponse>(`/albums/${id}/lock`, { method: 'PUT', body: { password, accountPassword } }),
+  unlockAlbumForGood: (id: string, accountPassword?: string) =>
+    request<void>(`/albums/${id}/lock`, { method: 'DELETE', body: { accountPassword }, raw: true }),
+  unlockSecure: (password: string) =>
+    request<UnlockResponse>('/secure/unlock', { method: 'POST', body: { password } }),
+  securePhotos: (trashed: boolean) => request<Page<Asset>>(`/secure${trashed ? '?trashed=true' : ''}`),
+  addToSecure: (ids: string[]) => request<{ moved: number }>('/secure/add', { method: 'POST', body: { ids } }),
+  removeFromSecure: (ids: string[]) => request<{ moved: number }>('/secure/remove', { method: 'POST', body: { ids } }),
+
   /** `caption`: said with the photos, in a shared album. */
   addToAlbum: (id: string, assetIds: string[], caption?: string) =>
     request<{ added: number }>(`/albums/${id}/assets`, {

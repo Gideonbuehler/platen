@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import Reanimated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlbumActivity } from '../../src/components/AlbumActivity';
 import { AlbumHero, GrowingCover, HERO_HEIGHT, HERO_LIFT } from '../../src/components/AlbumHero';
+import { AlbumLockSheet } from '../../src/components/AlbumLockSheet';
+import { LockPrompt } from '../../src/components/LockPrompt';
 import { AlbumPeopleSheet } from '../../src/components/AlbumPeopleSheet';
 import { AvatarStack } from '../../src/components/Avatar';
 import { GlassButton, GlassSegments } from '../../src/components/GlassControls';
@@ -15,7 +17,8 @@ import { PressableScale } from '../../src/components/PressableScale';
 import { PromptSheet } from '../../src/components/PromptSheet';
 import { joinNames, nameOf } from '../../src/lib/activityFeed';
 import { takeAlbumOpening } from '../../src/lib/albumOpening';
-import { api } from '../../src/lib/api';
+import { useUnlocked } from '../../src/lib/useUnlocked';
+import { api, ApiError } from '../../src/lib/api';
 import { mirrorDetails, stopMirroring, syncPhoneAlbums } from '../../src/lib/albumMirror';
 import { backupNow } from '../../src/lib/backup';
 import { showAlert, showError, showToast } from '../../src/lib/dialog';
@@ -56,17 +59,38 @@ export default function AlbumScreen() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<'menu' | 'rename' | 'people' | null>(null);
+  const [sheet, setSheet] = useState<'menu' | 'rename' | 'people' | 'lock' | 'forgot' | null>(null);
   const [view, setView] = useState<'photos' | 'activity'>(tab === 'activity' ? 'activity' : 'photos');
   const [autoSave, setAutoSave] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   /** Set when the album mirrors an album on this phone. */
   const [mirror, setMirror] = useState<Awaited<ReturnType<typeof mirrorDetails>>>(null);
 
+  const navigation = useNavigation();
+  const unlocked = useUnlocked(id);
+  const closed = album?.locked === true && !unlocked;
+  // Locked again while a photo was open over this: back to the password.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !unlocked && album?.locked) {
+      setAssets([]);
+      setSheet(null);
+      if (!navigation.isFocused()) router.dismissTo(`/album/${id}`);
+    }
+    wasOpen.current = unlocked;
+  }, [unlocked, album?.locked, navigation, router, id]);
+
   const load = useCallback(async () => {
     try {
       setError(null);
-      const [detail, page] = await Promise.all([api.album(id), api.albumAssets(id)]);
+      const [detail, page] = await Promise.all([
+        api.album(id),
+        // Locked: only its name, until the password is given.
+        api.albumAssets(id).catch((err: unknown) => {
+          if (err instanceof ApiError && err.status === 423) return { items: [] };
+          throw err;
+        }),
+      ]);
       setAlbum(detail);
       setAssets(page.items);
       void mirrorDetails(detail)
@@ -80,11 +104,11 @@ export default function AlbumScreen() {
   useEffect(() => {
     void load().finally(() => setLoading(false));
     void isAutoSaving(id).then(setAutoSave);
-  }, [load, id]);
+  }, [load, id, unlocked]);
 
   const invited = useRef(false);
   useEffect(() => {
-    if (invite && album?.canEdit && !invited.current) {
+    if (invite && album?.canEdit && !album.locked && !invited.current) {
       invited.current = true;
       setSheet('people');
     }
@@ -289,6 +313,25 @@ export default function AlbumScreen() {
           : []),
         ...(owned
           ? [
+              {
+                icon: 'lock-closed-outline' as const,
+                label: album.locked ? 'Change or remove the password' : 'Lock with a password',
+                onPress: () => setSheet('lock'),
+              },
+              // A locked album never shows its cover.
+              ...(album.locked
+                ? []
+                : [
+                    {
+                      icon: (album.coverHidden ? 'eye-outline' : 'eye-off-outline') as 'eye-outline',
+                      label: album.coverHidden ? 'Show the cover' : 'Hide the cover',
+                      onPress: () =>
+                        void api
+                          .hideAlbumCover(album.id, !album.coverHidden)
+                          .then(setAlbum)
+                          .catch((err: unknown) => showError('Could not change the cover', err)),
+                    },
+                  ]),
               { icon: 'create-outline' as const, label: 'Rename', onPress: () => setSheet('rename') },
               ...(album.mirror && mirror?.thisPhone
                 ? [
@@ -299,11 +342,16 @@ export default function AlbumScreen() {
                     },
                   ]
                 : []),
-              {
-                icon: 'link-outline' as const,
-                label: 'Share a public link',
-                onPress: () => void shareAlbumLink(album.id, album.name).catch((err) => showError('Could not share the album', err)),
-              },
+              ...(album.locked
+                ? []
+                : [
+                    {
+                      icon: 'link-outline' as const,
+                      label: 'Share a public link',
+                      onPress: () =>
+                        void shareAlbumLink(album.id, album.name).catch((err) => showError('Could not share the album', err)),
+                    },
+                  ]),
               { icon: 'trash-outline' as const, label: 'Delete album', onPress: confirmDelete, destructive: true },
             ]
           : []),
@@ -380,6 +428,32 @@ export default function AlbumScreen() {
       {shared && <GlassSegments options={VIEWS} value={view} onChange={setView} />}
     </AlbumHero>
   ) : null;
+
+  if (album && closed) {
+    return (
+      <View style={styles.root}>
+        <LockPrompt
+          scope={album.id}
+          title={album.name}
+          hint={owned ? 'This album is locked.' : `${album.ownerName} locked this album. Ask them for its password.`}
+          label="Album password"
+          open={(password) => api.unlockAlbum(album.id, password)}
+        >
+          {owned && (
+            <PressableScale style={styles.forgot} onPress={() => setSheet('forgot')}>
+              <Text style={styles.addText}>Forgot the password?</Text>
+            </PressableScale>
+          )}
+        </LockPrompt>
+        <View style={[styles.buttons, { top: insets.top + spacing.sm }]} pointerEvents="box-none">
+          <GlassButton icon="chevron-back" label="Back" onPress={() => router.back()} />
+        </View>
+        {sheet === 'forgot' && (
+          <AlbumLockSheet album={album} forgotten onChanged={() => void load()} onClose={() => setSheet(null)} />
+        )}
+      </View>
+    );
+  }
 
   const photosHeader = (
     <>
@@ -496,6 +570,10 @@ export default function AlbumScreen() {
         />
       )}
 
+      {sheet === 'lock' && album && (
+        <AlbumLockSheet album={album} onChanged={() => void load()} onClose={() => setSheet(null)} />
+      )}
+
       {sheet === 'rename' && album && (
         <PromptSheet
           title="Rename album"
@@ -554,6 +632,7 @@ const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
       borderRadius: radius.full,
       backgroundColor: p.chip,
     },
+    forgot: { padding: spacing.sm },
     addText: { color: p.textPrimary, fontWeight: '600', fontSize: fontSize.sm },
     empty: { alignItems: 'center', padding: spacing.xxl, gap: spacing.sm },
     emptyTitle: { fontSize: fontSize.lg, fontWeight: '600', color: p.textPrimary },

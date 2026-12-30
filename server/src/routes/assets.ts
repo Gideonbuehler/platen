@@ -48,6 +48,7 @@ import {
   finishPartial,
   receivedBytes,
 } from '../services/partial-uploads.js';
+import { lockedError, mayTouch, unlocksOf, type Unlocks } from '../services/locks.js';
 import { enqueue } from '../jobs/queue.js';
 import { config } from '../config.js';
 
@@ -107,7 +108,7 @@ type Filters = z.infer<typeof filterSchema>;
 /** Builds the shared WHERE clause for every timeline-ish query. */
 function buildWhere(userId: string, f: Filters) {
   // A Live Photo's video is part of its still, never an item of its own.
-  const parts = [sql`a.owner_id = ${userId}`, sql`a.live_photo_id IS NULL`];
+  const parts = [sql`a.owner_id = ${userId}`, sql`a.live_photo_id IS NULL AND NOT a.is_locked`];
 
   parts.push(f.trashed ? sql`a.deleted_at IS NOT NULL` : sql`a.deleted_at IS NULL`);
 
@@ -130,17 +131,27 @@ function buildWhere(userId: string, f: Filters) {
  * Shared albums grant read access to assets the viewer does not own: to
  * everyone it is shared with, and to its owner, who sees what others added.
  */
-async function assertCanSee(assetId: string, ownerId: string, userId: string): Promise<void> {
-  if (ownerId === userId) return;
+async function assertCanSee(
+  asset: { id: string; owner_id: string; in_secure: boolean; is_locked: boolean },
+  userId: string,
+  unlocks: Unlocks,
+): Promise<void> {
+  const isOwner = asset.owner_id === userId;
+  if (isOwner && (!asset.is_locked || unlocks.secure)) return;
+  if (asset.in_secure) throw isOwner ? lockedError('That photo is locked.') : forbidden('You do not have access to that photo.');
   const shared = await sql`
     SELECT 1 FROM album_assets aa
     JOIN albums al ON al.id = aa.album_id
-    WHERE aa.asset_id = ${assetId}
+    WHERE aa.asset_id = ${asset.id}
+      AND (al.id = ANY(${unlocks.albumIds}::uuid[])
+           ${asset.is_locked ? sql`` : sql`OR al.password_hash IS NULL`})
       AND (al.owner_id = ${userId}
            OR EXISTS (SELECT 1 FROM album_users au WHERE au.album_id = al.id AND au.user_id = ${userId}))
     LIMIT 1
   `;
-  if (shared.length === 0) throw forbidden('You do not have access to that photo.');
+  if (shared.length === 0) {
+    throw isOwner ? lockedError('That photo is locked.') : forbidden('You do not have access to that photo.');
+  }
 }
 
 interface MediaRow {
@@ -151,7 +162,13 @@ interface MediaRow {
   original_filename: string;
   library_root: string | null;
   taken_at: Date;
+  in_secure: boolean;
+  is_locked: boolean;
 }
+
+/** What takes a password to see is not left lying in a browser's cache. */
+const cacheFor = (row: MediaRow, unlocks: Unlocks): string =>
+  row.is_locked || unlocks.albumIds.length > 0 ? 'private, no-store' : IMMUTABLE_PRIVATE;
 
 const originalOf = (row: MediaRow): string =>
   row.library_root
@@ -161,7 +178,8 @@ const originalOf = (row: MediaRow): string =>
 /** The video of a Live Photo, by its still's id. */
 async function loadLiveVideo(stillId: string): Promise<MediaRow | null> {
   const [video] = await sql<MediaRow[]>`
-    SELECT a.id, a.owner_id, a.storage_path, a.mime_type, a.original_filename, a.taken_at, l.path AS library_root
+    SELECT a.id, a.owner_id, a.storage_path, a.mime_type, a.original_filename, a.taken_at,
+           a.in_secure, a.is_locked, l.path AS library_root
     FROM assets a LEFT JOIN external_libraries l ON l.id = a.library_id
     WHERE a.live_photo_id = ${stillId}
   `;
@@ -176,22 +194,23 @@ async function loadLiveVideo(stillId: string): Promise<MediaRow | null> {
  * lookup by primary key of these few columns is a fraction of that work, on
  * the requests there are most of.
  */
-async function loadMediaAsset(assetId: string, userId: string): Promise<MediaRow> {
+async function loadMediaAsset(assetId: string, userId: string, unlocks: Unlocks): Promise<MediaRow> {
   const rows = await sql<MediaRow[]>`
-    SELECT a.id, a.owner_id, a.storage_path, a.mime_type, a.original_filename, a.taken_at, l.path AS library_root
+    SELECT a.id, a.owner_id, a.storage_path, a.mime_type, a.original_filename, a.taken_at,
+           a.in_secure, a.is_locked, l.path AS library_root
     FROM assets a
     LEFT JOIN external_libraries l ON l.id = a.library_id
     WHERE a.id = ${assetId}
   `;
   const row = rows[0];
   if (!row) throw notFound('That photo no longer exists.');
-  await assertCanSee(assetId, row.owner_id, userId);
+  await assertCanSee(row, userId, unlocks);
   return row;
 }
 
-async function loadOwnedAsset(assetId: string, userId: string): Promise<AssetRow> {
-  const rows = await sql<AssetRow[]>`
-    SELECT ${sql.unsafe(assetColumnsWithExif())}, l.path AS library_root
+async function loadOwnedAsset(assetId: string, userId: string, unlocks: Unlocks): Promise<AssetRow> {
+  const rows = await sql<(AssetRow & { in_secure: boolean; is_locked: boolean })[]>`
+    SELECT ${sql.unsafe(assetColumnsWithExif())}, a.in_secure, a.is_locked, l.path AS library_root
     FROM assets a
     LEFT JOIN asset_exif e ON e.asset_id = a.id
     LEFT JOIN external_libraries l ON l.id = a.library_id
@@ -199,7 +218,7 @@ async function loadOwnedAsset(assetId: string, userId: string): Promise<AssetRow
   `;
   const row = rows[0];
   if (!row) throw notFound('That photo no longer exists.');
-  await assertCanSee(assetId, row.owner_id, userId);
+  await assertCanSee(row, userId, unlocks);
   return row;
 }
 
@@ -237,6 +256,7 @@ async function lookalikeGroups(
     WHERE a.owner_id = ${userId}
       AND a.deleted_at IS NULL AND b.deleted_at IS NULL
       AND a.is_archived = false AND b.is_archived = false
+      AND NOT a.is_locked AND NOT b.is_locked
       AND a.type = 'image' AND b.type = 'image'
       AND (ea.embedding <=> eb.embedding) < ${LOOKALIKE_DISTANCE}
       ${
@@ -351,8 +371,8 @@ async function storeUpload(userId: string, staged: StagedUpload, file: IncomingF
     // edited file no longer carries.
     const editedFrom = file.editedFrom && UUID.test(file.editedFrom) ? file.editedFrom : null;
     const [original] = editedFrom
-      ? await sql<{ taken_at: Date; taken_at_offset: string | null }[]>`
-          SELECT taken_at, taken_at_offset FROM assets WHERE id = ${editedFrom} AND owner_id = ${userId}
+      ? await sql<{ taken_at: Date; taken_at_offset: string | null; in_secure: boolean; is_locked: boolean }[]>`
+          SELECT taken_at, taken_at_offset, in_secure, is_locked FROM assets WHERE id = ${editedFrom} AND owner_id = ${userId}
         `
       : [];
 
@@ -382,11 +402,11 @@ async function storeUpload(userId: string, staged: StagedUpload, file: IncomingF
       inserted = await sql<AssetRow[]>`
         INSERT INTO assets (
           id, owner_id, checksum, type, original_filename, storage_path,
-          mime_type, file_size, taken_at, taken_at_offset, device_id, device_asset_id
+          mime_type, file_size, taken_at, taken_at_offset, device_id, device_asset_id, in_secure
         ) VALUES (
           ${assetId}, ${userId}, ${checksumBuffer}, ${type}, ${filename}, ${storagePath},
           ${mime}, ${staged.size}, ${takenAt}, ${original?.taken_at_offset ?? null},
-          ${file.deviceId ?? null}, ${file.deviceAssetId ?? null}
+          ${file.deviceId ?? null}, ${file.deviceAssetId ?? null}, ${original?.in_secure ?? false}
         )
         ON CONFLICT (owner_id, checksum) DO NOTHING
         RETURNING ${sql.unsafe(assetColumns())}
@@ -402,6 +422,16 @@ async function storeUpload(userId: string, staged: StagedUpload, file: IncomingF
       const winner = await existingCopy();
       if (!winner) throw badRequest('Could not record the upload. Please try again.');
       return { asset: toAssetDto(winner), duplicate: true };
+    }
+
+    // An edited copy of a locked photo is as private as the photo.
+    if (original?.is_locked) {
+      await sql`
+        INSERT INTO album_assets (album_id, asset_id, added_by)
+        SELECT aa.album_id, ${assetId}, ${userId} FROM album_assets aa JOIN albums al ON al.id = aa.album_id
+        WHERE aa.asset_id = ${editedFrom} AND al.owner_id = ${userId} AND al.password_hash IS NOT NULL
+        ON CONFLICT DO NOTHING
+      `;
     }
 
     // Before the metadata job runs, which keeps these where the file has none.
@@ -585,8 +615,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { userId } = auth(request);
     const { deviceId } = z.object({ deviceId: z.string().min(1).max(200) }).parse(request.params);
 
-    const rows = await sql<{ id: string; device_asset_id: string; file_size: string }[]>`
-      SELECT id, device_asset_id, file_size::text AS file_size FROM assets
+    const rows = await sql<{ id: string; device_asset_id: string; file_size: string; is_locked: boolean }[]>`
+      SELECT id, device_asset_id, file_size::text AS file_size, is_locked FROM assets
       WHERE owner_id = ${userId}
         AND device_id = ${deviceId}
         AND device_asset_id IS NOT NULL
@@ -601,6 +631,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         deviceAssetId: row.device_asset_id,
         assetId: row.id,
         fileSize: Number(row.file_size),
+        // The phone must not show its own copy as if nothing were locked.
+        ...(row.is_locked ? { locked: true } : {}),
       })),
     } satisfies DeviceAssetsResponse;
   });
@@ -645,7 +677,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       FROM assets a
       JOIN asset_exif e ON e.asset_id = a.id
       WHERE a.owner_id = ${userId}
-        AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+        AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked
         AND a.is_archived = false
         AND e.latitude IS NOT NULL
         AND e.longitude IS NOT NULL
@@ -710,11 +742,11 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     >`
       SELECT id, fingerprint, width, height, type, duration_ms
       FROM assets
-      WHERE owner_id = ${userId} AND deleted_at IS NULL AND live_photo_id IS NULL AND is_archived = false AND fingerprint IS NOT NULL
+      WHERE owner_id = ${userId} AND deleted_at IS NULL AND live_photo_id IS NULL AND NOT is_locked AND is_archived = false AND fingerprint IS NOT NULL
     `;
     const [waiting] = await sql<{ count: number }[]>`
       SELECT COUNT(*)::int AS count FROM assets
-      WHERE owner_id = ${userId} AND deleted_at IS NULL AND live_photo_id IS NULL AND is_archived = false
+      WHERE owner_id = ${userId} AND deleted_at IS NULL AND live_photo_id IS NULL AND NOT is_locked AND is_archived = false
         AND fingerprint IS NULL AND thumb_status <> 'failed'
     `;
     const pending = waiting?.count ?? 0;
@@ -774,7 +806,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
 
     const ids = [...new Set(groups.flatMap((group) => [group.keep, ...group.remove]))];
     const [owned] = await sql<{ count: number }[]>`
-      SELECT COUNT(*)::int AS count FROM assets WHERE owner_id = ${userId} AND id = ANY(${ids}::uuid[])
+      SELECT COUNT(*)::int AS count FROM assets
+      WHERE owner_id = ${userId} AND id = ANY(${ids}::uuid[]) AND NOT is_locked
     `;
     if ((owned?.count ?? 0) !== ids.length) throw notFound('Photo not found');
     if (groups.some((group) => group.remove.includes(group.keep))) throw badRequest('A photo cannot be kept and removed');
@@ -808,7 +841,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       SELECT ${sql.unsafe(assetColumnsWithExif())}
       FROM assets a
       LEFT JOIN asset_exif e ON e.asset_id = a.id
-      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.id = ANY(${ids}::uuid[])
+      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND NOT a.is_locked AND a.id = ANY(${ids}::uuid[])
       ORDER BY a.taken_at DESC, a.id DESC
     `;
     return rows.map(toAssetDto);
@@ -841,7 +874,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       SELECT EXTRACT(YEAR FROM ${localTaken})::int AS year, COUNT(*)::int AS count
       FROM assets a
       WHERE a.owner_id = ${userId}
-        AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+        AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked
         AND a.is_archived = false
         AND EXTRACT(MONTH FROM ${localTaken}) = ${month}
         AND EXTRACT(DAY FROM ${localTaken}) = ${day}
@@ -857,7 +890,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         SELECT ${sql.unsafe(assetColumns())}
         FROM assets a
         WHERE a.owner_id = ${userId}
-          AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+          AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked
           AND a.is_archived = false
           AND EXTRACT(YEAR FROM ${localTaken}) = ${year}
           AND EXTRACT(MONTH FROM ${localTaken}) = ${month}
@@ -920,7 +953,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
   app.get('/:id', async (request) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    return toAssetDto(await loadOwnedAsset(id, userId));
+    return toAssetDto(await loadOwnedAsset(id, userId, await unlocksOf(request)));
   });
 
   /**
@@ -936,12 +969,13 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     row: { id: string; owner_id: string },
     file: 'thumb.webp' | 'preview.webp' | 'storyboard.webp',
     key: string,
+    cacheControl: string,
   ): Promise<FastifyReply> => {
     const cached = await getCached(key);
     if (cached) {
       reply.header('Content-Type', 'image/webp');
       reply.header('Content-Length', cached.byteLength);
-      reply.header('Cache-Control', IMMUTABLE_PRIVATE);
+      reply.header('Cache-Control', cacheControl);
       reply.header('X-Cache', 'HIT');
       return reply.send(cached);
     }
@@ -957,34 +991,37 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
 
       reply.header('Content-Type', 'image/webp');
       reply.header('Content-Length', bytes.byteLength);
-      reply.header('Cache-Control', IMMUTABLE_PRIVATE);
+      reply.header('Cache-Control', cacheControl);
       reply.header('X-Cache', 'MISS');
       return reply.send(bytes);
     } catch {
-      return sendFile(reply, path, 'image/webp', { cacheControl: IMMUTABLE_PRIVATE });
+      return sendFile(reply, path, 'image/webp', { cacheControl });
     }
   };
 
   app.get('/:id/thumbnail', MEDIA_ROUTE, async (request, reply) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const row = await loadMediaAsset(id, userId);
-    return sendDerivative(reply, row, 'thumb.webp', thumbKey(row.id));
+    const unlocks = await unlocksOf(request);
+    const row = await loadMediaAsset(id, userId, unlocks);
+    return sendDerivative(reply, row, 'thumb.webp', thumbKey(row.id), cacheFor(row, unlocks));
   });
 
   app.get('/:id/preview', MEDIA_ROUTE, async (request, reply) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const row = await loadMediaAsset(id, userId);
-    return sendDerivative(reply, row, 'preview.webp', previewKey(row.id));
+    const unlocks = await unlocksOf(request);
+    const row = await loadMediaAsset(id, userId, unlocks);
+    return sendDerivative(reply, row, 'preview.webp', previewKey(row.id), cacheFor(row, unlocks));
   });
 
   /** A video's scrubbing previews, tiled; how they are laid out is the asset's `storyboard`. */
   app.get('/:id/storyboard', MEDIA_ROUTE, async (request, reply) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const row = await loadMediaAsset(id, userId);
-    return sendDerivative(reply, row, 'storyboard.webp', storyboardKey(row.id));
+    const unlocks = await unlocksOf(request);
+    const row = await loadMediaAsset(id, userId, unlocks);
+    return sendDerivative(reply, row, 'storyboard.webp', storyboardKey(row.id), cacheFor(row, unlocks));
   });
 
   /**
@@ -998,7 +1035,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const query = z.object({ download: queryBoolean.optional() }).parse(request.query);
-    const row = await loadMediaAsset(id, userId);
+    const unlocks = await unlocksOf(request);
+    const row = await loadMediaAsset(id, userId, unlocks);
 
     if (query.download) {
       const video = await loadLiveVideo(id);
@@ -1006,7 +1044,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         return sendFile(reply, originalOf(video), video.mime_type, {
           rangeHeader: request.headers.range,
           downloadName: video.original_filename,
-          cacheControl: IMMUTABLE_PRIVATE,
+          cacheControl: cacheFor(row, unlocks),
         });
       }
     }
@@ -1014,7 +1052,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     return sendFile(reply, join(thumbsPath(thumbDir(row.owner_id, row.id)), 'motion.mp4'), 'video/mp4', {
       rangeHeader: request.headers.range,
       downloadName: query.download ? `${row.original_filename.replace(/\.[^.]+$/, '')}.mp4` : undefined,
-      cacheControl: IMMUTABLE_PRIVATE,
+      cacheControl: cacheFor(row, unlocks),
     });
   });
 
@@ -1028,7 +1066,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         live: queryBoolean.optional(),
       })
       .parse(request.query);
-    const row = await loadMediaAsset(id, userId);
+    const unlocks = await unlocksOf(request);
+    const row = await loadMediaAsset(id, userId, unlocks);
     const absolute = originalOf(row);
 
     const video = query.download && query.live ? await loadLiveVideo(id) : null;
@@ -1052,7 +1091,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     return sendFile(reply, absolute, row.mime_type, {
       rangeHeader: request.headers.range,
       downloadName: query.download ? row.original_filename : undefined,
-      cacheControl: IMMUTABLE_PRIVATE,
+      cacheControl: cacheFor(row, unlocks),
     });
   });
 
@@ -1072,7 +1111,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         is_favorite = COALESCE(${body.isFavorite ?? null}, a.is_favorite),
         is_archived = COALESCE(${body.isArchived ?? null}, a.is_archived),
         taken_at    = COALESCE(${body.takenAt ? new Date(body.takenAt) : null}, a.taken_at)
-      WHERE a.id = ${id} AND a.owner_id = ${userId}
+      WHERE a.id = ${id} AND a.owner_id = ${userId} AND ${mayTouch(await unlocksOf(request))}
       RETURNING ${sql.unsafe(assetColumns())}
     `;
     const row = rows[0];
@@ -1086,13 +1125,14 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { ids, permanent } = z
       .object({ ids: z.array(z.string().uuid()).min(1).max(1000), permanent: z.boolean().default(false) })
       .parse(request.body);
+    const allowed = mayTouch(await unlocksOf(request));
 
     if (permanent) {
       const rows = await sql<
         { id: string; owner_id: string; storage_path: string; library_id: string | null }[]
       >`
-        SELECT id, owner_id, storage_path, library_id FROM assets
-        WHERE (id = ANY(${ids}::uuid[]) OR live_photo_id = ANY(${ids}::uuid[])) AND owner_id = ${userId}
+        SELECT a.id, a.owner_id, a.storage_path, a.library_id FROM assets a
+        WHERE (a.id = ANY(${ids}::uuid[]) OR a.live_photo_id = ANY(${ids}::uuid[])) AND a.owner_id = ${userId} AND ${allowed}
       `;
       const { deleteAssetFiles } = await import('../lib/storage.js');
       for (const row of rows) {
@@ -1103,8 +1143,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       await sql`DELETE FROM assets WHERE id = ANY(${rows.map((row) => row.id)}::uuid[]) AND owner_id = ${userId}`;
     } else {
       await sql`
-        UPDATE assets SET deleted_at = now()
-        WHERE id = ANY(${ids}::uuid[]) AND owner_id = ${userId} AND deleted_at IS NULL
+        UPDATE assets a SET deleted_at = now()
+        WHERE a.id = ANY(${ids}::uuid[]) AND a.owner_id = ${userId} AND a.deleted_at IS NULL AND ${allowed}
       `;
     }
     return reply.code(204).send();
@@ -1114,8 +1154,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { userId } = auth(request);
     const { ids } = z.object({ ids: z.array(z.string().uuid()).min(1).max(1000) }).parse(request.body);
     await sql`
-      UPDATE assets SET deleted_at = NULL
-      WHERE id = ANY(${ids}::uuid[]) AND owner_id = ${userId}
+      UPDATE assets a SET deleted_at = NULL
+      WHERE a.id = ANY(${ids}::uuid[]) AND a.owner_id = ${userId} AND ${mayTouch(await unlocksOf(request))}
     `;
     return reply.code(204).send();
   });
@@ -1124,7 +1164,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
   app.post('/:id/regenerate', async (request, reply) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    await loadOwnedAsset(id, userId);
+    await loadOwnedAsset(id, userId, await unlocksOf(request));
     await sql`UPDATE assets SET thumb_status = 'pending' WHERE id = ${id}`;
     await sql`
       DELETE FROM jobs

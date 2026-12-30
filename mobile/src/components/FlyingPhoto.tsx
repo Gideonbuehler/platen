@@ -10,6 +10,7 @@ import Reanimated, {
   type WithTimingConfig,
 } from 'react-native-reanimated';
 import { coverScale, fitRect, frameOnto, layerScale, type Rect } from '../lib/flightMath';
+import { imageCache } from '../lib/unlocks';
 
 /** One move of a photo between its tile and the full screen. */
 export interface Flight {
@@ -229,7 +230,7 @@ export const FlyingPhoto = memo(function FlyingPhoto({ flights, values }: { flig
             onLoad={loaded}
             style={StyleSheet.absoluteFill}
             contentFit="cover"
-            cachePolicy="memory-disk"
+            cachePolicy={imageCache()}
             transition={0}
           />
         </Reanimated.View>
@@ -242,7 +243,7 @@ export const FlyingPhoto = memo(function FlyingPhoto({ flights, values }: { flig
               source={placeholder}
               style={StyleSheet.absoluteFill}
               contentFit="contain"
-              cachePolicy="memory-disk"
+              cachePolicy={imageCache()}
               transition={0}
             />
           )}
@@ -252,7 +253,7 @@ export const FlyingPhoto = memo(function FlyingPhoto({ flights, values }: { flig
             onLoad={loaded}
             style={StyleSheet.absoluteFill}
             contentFit="contain"
-            cachePolicy="memory-disk"
+            cachePolicy={imageCache()}
             transition={0}
           />
         </Reanimated.View>

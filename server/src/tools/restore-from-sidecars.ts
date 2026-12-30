@@ -146,12 +146,13 @@ async function apply(found: Found[]): Promise<void> {
           INSERT INTO assets (
             id, owner_id, checksum, type, original_filename, storage_path,
             mime_type, file_size, width, height, duration_ms, orientation,
-            taken_at, taken_at_offset, is_favorite, is_archived
+            taken_at, taken_at_offset, is_favorite, is_archived, in_secure
           ) VALUES (
             ${s.assetId}, ${ownerId}, ${Buffer.from(s.checksum, 'hex')}, ${s.type},
             ${s.originalFilename}, ${item.storagePath}, ${s.mimeType}, ${s.fileSize},
             ${s.width}, ${s.height}, ${s.durationMs}, ${s.orientation},
-            ${new Date(s.takenAt)}, ${s.takenAtOffset}, ${s.isFavorite}, ${s.isArchived}
+            ${new Date(s.takenAt)}, ${s.takenAtOffset}, ${s.isFavorite}, ${s.isArchived},
+            ${s.isLocked === true}
           )
           -- A second copy of the same bytes under the same owner is the
           -- de-duplication rule doing its job, not an error to abort on.

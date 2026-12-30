@@ -1,4 +1,5 @@
 import type { ImageSource } from 'expo-image';
+import { unlockHeaders, unlockQuery } from './unlocks';
 
 /**
  * Image sources for the server's media routes.
@@ -27,7 +28,7 @@ export function mediaSource(
   const query = version ? `?v=${encodeURIComponent(version)}` : '';
   return {
     uri: `${auth.base}/api${path}${query}`,
-    headers: { Authorization: `Bearer ${auth.token}` },
+    headers: { Authorization: `Bearer ${auth.token}`, ...unlockHeaders() },
     cacheKey: `${auth.base}/api${path}${query}`,
   };
 }
@@ -38,5 +39,5 @@ export function mediaSource(
  */
 export function mediaQueryUrl(auth: MediaAuth | null, path: string): string | null {
   if (!auth) return null;
-  return `${auth.base}/api${path}?token=${encodeURIComponent(auth.token)}`;
+  return `${auth.base}/api${path}?token=${encodeURIComponent(auth.token)}${unlockQuery()}`;
 }

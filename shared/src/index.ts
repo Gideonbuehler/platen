@@ -232,7 +232,8 @@ export interface UploadCheckResponse {
 /** What one phone has backed up: its own ids for the files, and what they became. */
 export interface DeviceAssetsResponse {
   deviceAssetIds: string[];
-  assets: { deviceAssetId: string; assetId: string; fileSize: number }[];
+  /** `locked`: in the secure folder or a locked album, so not to be shown among the phone's own photos either. */
+  assets: { deviceAssetId: string; assetId: string; fileSize: number; locked?: true }[];
 }
 
 export interface UploadResult {
@@ -245,6 +246,17 @@ export interface UploadResult {
 // Albums & sharing
 // ---------------------------------------------------------------------------
 
+/**
+ * What entering a password gives: sent along in `X-Platen-Unlock` (several with
+ * commas between), or as `unlock` in media URLs. Keep it in memory only, and
+ * forget it when the person leaves.
+ */
+export interface UnlockResponse {
+  token: string;
+  /** Seconds. */
+  expiresIn: number;
+}
+
 export interface Album {
   id: string;
   ownerId: string;
@@ -253,6 +265,13 @@ export interface Album {
   coverAssetId: string | null;
   /** The cover photo's ThumbHash (see Asset.thumbhash), for a blurred cover while it loads. */
   coverThumbhash: string | null;
+  /** Its cover is not shown (the owner's choice). The cover of a locked album never is. */
+  coverHidden: boolean;
+  /**
+   * It has a password (see UnlockResponse). Without that its photos cannot be
+   * listed, and `assetCount` is 0.
+   */
+  locked: boolean;
   assetCount: number;
   /** Users this album has been shared with in-app (not public links). */
   sharedWith: AlbumMember[];

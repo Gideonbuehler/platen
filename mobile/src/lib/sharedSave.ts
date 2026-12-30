@@ -6,6 +6,7 @@ import { api, getAccessToken, getServerUrl } from './api';
 import { rememberSavedCopies } from './backup';
 import { phoneFolderName, toSave } from './sharedSavePlan';
 import type { Asset } from '../types';
+import { unlockHeaders } from './unlocks';
 
 /**
  * Photos from shared albums, saved to this phone's gallery: by hand, one or
@@ -63,7 +64,7 @@ export async function saveToPhone(
     const download = `${FileSystem.cacheDirectory}shared-${asset.id}-${safeName}`;
     try {
       const result = await FileSystem.downloadAsync(`${base}/api/assets/${asset.id}/original`, download, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${token}`, ...unlockHeaders() },
       });
       if (result.status !== 200) throw new Error(`The server answered ${result.status}`);
       const created = await MediaLibrary.createAssetAsync(result.uri);

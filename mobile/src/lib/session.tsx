@@ -19,6 +19,7 @@ import { checkSharedActivity, forgetNotifications, setUpNotifications } from './
 import { runAutoSave } from './sharedSave';
 import { isPluggedIn } from './nativeMedia';
 import { dark, light, type Palette } from './theme';
+import { relockAll } from './unlocks';
 import { stopWarmingThumbnails } from './thumbnailCache';
 import { clearWidgets, refreshWidgets } from '../widgets/update';
 import type { User } from '../types';
@@ -175,6 +176,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     stopWarmingThumbnails();
+    relockAll();
     await forgetNotifications();
     await api.logout();
     await clearWidgets();

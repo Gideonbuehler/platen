@@ -4,6 +4,7 @@ import * as Sharing from 'expo-sharing';
 import type { Asset } from '../types';
 import type { MediaAuth } from './mediaSource';
 import { canShareMany, shareUris } from './nativeMedia';
+import { unlockHeaders } from './unlocks';
 
 /**
  * Hands a photo or video to another app (Messages, WhatsApp, email…) through
@@ -39,7 +40,7 @@ export async function downloadOriginal(asset: Asset, auth: MediaAuth): Promise<s
   await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
   const target = `${dir}${safeName(asset.originalFilename)}`;
   const result = await FileSystem.downloadAsync(`${auth.base}/api/assets/${asset.id}/original`, target, {
-    headers: { Authorization: `Bearer ${auth.token}` },
+    headers: { Authorization: `Bearer ${auth.token}`, ...unlockHeaders() },
   });
   if (result.status !== 200) throw new Error(`The server returned ${result.status}.`);
   return result.uri;

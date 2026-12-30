@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { IconAlbums, IconPlus, IconSpinner, IconUsers } from '../components/Icons';
+import { IconAlbums, IconLock, IconPlus, IconSpinner, IconUsers } from '../components/Icons';
 import type { Album } from '@platen/shared';
 import { useAuth } from '../hooks/useAuth';
 import { api, assetThumbnailUrl } from '../lib/api';
@@ -135,7 +135,7 @@ function AlbumCard({ album, mine }: { album: Album; mine: boolean }) {
           />
         ) : (
           <div className="album-cover-empty">
-            <IconAlbums size={26} />
+            {album.locked ? <IconLock size={26} /> : <IconAlbums size={26} />}
           </div>
         )}
       </div>
@@ -143,7 +143,7 @@ function AlbumCard({ album, mine }: { album: Album; mine: boolean }) {
       <div className="album-meta">
         <h3>{album.name}</h3>
         <p>
-          {album.assetCount} {album.assetCount === 1 ? 'item' : 'items'}
+          {album.locked ? 'Locked' : `${album.assetCount} ${album.assetCount === 1 ? 'item' : 'items'}`}
           {mine && album.sharedWith.length > 0 && (
             <span className="album-shared">
               <IconUsers size={13} />

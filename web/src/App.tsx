@@ -14,6 +14,7 @@ const pages = {
   AlbumDetailPage: () => import('./pages/AlbumDetail').then((page) => ({ default: page.AlbumDetailPage })),
   AlbumsPage: () => import('./pages/Albums').then((page) => ({ default: page.AlbumsPage })),
   PeoplePage: () => import('./pages/People').then((page) => ({ default: page.PeoplePage })),
+  SecurePage: () => import('./pages/Secure').then((page) => ({ default: page.SecurePage })),
   PlacesPage: () => import('./pages/Places').then((page) => ({ default: page.PlacesPage })),
   GroupDetailPage: () => import('./pages/GroupDetail').then((page) => ({ default: page.GroupDetailPage })),
   PersonDetailPage: () => import('./pages/PersonDetail').then((page) => ({ default: page.PersonDetailPage })),
@@ -26,6 +27,7 @@ const pages = {
 const AlbumDetailPage = lazy(pages.AlbumDetailPage);
 const AlbumsPage = lazy(pages.AlbumsPage);
 const PeoplePage = lazy(pages.PeoplePage);
+const SecurePage = lazy(pages.SecurePage);
 const PlacesPage = lazy(pages.PlacesPage);
 const GroupDetailPage = lazy(pages.GroupDetailPage);
 const PersonDetailPage = lazy(pages.PersonDetailPage);
@@ -87,6 +89,7 @@ export function App() {
                   <Route path="/albums/:id" element={<AlbumDetailPage />} />
                   <Route path="/people" element={<PeoplePage />} />
                   <Route path="/people/:id" element={<PersonDetailPage />} />
+                  <Route path="/secure" element={<SecurePage />} />
                   <Route path="/places" element={<PlacesPage />} />
                   <Route path="/groups/:id" element={<GroupDetailPage />} />
                   <Route path="/search" element={<SearchPage />} />

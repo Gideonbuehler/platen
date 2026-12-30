@@ -131,7 +131,7 @@ export default function AlbumsScreen() {
   const [news, setNews] = useState<Record<string, string>>({});
   useEffect(() => {
     let cancelled = false;
-    for (const album of shared.slice(0, NEWS_FOR)) {
+    for (const album of shared.filter((one) => !one.locked).slice(0, NEWS_FOR)) {
       api.albumActivity(album.id).then(
         ({ items }) => {
           if (cancelled || !items[0]) return;
@@ -174,10 +174,11 @@ export default function AlbumsScreen() {
       />
     ) : (
       <View style={styles.coverEmpty}>
-        <Ionicons name="albums-outline" size={24} color={palette.textTertiary} />
+        <Ionicons name={album.locked ? 'lock-closed-outline' : 'albums-outline'} size={24} color={palette.textTertiary} />
       </View>
     );
-  const countOf = (album: Album) => `${album.assetCount} ${album.assetCount === 1 ? 'photo' : 'photos'}`;
+  const countOf = (album: Album) =>
+    album.locked ? 'Locked' : `${album.assetCount} ${album.assetCount === 1 ? 'photo' : 'photos'}`;
 
   // Tiles rise in one after another the first time the list shows them, and
   // never again: not when scrolled back into view, nor after a reload.

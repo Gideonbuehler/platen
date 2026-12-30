@@ -93,7 +93,7 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
       const wanted = (
         await tx<{ id: string }[]>`
           SELECT id FROM assets
-          WHERE id = ANY(${body.assetIds}::uuid[]) AND owner_id = ${userId} AND deleted_at IS NULL
+          WHERE id = ANY(${body.assetIds}::uuid[]) AND owner_id = ${userId} AND deleted_at IS NULL AND NOT in_secure
         `
       ).map((row) => row.id);
 
@@ -182,6 +182,8 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
       const removed = await tx<{ asset_id: string }[]>`
         DELETE FROM album_assets
         WHERE album_id = ${album.id} AND via_mirror AND NOT (asset_id = ANY(${wanted}::uuid[]))
+          -- Out of a locked album they would show everywhere: only a person decides that.
+          AND NOT EXISTS (SELECT 1 FROM albums WHERE id = ${album.id} AND password_hash IS NOT NULL)
         RETURNING asset_id
       `;
       if (removed.length > 0) {
@@ -223,7 +225,7 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
 
     if (!outcome) return { album: null, created: false, adopted: false, added: 0, removed: 0 };
 
-    const row = await loadAccessibleAlbum(outcome.albumId, userId, 'read');
+    const row = await loadAccessibleAlbum(outcome.albumId, userId, 'read', 'evenLocked');
     const dto = toAlbumDto(row, userId);
 
     // Shared already: new photos from the phone album show in its feed, and
@@ -262,7 +264,8 @@ export async function albumMirrorRoutes(app: FastifyInstance): Promise<void> {
 
     const [album] = await sql<{ id: string; used: boolean }[]>`
       SELECT al.id,
-        EXISTS (SELECT 1 FROM album_users WHERE album_id = al.id)
+        al.password_hash IS NOT NULL
+        OR EXISTS (SELECT 1 FROM album_users WHERE album_id = al.id)
         OR EXISTS (SELECT 1 FROM album_invites WHERE album_id = al.id)
         OR EXISTS (SELECT 1 FROM share_links WHERE album_id = al.id)
         OR EXISTS (SELECT 1 FROM album_assets WHERE album_id = al.id AND NOT via_mirror)

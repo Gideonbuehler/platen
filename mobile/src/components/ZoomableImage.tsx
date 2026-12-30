@@ -12,6 +12,7 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { clampScale, clampTranslate, DOUBLE_TAP_SCALE, zoomAbout } from '../lib/zoomMath';
 import { fitRect } from '../lib/flightMath';
+import { imageCache } from '../lib/unlocks';
 import { useViewerSwipe, type DismissHandlers, type InfoHandlers } from './viewerSwipe';
 import { PhotoBlur } from './PhotoBlur';
 import { HOLD_MS, useHoldGesture } from './holdGesture';
@@ -262,7 +263,7 @@ export function ZoomableImage({
                 style={{ width, height }}
                 contentFit="contain"
                 transition={0}
-                cachePolicy="memory-disk"
+                cachePolicy={imageCache()}
                 recyclingKey={recyclingKey}
               />
             </Reanimated.View>

@@ -46,6 +46,8 @@ const KEYS = {
   ledger: 'platen.backup.ledger',
   /** Phone media id → the server asset it became, for the gallery. */
   links: 'platen.backup.links',
+  /** Phone media ids whose Platen copy is behind a password, for the gallery to leave out. */
+  locked: 'platen.backup.locked',
   deviceId: 'platen.backup.deviceId',
   lastRun: 'platen.backup.lastRun',
   stats: 'platen.backup.stats',
@@ -315,9 +317,33 @@ export async function backupNow(
  * What the gallery needs to know about the phone's photos: which ones a
  * backup has sent, and which server photo each became (where known).
  */
-export async function getGalleryLinks(): Promise<{ links: Record<string, string>; backedUp: Set<string> }> {
-  const [links, backedUp] = await Promise.all([readLinks(), readLedger()]);
-  return { links, backedUp };
+export async function getGalleryLinks(): Promise<GalleryLinks> {
+  const [links, backedUp, locked] = await Promise.all([readLinks(), readLedger(), readLocked()]);
+  return { links, backedUp, locked };
+}
+
+export interface GalleryLinks {
+  links: Record<string, string>;
+  backedUp: Set<string>;
+  /** In a locked album or the secure folder: not to be shown outside it. */
+  locked: Set<string>;
+}
+
+async function readLocked(): Promise<Set<string>> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.locked);
+    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** These Platen photos have just been locked: the phone's own copies go out of sight with them. */
+export async function noteLocked(assetIds: string[]): Promise<void> {
+  const [links, locked] = await Promise.all([readLinks(), readLocked()]);
+  const ids = new Set(assetIds);
+  for (const [phoneId, assetId] of Object.entries(links)) if (ids.has(assetId)) locked.add(phoneId);
+  await AsyncStorage.setItem(KEYS.locked, JSON.stringify([...locked]));
 }
 
 /**
@@ -333,7 +359,12 @@ export async function syncLedgerFromServer(): Promise<number> {
   const [ledger, links] = await Promise.all([readLedger(), readLinks()]);
   for (const id of deviceAssetIds) ledger.add(id);
   for (const { deviceAssetId, assetId } of assets) links[deviceAssetId] = assetId;
-  await Promise.all([writeLedger(ledger), writeLinks(links)]);
+  const locked = assets.filter((asset) => asset.locked).map((asset) => asset.deviceAssetId);
+  await Promise.all([
+    writeLedger(ledger),
+    writeLinks(links),
+    AsyncStorage.setItem(KEYS.locked, JSON.stringify(locked)),
+  ]);
   return deviceAssetIds.length;
 }
 

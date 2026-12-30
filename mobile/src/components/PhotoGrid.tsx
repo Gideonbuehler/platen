@@ -86,6 +86,7 @@ import { GridScrubber, HIDDEN_ABOVE, NO_LABEL, type ScrubLabel } from './GridScr
 import { useTabBarBottom } from './GlassTabBar';
 import { SelectionBar } from './SelectionBar';
 import { duration, easeOut } from '../lib/motion';
+import { imageCache } from '../lib/unlocks';
 
 const GAP = 2;
 /** Day headers have a fixed height too, so every row's position is known. */
@@ -141,6 +142,8 @@ export interface PhotoGridProps {
   selectable?: boolean;
   /** Showing an album the person can change: selecting offers taking photos out of it. */
   album?: { id: string; name: string; onRemoved: (ids: string[]) => void };
+  /** Showing the secure folder, or what was deleted from it. */
+  secure?: { trashed: boolean };
   /**
    * Draw photos from the phone's own files even when Platen has them, as when
    * the server cannot be reached. Otherwise a photo on both is drawn from
@@ -233,7 +236,7 @@ const Tile = memo(function Tile({
           style={StyleSheet.absoluteFill}
           contentFit="cover"
           transition={160}
-          cachePolicy="memory-disk"
+          cachePolicy={imageCache()}
           // Tiles on screen first, ahead of photos fetched in the background.
           priority="high"
           recyclingKey={asset.id}
@@ -378,6 +381,7 @@ export function PhotoGrid({
   scroll,
   selectable = true,
   album,
+  secure,
   preferPhoneFiles = false,
   expectedDays = null,
   stacks = null,
@@ -418,6 +422,7 @@ export function PhotoGrid({
             replace: new Map(current.replace),
           };
           change.removed?.forEach((id) => next.removed.add(id));
+          change.returned?.forEach((id) => next.removed.delete(id));
           change.leftPhone?.forEach((id) => next.leftPhone.add(id));
           change.favourite?.ids.forEach((id) => next.favourite.set(id, change.favourite!.value));
           Object.entries(change.replace ?? {}).forEach(([id, asset]) => next.replace.set(id, asset));
@@ -688,7 +693,7 @@ export function PhotoGrid({
       if (!asset || asset.type !== 'image' || fromPhoneFor(asset)) return;
       const full = mediaSource(auth, `/assets/${asset.id}/preview`, asset.updatedAt);
       if (!full?.uri) return;
-      const done = Image.prefetch(full.uri, { headers: full.headers, cachePolicy: 'memory-disk' }).catch(() => false);
+      const done = Image.prefetch(full.uri, { headers: full.headers, cachePolicy: imageCache() }).catch(() => false);
       warming.current.set(id, done);
       // Kept only while it can still matter; a later tap fetches again from the disk cache.
       void done.finally(() => setTimeout(() => warming.current.delete(id), 30_000));
@@ -1131,7 +1136,7 @@ export function PhotoGrid({
         }
       }
       if (scrubFetched.current.size > 5000) scrubFetched.current.clear();
-      if (urls.length > 0) void Image.prefetch(urls, { headers, cachePolicy: 'memory-disk' }).catch(() => {});
+      if (urls.length > 0) void Image.prefetch(urls, { headers, cachePolicy: imageCache() }).catch(() => {});
     },
     [rows, layout, listHeaderHeight, tileSize, viewportHeight, fromPhoneFor, auth, derivative],
   );
@@ -1287,6 +1292,7 @@ export function PhotoGrid({
       {selecting && !picking && (
         <SelectionBar
           album={album}
+          secure={secure}
           selected={selectedAssets}
           bottom={bottomSpace > 0 ? tabBarBottom : insets.bottom + spacing.md}
           onClose={clearSelection}

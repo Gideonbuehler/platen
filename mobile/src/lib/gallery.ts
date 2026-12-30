@@ -72,9 +72,11 @@ export interface GalleryInput {
   links: Record<string, string>;
   /** Phone media ids a backup run has already sent. */
   backedUp: ReadonlySet<string>;
+  /** Phone media ids whose Platen copy is behind a password: left out. */
+  locked?: ReadonlySet<string>;
 }
 
-export function mergeGallery({ server, serverComplete, online, local, links, backedUp }: GalleryInput): Asset[] {
+export function mergeGallery({ server, serverComplete, online, local, links, backedUp, locked }: GalleryInput): Asset[] {
   const localById = new Map(local.map((item) => [item.id, item]));
   const localForServer = new Map<string, LocalItem>();
   for (const [localId, assetId] of Object.entries(links)) {
@@ -98,7 +100,7 @@ export function mergeGallery({ server, serverComplete, online, local, links, bac
 
   const localItems: Asset[] = [];
   for (const item of local) {
-    if (shownViaServer.has(item.id)) continue;
+    if (shownViaServer.has(item.id) || locked?.has(item.id)) continue;
     const linked = item.id in links;
     const sent = backedUp.has(item.id) || linked;
     // Online, the server's copy stands for anything backed up. Where that copy

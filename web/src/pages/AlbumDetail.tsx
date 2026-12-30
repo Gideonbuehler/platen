@@ -7,17 +7,21 @@ import type { Asset } from '@platen/shared';
 import {
   IconAlbums,
   IconChevronLeft,
+  IconLock,
   IconPlus,
   IconShare,
   IconSpinner,
   IconTrash,
 } from '../components/Icons';
+import { AlbumLockPanel } from '../components/AlbumLockPanel';
+import { LockScreen } from '../components/LockScreen';
 import { Lightbox } from '../components/Lightbox';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { SelectionBar } from '../components/SelectionBar';
 import { useAuth } from '../hooks/useAuth';
 import { useUploads, useUploadTarget } from '../hooks/useUploads';
 import { api, assetPreviewUrl } from '../lib/api';
+import { moveToSecureQuestion, useUnlocked } from '../lib/unlocks';
 import { inviteMessage, isShared, smsHref } from '../lib/invite';
 import './Albums.css';
 
@@ -38,19 +42,23 @@ export function AlbumDetailPage() {
   const [shareError, setShareError] = useState<string | null>(null);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
 
+  const [lockPanelOpen, setLockPanelOpen] = useState(false);
+  const unlocked = useUnlocked(id!);
+
   const { data: album, isLoading } = useQuery({
-    queryKey: ['album', id],
+    queryKey: ['album', id, unlocked],
     queryFn: () => api.album(id!),
     enabled: Boolean(id),
   });
 
   const { pickFiles } = useUploads();
   useUploadTarget(album?.canEdit ? album : null);
+  const isOpen = album !== undefined && (!album.locked || unlocked);
 
   const { data: page } = useQuery({
     queryKey: ['album-assets', id],
     queryFn: () => api.albumAssets(id!),
-    enabled: Boolean(id),
+    enabled: isOpen,
   });
 
   const assets = useMemo(() => page?.items ?? [], [page]);
@@ -134,6 +142,32 @@ export function AlbumDetailPage() {
   }
 
   const owned = album.ownerId === user?.id;
+  if (!isOpen) {
+    return (
+      <>
+        <Link to="/albums" className="album-back">
+          <IconChevronLeft size={16} />
+          Albums
+        </Link>
+        <LockScreen
+          key={album.id}
+          scope={album.id}
+          title={album.name}
+          hint={owned ? 'This album is locked.' : `${album.ownerName} locked this album. Ask them for its password.`}
+          label="Album password"
+          autoComplete="off"
+          open={(password) => api.unlockAlbum(album.id, password)}
+        >
+          {owned && !lockPanelOpen && (
+            <button type="button" className="btn btn-ghost" onClick={() => setLockPanelOpen(true)}>
+              Forgot the password?
+            </button>
+          )}
+        </LockScreen>
+        {owned && lockPanelOpen && <AlbumLockPanel album={album} forgotten onDone={() => setLockPanelOpen(false)} />}
+      </>
+    );
+  }
   const shared = isShared(album, user?.id);
   const view = shared && params.get('tab') === 'activity' ? 'activity' : 'photos';
   const message = inviteLink ? inviteMessage(album.name, inviteLink) : '';
@@ -175,10 +209,22 @@ export function AlbumDetailPage() {
           {owned && (
             <button
               type="button"
+              className="btn btn-secondary btn-icon"
+              aria-label="Password and cover"
+              title="Password and cover"
+              aria-expanded={lockPanelOpen}
+              onClick={() => setLockPanelOpen((open) => !open)}
+            >
+              <IconLock size={17} />
+            </button>
+          )}
+          {owned && (
+            <button
+              type="button"
               className="btn btn-danger btn-icon"
               aria-label="Delete album"
               onClick={() => {
-                if (window.confirm(`Delete the album "${album.name}"? The photos themselves are kept.`)) {
+                if (window.confirm(`Delete the album "${album.name}"? The photos themselves are kept${album.locked ? ', and show in Photos again' : ''}.`)) {
                   deleteAlbum.mutate();
                 }
               }}
@@ -188,6 +234,10 @@ export function AlbumDetailPage() {
           )}
         </div>
       </header>
+
+      {lockPanelOpen && owned && (
+        <AlbumLockPanel key={String(album.locked)} album={album} onDone={() => setLockPanelOpen(false)} />
+      )}
 
       {sharePanelOpen && (
         <section className="album-share-panel card">
@@ -300,7 +350,7 @@ export function AlbumDetailPage() {
             </button>
           )}
 
-          {owned && (
+          {owned && !album.locked && (
             <>
           <h3 style={{ marginTop: 'var(--space-5)' }}>Public link</h3>
           {publicLink ? (
@@ -385,7 +435,24 @@ export function AlbumDetailPage() {
       <SelectionBar
         count={selection.size}
         onClear={() => setSelection(new Set())}
-        onDelete={() => removeFromAlbum.mutate([...selection])}
+        onSecure={
+          // Only one's own photos can go in one's own folder.
+          assets.some((asset) => selection.has(asset.id) && asset.ownerId === user?.id)
+            ? () => {
+                const ids = assets.filter((a) => selection.has(a.id) && a.ownerId === user?.id).map((a) => a.id);
+                if (!window.confirm(moveToSecureQuestion(ids.length))) return;
+                setSelection(new Set());
+                api
+                  .addToSecure(ids)
+                  .catch((error: unknown) => window.alert(error instanceof Error ? error.message : 'Could not move them.'))
+                  .finally(() => void queryClient.invalidateQueries());
+              }
+            : undefined
+        }
+        onDelete={() => {
+          if (album.locked && !window.confirm('Take these out of the album? They show in Photos again.')) return;
+          removeFromAlbum.mutate([...selection]);
+        }}
       />
 
       {lightboxIndex !== null && assets[lightboxIndex] && (

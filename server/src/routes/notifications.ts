@@ -67,10 +67,12 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
         SELECT COUNT(*)::int AS count,
                (array_agg(a.id ORDER BY array_position(ac.asset_ids, a.id)))[1] AS first
         FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
-        WHERE aa.album_id = ac.album_id AND aa.asset_id = ANY(ac.asset_ids) AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+        WHERE aa.album_id = ac.album_id AND aa.asset_id = ANY(ac.asset_ids) AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked
       ) here
       WHERE ac.created_at >= ${new Date(Date.parse(since) + 1)}
         AND (ac.user_id IS NULL OR ac.user_id <> ${userId})
+        -- Nothing of a locked album shows on a lock screen.
+        AND al.password_hash IS NULL
         -- Your own album, or one you were already in when it happened: what
         -- was there when you joined is not news.
         AND (al.owner_id = ${userId} OR au.joined_at <= ac.created_at)

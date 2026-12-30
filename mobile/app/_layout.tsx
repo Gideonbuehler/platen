@@ -157,6 +157,7 @@ function RootNavigator() {
         <Stack.Screen name="trim/[id]" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="places/index" options={{ title: 'Places' }} />
         <Stack.Screen name="places/photos" />
+        <Stack.Screen name="secure" options={{ title: 'Secure folder' }} />
         <Stack.Screen name="copies" options={{ title: 'Copies' }} />
         {/* See-through like the viewer: the story draws its own dark backdrop,
             which fades as it is swiped down, and what shows through it should
