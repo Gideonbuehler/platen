@@ -394,9 +394,25 @@ Firebase, which is how Android delivers pushes (free):
 4. Build the app again.
 
 Pushes go from your server through Expo's push service to Google, so the album
-name and what was said leave your server. Turn **Phone notifications** off in
+name and what was said leave your server. Turn **Notifications** off in
 Server settings (or set `PUSH_NOTIFICATIONS=false`) to keep them in; the app
 then goes back to checking for itself.
+
+**In a browser**, turn them on under **Settings → Notifications**, once per
+browser. There is nothing to set up on the server: it makes its own keys the
+first time. Three things to know:
+
+- Browsers only allow notifications on an `https` address, so Platen has to be
+  behind a reverse proxy (or a tunnel) with a certificate.
+- On an iPhone or iPad (iOS 16.4 or later) they only work from the Home
+  Screen: in Safari tap Share → **Add to Home Screen**, open Platen from there,
+  and turn them on in its settings.
+- They go from your server straight to the browser maker's push service
+  (Google, Apple, Mozilla or Microsoft), encrypted so that only your browser
+  can read them. The server has to be able to reach the internet for that.
+
+Signing out turns them off in that browser. **Notifications** in Server
+settings turns them off for everyone.
 
 #### Phone albums in Platen
 
@@ -509,7 +525,7 @@ read anything else.
 | `JWT_SECRET` | — | **Required.** Signs login tokens. Changing it signs everyone out. |
 | `DATABASE_URL` | — | **Required.** Postgres connection string; needs the pgvector extension. |
 | `ALLOW_REGISTRATION` | `false` | Let anyone who can reach the server create an account. Invitations to shared albums let people sign up either way. |
-| `PUSH_NOTIFICATIONS` | `true` | Notify phones about shared albums through Expo's push service. Off keeps album names and comments on the server; phones then check for themselves. |
+| `PUSH_NOTIFICATIONS` | `true` | Notify phones (through Expo's push service) and browsers (encrypted, through their own) about shared albums. Off keeps album names and comments on the server; phones then check for themselves. |
 | `ENABLE_ML` | `true` | Natural-language search. Off skips a ~250 MB model download and its CPU cost. |
 | `ML_MODEL` | `Xenova/clip-vit-base-patch32` | Must be a 512-dim CLIP model to match the database column. |
 | `ENABLE_FACES` | `false` | Face detection and people grouping. Adds ~190 MB of models and real CPU per photo. |

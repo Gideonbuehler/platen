@@ -53,6 +53,10 @@ export default tseslint.config(
     rules: { '@typescript-eslint/no-explicit-any': 'off' },
   },
   {
+    files: ['web/public/sw.js'],
+    languageOptions: { sourceType: 'script', globals: globals.serviceworker },
+  },
+  {
     files: ['desktop/ui/**/*.js'],
     languageOptions: { sourceType: 'script', globals: globals.browser },
   },

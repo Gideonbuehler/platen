@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { sql } from '../db/index.js';
+import { browsersOf, pushToBrowsers } from './webPush.js';
 
 /**
  * Notifications on people's phones about shared albums, through Expo's push
@@ -11,6 +12,8 @@ import { sql } from '../db/index.js';
  * done, and a phone that has gone (uninstalled, signed out) loses its token on
  * the first refusal. Phones without a push token learn the same news by
  * asking (GET /api/notifications/activity).
+ *
+ * Browsers that asked for them get the same notices by Web Push (webPush.ts).
  */
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
@@ -34,13 +37,14 @@ export async function albumPeople(albumId: string): Promise<string[]> {
   return rows.map((row) => row.id);
 }
 
-/** Sends a notice to these people's phones. Resolves once sent, or once it has given up. */
+/** Sends a notice to these people's phones and browsers. Resolves once sent, or once it has given up. */
 export async function notifyPeople(userIds: string[], notice: Notice): Promise<void> {
   if (!config.PUSH_NOTIFICATIONS || userIds.length === 0) return;
   const tokens = await sql<{ token: string }[]>`
     SELECT token FROM push_tokens WHERE user_id = ANY(${userIds}::uuid[])
   `;
-  if (tokens.length === 0) return;
+  const browsers = await browsersOf(userIds);
+  if (tokens.length === 0 && browsers.length === 0) return;
 
   // What goes on in a locked album is not for a lock screen, nor for the push
   // services in between.
@@ -52,7 +56,11 @@ export async function notifyPeople(userIds: string[], notice: Notice): Promise<v
     notice = { title: 'Platen', body: 'Something new in a locked album', data: { albumId, kind } };
   }
 
-  const messages = tokens.map(({ token }) => ({
+  await Promise.all([pushToPhones(tokens.map((row) => row.token), notice), pushToBrowsers(browsers, notice)]);
+}
+
+async function pushToPhones(tokens: string[], notice: Notice): Promise<void> {
+  const messages = tokens.map((token) => ({
     to: token,
     title: notice.title,
     body: notice.body,

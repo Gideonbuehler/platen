@@ -407,6 +407,11 @@ export interface ActivityNotice {
   createdAt: IsoDate;
 }
 
+/** Notifications in the browser: the key to subscribe with, or null when they are turned off on the server. */
+export interface WebPushInfo {
+  publicKey: string | null;
+}
+
 export interface CreateAlbumRequest {
   name: string;
   description?: string;

@@ -66,9 +66,9 @@ const DEFINITIONS: Definition[] = [
   {
     key: 'PUSH_NOTIFICATIONS',
     group: 'General',
-    label: 'Phone notifications',
+    label: 'Notifications',
     description:
-      'Tell people on their phones when someone adds photos or comments in a shared album. Sent through Expo’s push service, so the album name and comment leave this server.',
+      'Tell people when someone adds photos or comments in a shared album. The phone app’s go through Expo’s push service, so the album name and comment leave this server; browsers get theirs encrypted.',
   },
   {
     key: 'TRASH_RETENTION_DAYS',

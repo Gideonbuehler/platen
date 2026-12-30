@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { IconSpinner } from './components/Icons';
 import { useTheme } from './hooks/useTheme';
@@ -52,6 +53,25 @@ export function App() {
   useEffect(() => {
     if (theirs) setColor(theirs);
   }, [theirs, setColor]);
+
+  // A tapped notification, from the worker that shows them (public/sw.js).
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    // Not there on a plain http address.
+    const worker = navigator.serviceWorker as ServiceWorkerContainer | undefined;
+    if (!worker) return;
+    const onMessage = ({ data }: MessageEvent<{ type?: string; url?: string } | null>) => {
+      if (data?.type !== 'open' || !data.url?.startsWith('/albums')) return;
+      // What it is about is newer than what this page has.
+      for (const key of ['album', 'album-assets', 'album-activity', 'photo-social']) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+      navigate(data.url);
+    };
+    worker.addEventListener('message', onMessage);
+    return () => worker.removeEventListener('message', onMessage);
+  }, [navigate, queryClient]);
 
   const signedIn = user !== null;
   useEffect(() => {

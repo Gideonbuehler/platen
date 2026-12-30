@@ -11,6 +11,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { ServerInfo, User } from '@platen/shared';
 import { api, isAuthenticated, onAuthChange } from '../lib/api';
 import { desktop } from '../lib/desktop';
+import { dropSubscription, resumeNotifications, signOutNotifications } from '../lib/push';
 
 interface AuthContextValue {
   user: User | null;
@@ -69,6 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!authenticated) {
           setUser(null);
           queryClient.clear();
+          void dropSubscription().catch(() => {});
         }
       }),
     [queryClient],
@@ -87,6 +89,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await desktop?.signedOut();
+    // While the server still knows who is asking.
+    await signOutNotifications();
     await api.logout();
     setUser(null);
     queryClient.clear();
@@ -94,6 +98,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // In the desktop app, whoever signs in here is who its folders are backed up for.
   const userId = user?.id;
+  useEffect(() => {
+    if (userId) void resumeNotifications(userId).catch(() => {});
+  }, [userId]);
+
   useEffect(() => {
     if (!desktop || !userId) return;
     const bridge = desktop;

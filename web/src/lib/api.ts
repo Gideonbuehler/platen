@@ -38,6 +38,7 @@ import type {
   UploadResult,
   User,
 } from '@platen/shared';
+  WebPushInfo,
 import { localDay } from './searchWords';
 import { relockAll, unlockTokens } from './unlocks';
 import { PIECES_FROM, sendInPieces, xhrSend } from './transfer';
@@ -469,6 +470,17 @@ export const api = {
     request<void>(`/auth/sessions/${id}`, { method: 'DELETE', raw: true }),
 
   // --- assets ---
+  // --- notifications in this browser (lib/push.ts) ---
+  webPush: () => request<WebPushInfo>('/notifications/web'),
+  subscribeBrowser: (subscription: PushSubscriptionJSON) =>
+    request<void>('/notifications/web', {
+      method: 'POST',
+      body: { endpoint: subscription.endpoint, keys: subscription.keys },
+      raw: true,
+    }),
+  unsubscribeBrowser: (endpoint: string) =>
+    request<void>('/notifications/web', { method: 'DELETE', body: { endpoint }, raw: true }),
+
   timeline: (params: Record<string, string | number | boolean | undefined>) => {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) {
