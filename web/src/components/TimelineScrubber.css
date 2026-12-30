@@ -102,6 +102,7 @@
 }
 
 .scrubber:hover .scrubber-thumb,
+.scrubber.is-scrolling .scrubber-thumb,
 .scrubber.is-dragging .scrubber-thumb,
 .scrubber:focus-visible .scrubber-thumb {
   opacity: 1;

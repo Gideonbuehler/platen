@@ -22,6 +22,9 @@ interface Tick {
   startsYear: boolean;
 }
 
+/** How long the month stays up after the last bit of scrolling. */
+const SCROLL_LINGER_MS = 1_000;
+
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /**
@@ -70,6 +73,22 @@ export function TimelineScrubber({ buckets, activeDate, onJump }: TimelineScrubb
   const railRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
   const [hoverOffset, setHoverOffset] = useState<number | null>(null);
+
+  // The month shows while the page scrolls, and goes shortly after it stops.
+  const [scrolling, setScrolling] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onScroll = () => {
+      setScrolling(true);
+      clearTimeout(timer);
+      timer = setTimeout(() => setScrolling(false), SCROLL_LINGER_MS);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      clearTimeout(timer);
+    };
+  }, []);
 
   const { ticks, total } = useMemo(() => buildTicks(buckets), [buckets]);
 
@@ -135,12 +154,12 @@ export function TimelineScrubber({ buckets, activeDate, onJump }: TimelineScrubb
   if (ticks.length < 2) return null;
 
   const previewOffset = hoverOffset ?? activeOffset;
-  const previewDate = dateAtOffset(previewOffset);
+  const previewDate = hoverOffset === null && activeDate ? activeDate : dateAtOffset(previewOffset);
 
   return (
     <div
       ref={railRef}
-      className={`scrubber${dragging ? ' is-dragging' : ''}`}
+      className={`scrubber${dragging ? ' is-dragging' : ''}${scrolling ? ' is-scrolling' : ''}`}
       onPointerDown={(event) => {
         event.preventDefault();
         setDragging(true);
@@ -189,11 +208,11 @@ export function TimelineScrubber({ buckets, activeDate, onJump }: TimelineScrubb
         </div>
       ))}
 
-      {/* The current position, and — while scrubbing — the date under the
-          pointer, which is the only feedback that makes dragging usable. */}
+      {/* The current position, and — while scrolling or scrubbing — its month,
+          which is the only feedback that makes dragging usable. */}
       <div className="scrubber-thumb" style={{ top: `${previewOffset * 100}%` }} />
 
-      {(dragging || hoverOffset !== null) && previewDate && (
+      {(scrolling || dragging || hoverOffset !== null) && previewDate && (
         <div className="scrubber-bubble" style={{ top: `${previewOffset * 100}%` }}>
           {new Date(`${previewDate}T12:00:00Z`).toLocaleDateString(undefined, {
             month: 'long',

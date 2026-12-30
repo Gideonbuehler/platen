@@ -527,10 +527,12 @@ export function Lightbox({
                     <img
                       // The neighbour prefetch below means a preview is usually
                       // in the cache already, so its load event can fire before
-                      // React attaches a handler.
+                      // React attaches a handler. Said once only: this runs at
+                      // every render, and asking for another each time can
+                      // go round until React gives up on the page.
                       ref={(image) => {
                         stillRef.current = image;
-                        if (image?.complete && image.naturalWidth > 0) markLoaded(page.id);
+                        if (image?.complete && image.naturalWidth > 0 && !loadedIds.has(page.id)) markLoaded(page.id);
                       }}
                       src={wantOriginal ? originalUrl(page) : previewUrl(page)}
                       alt={page.originalFilename}
