@@ -277,7 +277,15 @@ const Tile = memo(function Tile({
  */
 function SelectionMarks({ selected, styles }: { selected: boolean; styles: Styles }) {
   const picked = useSharedValue(selected ? 1 : 0);
+  // Only a change animates. Selection mode mounts these on every tile at once,
+  // and a (no-op) animation on each of them was a stutter right as the long
+  // press landed, just when a drag-select begins.
+  const mounted = useRef(false);
   useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
     picked.value = withTiming(selected ? 1 : 0, { duration: duration.base, easing: easeOut });
   }, [selected, picked]);
   const frameStyle = useAnimatedStyle(() => ({ borderWidth: picked.value * SELECTED_FRAME }));
@@ -1292,7 +1300,10 @@ const rowKey = (row: GridRow<Asset>) => row.key;
 /** Everything that moves the scroll view: dragging, flinging, and scrolling it from code. */
 const SCROLL_EVENTS = ['onScroll', 'onScrollBeginDrag', 'onScrollEndDrag', 'onMomentumScrollBegin', 'onMomentumScrollEnd'];
 /** Headers and rows of photos are recycled separately, each into its own kind. */
-const rowType = (row: GridRow<Asset>) => row.kind;
+// A day's short last row is its own type: recycled into a full row (or the
+// other way round) it would mount or unmount tiles mid-scroll, which is a
+// frame drop each time in a library of many small days.
+const rowType = (row: GridRow<Asset>) => (row.kind === 'header' ? 'header' : `photos${row.assets.length}`);
 
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
