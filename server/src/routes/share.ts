@@ -45,7 +45,10 @@ async function findShare(key: string): Promise<ShareRow> {
   const rows = await sql<ShareRow[]>`
     SELECT id, key, owner_id, album_id, asset_id, password_hash, allow_download,
            expires_at, view_count, created_at
-    FROM share_links WHERE key = ${key}
+    FROM share_links sl WHERE key = ${key}
+      -- A link made before the album or photo was locked works no longer.
+      AND NOT EXISTS (SELECT 1 FROM albums WHERE id = sl.album_id AND password_hash IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM assets WHERE id = sl.asset_id AND is_locked)
   `;
   const row = rows[0];
 
@@ -96,7 +99,7 @@ async function shareAssets(share: ShareRow): Promise<AssetRow[]> {
       FROM assets a
       LEFT JOIN asset_exif e ON e.asset_id = a.id
       LEFT JOIN external_libraries l ON l.id = a.library_id
-      WHERE a.id = ${share.asset_id} AND a.owner_id = ${share.owner_id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+      WHERE a.id = ${share.asset_id} AND a.owner_id = ${share.owner_id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked
     `;
   }
   return sql<AssetRow[]>`
@@ -105,7 +108,7 @@ async function shareAssets(share: ShareRow): Promise<AssetRow[]> {
     JOIN assets a ON a.id = aa.asset_id
     LEFT JOIN asset_exif e ON e.asset_id = a.id
     LEFT JOIN external_libraries l ON l.id = a.library_id
-    WHERE aa.album_id = ${share.album_id} AND a.owner_id = ${share.owner_id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+    WHERE aa.album_id = ${share.album_id} AND a.owner_id = ${share.owner_id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked
     ORDER BY a.taken_at DESC, a.id DESC
   `;
 }
@@ -129,7 +132,7 @@ async function assetInShare(share: ShareRow, assetId: string): Promise<AssetRow>
     LEFT JOIN external_libraries l ON l.id = a.library_id
     WHERE a.id = ${assetId}
       AND a.owner_id = ${share.owner_id}
-      AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+      AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked
       AND ${membership}
   `;
   const match = rows[0];
@@ -182,11 +185,13 @@ export async function shareAdminRoutes(app: FastifyInstance): Promise<void> {
 
     // Ownership check before minting a public URL.
     if (body.albumId) {
-      const owned = await sql`SELECT 1 FROM albums WHERE id = ${body.albumId} AND owner_id = ${userId}`;
+      const owned = await sql`SELECT password_hash FROM albums WHERE id = ${body.albumId} AND owner_id = ${userId}`;
       if (owned.length === 0) throw forbidden('You can only share albums you own.');
+      if (owned[0]!.password_hash) throw badRequest('A locked album cannot have a public link. Invite people to it instead.');
     } else {
-      const owned = await sql`SELECT 1 FROM assets WHERE id = ${body.assetId ?? null} AND owner_id = ${userId}`;
+      const owned = await sql`SELECT is_locked FROM assets WHERE id = ${body.assetId ?? null} AND owner_id = ${userId}`;
       if (owned.length === 0) throw forbidden('You can only share photos you own.');
+      if (owned[0]!.is_locked) throw badRequest('A locked photo cannot have a public link.');
     }
 
     // 16 random bytes: unguessable, and still a short-ish URL.

@@ -256,6 +256,10 @@ export default function ForYouScreen() {
             <Ionicons name="archive-outline" size={16} color={palette.textSecondary} />
             <Text style={styles.linkText}>Archive</Text>
           </PressableScale>
+          <PressableScale style={styles.link} onPress={() => router.push('/secure')}>
+            <Ionicons name="lock-closed-outline" size={16} color={palette.textSecondary} />
+            <Text style={styles.linkText}>Secure folder</Text>
+          </PressableScale>
           <PressableScale style={styles.link} onPress={() => router.push('/collection/trash')}>
             <Ionicons name="trash-outline" size={16} color={palette.textSecondary} />
             <Text style={styles.linkText}>Trash</Text>

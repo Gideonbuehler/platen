@@ -372,3 +372,70 @@
   background: var(--surface-raised);
   box-shadow: var(--shadow-sm);
 }
+
+/* --- locks ---------------------------------------------------------------- */
+
+.lock-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: 380px;
+  margin: 12vh auto var(--space-5);
+  padding: var(--space-6) var(--space-5);
+  text-align: center;
+  animation: rise-in var(--duration-base) var(--ease);
+}
+
+.lock-screen-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--accent-muted);
+}
+
+.lock-screen h1 {
+  font-size: var(--text-xl);
+  overflow-wrap: anywhere;
+}
+
+.lock-screen > p:not(.login-error) {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.lock-screen .input,
+.lock-screen .btn-primary {
+  width: 100%;
+  justify-content: center;
+}
+
+.album-lock-form {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 380px;
+  margin-top: var(--space-3);
+}
+
+.album-lock-cover {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+  cursor: pointer;
+}
+
+.album-lock-cover input {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.album-lock-cover small {
+  display: block;
+  color: var(--text-tertiary);
+}

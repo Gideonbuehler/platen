@@ -157,8 +157,20 @@ function RootNavigator() {
         <Stack.Screen name="trim/[id]" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="places/index" options={{ title: 'Places' }} />
         <Stack.Screen name="places/photos" />
+        <Stack.Screen name="secure" options={{ title: 'Secure folder' }} />
         <Stack.Screen name="copies" options={{ title: 'Copies' }} />
-        <Stack.Screen name="memory" options={{ headerShown: false, animation: 'fade' }} />
+        {/* See-through like the viewer: the story draws its own dark backdrop,
+            which fades as it is swiped down, and what shows through it should
+            be the screen it was opened from, not a flat page colour. */}
+        <Stack.Screen
+          name="memory"
+          options={{
+            headerShown: false,
+            animation: 'fade',
+            presentation: 'transparentModal',
+            contentStyle: { backgroundColor: 'transparent' },
+          }}
+        />
         <Stack.Screen name="group/[id]" />
         <Stack.Screen name="group-edit" />
         <Stack.Screen name="invite/[token]" options={{ title: 'Invitation' }} />

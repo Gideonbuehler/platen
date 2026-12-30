@@ -42,6 +42,16 @@ export async function notifyPeople(userIds: string[], notice: Notice): Promise<v
   `;
   if (tokens.length === 0) return;
 
+  // What goes on in a locked album is not for a lock screen, nor for the push
+  // services in between.
+  const [album] = await sql<{ locked: boolean }[]>`
+    SELECT password_hash IS NOT NULL AS locked FROM albums WHERE id = ${notice.data.albumId}
+  `;
+  if (album?.locked) {
+    const { albumId, kind } = notice.data;
+    notice = { title: 'Platen', body: 'Something new in a locked album', data: { albumId, kind } };
+  }
+
   const messages = tokens.map(({ token }) => ({
     to: token,
     title: notice.title,

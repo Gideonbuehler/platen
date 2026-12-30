@@ -21,6 +21,7 @@ import {
   IconSearch,
   IconSettings,
   IconSun,
+  IconLock,
   IconTrash,
   IconUpload,
   IconUsers,
@@ -35,6 +36,7 @@ const NAV_ITEMS = [
   { to: '/places', label: 'Places', icon: IconMap, end: false },
   { to: '/favorites', label: 'Favourites', icon: IconHeart, end: false },
   { to: '/archive', label: 'Archive', icon: IconArchive, end: false },
+  { to: '/secure', label: 'Secure folder', icon: IconLock, end: false },
   { to: '/trash', label: 'Trash', icon: IconTrash, end: false },
 ];
 

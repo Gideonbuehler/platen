@@ -12,6 +12,7 @@ import { thumbsPath } from '../lib/storage.js';
 import { auth, MEDIA_ROUTE, requireAuth } from '../middleware/auth.js';
 import { mergePeople } from '../services/clustering.js';
 import { getFaceStatus } from '../services/faces.js';
+import { mayTouch, unlocksOf } from '../services/locks.js';
 import { enqueueMany } from '../jobs/queue.js';
 
 interface PersonRow {
@@ -23,6 +24,12 @@ interface PersonRow {
   face_count: number;
   asset_count: number;
 }
+
+/** Never a face out of a locked photo: another of theirs, if they have one. */
+const coverFace = sql`
+  COALESCE((SELECT id FROM open_faces WHERE id = p.cover_face_id),
+           (SELECT id FROM open_faces WHERE person_id = p.id ORDER BY score DESC LIMIT 1)) AS cover_face_id
+`;
 
 const toPersonDto = (row: PersonRow): Person => ({
   id: row.id,
@@ -36,9 +43,9 @@ const toPersonDto = (row: PersonRow): Person => ({
 
 async function loadOwnedPerson(personId: string, userId: string): Promise<PersonRow> {
   const rows = await sql<PersonRow[]>`
-    SELECT p.id, p.name, p.cover_face_id, p.is_hidden, p.created_at,
-           (SELECT COUNT(*)::int FROM faces f WHERE f.person_id = p.id) AS face_count,
-           (SELECT COUNT(DISTINCT f.asset_id)::int FROM faces f WHERE f.person_id = p.id) AS asset_count
+    SELECT p.id, p.name, ${coverFace}, p.is_hidden, p.created_at,
+           (SELECT COUNT(*)::int FROM open_faces f WHERE f.person_id = p.id) AS face_count,
+           (SELECT COUNT(DISTINCT f.asset_id)::int FROM open_faces f WHERE f.person_id = p.id) AS asset_count
     FROM people p
     WHERE p.id = ${personId}
   `;
@@ -70,7 +77,7 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
            JOIN assets fa ON fa.id = f.asset_id
           WHERE fa.owner_id = ${userId}) AS faces
       FROM assets a
-      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked
     `;
 
     return {
@@ -100,15 +107,17 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
       .parse(request.query);
 
     const rows = await sql<PersonRow[]>`
-      SELECT p.id, p.name, p.cover_face_id, p.is_hidden, p.created_at,
+      SELECT p.id, p.name, ${coverFace}, p.is_hidden, p.created_at,
              COUNT(f.id)::int AS face_count,
              COUNT(DISTINCT f.asset_id)::int AS asset_count
       FROM people p
-      LEFT JOIN faces f ON f.person_id = p.id
+      LEFT JOIN open_faces f ON f.person_id = p.id
       WHERE p.owner_id = ${userId}
         ${includeHidden ? sql`` : sql`AND p.is_hidden = false`}
       GROUP BY p.id
-      HAVING COUNT(f.id) >= ${config.FACE_MIN_CLUSTER_SIZE} OR p.name IS NOT NULL
+      HAVING (COUNT(f.id) >= ${config.FACE_MIN_CLUSTER_SIZE} OR p.name IS NOT NULL)
+        -- Someone only seen in locked photos is not mentioned.
+        AND (COUNT(f.id) > 0 OR NOT EXISTS (SELECT 1 FROM faces WHERE person_id = p.id))
       ORDER BY (p.name IS NULL), COUNT(f.id) DESC
     `;
 
@@ -132,7 +141,7 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
       FROM faces f
       JOIN assets a ON a.id = f.asset_id
       LEFT JOIN asset_exif e ON e.asset_id = a.id
-      WHERE f.person_id = ${id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND a.owner_id = ${userId}
+      WHERE f.person_id = ${id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked AND a.owner_id = ${userId}
       ORDER BY a.taken_at DESC, a.id DESC
     `;
     return { items: rows.map(toAssetDto), nextCursor: null };
@@ -194,7 +203,7 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
       WITH centroids AS (
         SELECT p.id, p.name, AVG(f.embedding) AS centroid
         FROM people p
-        JOIN faces f ON f.person_id = p.id AND f.embedding IS NOT NULL
+        JOIN open_faces f ON f.person_id = p.id AND f.embedding IS NOT NULL
         WHERE p.owner_id = ${userId} AND p.is_hidden = false
         GROUP BY p.id
         HAVING COUNT(f.id) >= ${config.FACE_MIN_CLUSTER_SIZE} OR p.name IS NOT NULL
@@ -214,11 +223,11 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
 
     const ids = [...new Set(pairs.flatMap((pair) => [pair.a, pair.b]))];
     const rows = await sql<PersonRow[]>`
-      SELECT p.id, p.name, p.cover_face_id, p.is_hidden, p.created_at,
+      SELECT p.id, p.name, ${coverFace}, p.is_hidden, p.created_at,
              COUNT(f.id)::int AS face_count,
              COUNT(DISTINCT f.asset_id)::int AS asset_count
       FROM people p
-      LEFT JOIN faces f ON f.person_id = p.id
+      LEFT JOIN open_faces f ON f.person_id = p.id
       WHERE p.id = ANY(${ids}::uuid[])
       GROUP BY p.id
     `;
@@ -329,7 +338,7 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
              f.score, f.is_confirmed
       FROM faces f
       JOIN assets a ON a.id = f.asset_id
-      WHERE f.asset_id = ${assetId} AND a.owner_id = ${userId}
+      WHERE f.asset_id = ${assetId} AND a.owner_id = ${userId} AND ${mayTouch(await unlocksOf(request))}
       ORDER BY f.bbox_x
     `;
 
@@ -356,7 +365,7 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
     const rows = await sql<{ thumb_path: string | null; owner_id: string }[]>`
       SELECT f.thumb_path, a.owner_id FROM faces f
       JOIN assets a ON a.id = f.asset_id
-      WHERE f.id = ${faceId}
+      WHERE f.id = ${faceId} AND ${mayTouch(await unlocksOf(request))}
     `;
     const face = rows[0];
     if (!face?.thumb_path) throw notFound('No crop is available for that face.');

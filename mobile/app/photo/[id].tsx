@@ -26,6 +26,8 @@ import { shareAssets } from '../../src/lib/shareMedia';
 import { getGalleryLinks } from '../../src/lib/backup';
 import { confirmAndDelete, type DeleteOutcome } from '../../src/lib/deleteMedia';
 import { announceChange } from '../../src/lib/galleryChanges';
+import { moveToSecureFolder } from '../../src/lib/secureFolder';
+import { anyUnlocked, imageCache } from '../../src/lib/unlocks';
 import { retryMediaAuth, useMediaAuth } from '../../src/lib/mediaAuth';
 import { mediaQueryUrl, mediaSource } from '../../src/lib/mediaSource';
 import { thumbhashSource } from '../../src/lib/thumbhash';
@@ -166,7 +168,7 @@ function VideoPage({
           source={poster}
           style={StyleSheet.absoluteFill}
           contentFit="contain"
-          cachePolicy="memory-disk"
+          cachePolicy={imageCache()}
           onLoad={() => {
             setPosterDrawn(true);
             onReady?.();
@@ -276,7 +278,7 @@ function PassingPhoto({
         style={{ width, height }}
         contentFit="contain"
         transition={0}
-        cachePolicy="memory-disk"
+        cachePolicy={imageCache()}
       />
     </View>
   );
@@ -478,7 +480,8 @@ export default function PhotoScreen() {
           // Opened from outside the app, as by the camera's thumbnail: the
           // phone's newest photos, so swiping goes back through them the way
           // the camera's own viewer would.
-          const [{ links, backedUp }, recent] = await Promise.all([getGalleryLinks(), readRecentLocal(300)]);
+          const [{ links, backedUp, locked }, everything] = await Promise.all([getGalleryLinks(), readRecentLocal(300)]);
+          const recent = everything.filter((item) => !locked.has(item.id) || `${LOCAL_ID_PREFIX}${item.id}` === id);
           const sent = (phoneId: string) => backedUp.has(phoneId) || phoneId in links;
           let list = recent.map((item) => localToAsset(item, sent(item.id)));
           let at = list.findIndex((item) => item.id === id);
@@ -895,8 +898,11 @@ export default function PhotoScreen() {
   // Swiping up or down turns paging off for the drag; if a sideways swipe was
   // under way it stopped part way, between two photos. Whenever such a drag
   // ends, the strip settles back onto the current photo.
+  // Not while a finger is on the strip, though: on quick swipes one after
+  // another, the last swipe's index can land after the next drag has begun,
+  // and pulling the strip back to it then fought the finger.
   useEffect(() => {
-    if (swiping) return;
+    if (swiping || pagerWatch.current.dragging) return;
     pagerRef.current?.scrollToOffset({ offset: index * pageWidth, animated: true });
   }, [swiping, index, pageWidth]);
   // Straight to a photo of the stack, from the strip.
@@ -1099,7 +1105,7 @@ export default function PhotoScreen() {
       const near = assets[index + offset];
       if (!near || near.type !== 'image' || near.local || isLocalOnly(near)) continue;
       const source = mediaSource(auth, `/assets/${near.id}/preview`, near.updatedAt);
-      if (source?.uri) void Image.prefetch(source.uri, { headers: source.headers, cachePolicy: 'memory-disk' }).catch(() => {});
+      if (source?.uri) void Image.prefetch(source.uri, { headers: source.headers, cachePolicy: imageCache() }).catch(() => {});
     }
   }, [index, assets, auth]);
 
@@ -1358,6 +1364,14 @@ export default function PhotoScreen() {
               menuLabel: 'Not backed up yet',
               onPress: () => router.push('/backup'),
             };
+      case 'secure':
+        return {
+          key,
+          icon: 'lock-closed-outline',
+          label: 'Secure',
+          menuLabel: 'Move to secure folder',
+          onPress: () => moveToSecureFolder([item], () => applyDelete({ removed: [item.id], leftPhone: [] })),
+        };
       case 'delete':
         return { key, icon: 'trash-outline', label: 'Delete', destructive: true, onPress: confirmDelete };
     }
@@ -1371,6 +1385,7 @@ export default function PhotoScreen() {
           onPhone: !!asset.local,
           video: asset.type === 'video',
           canTrim: canTrimVideo(),
+          locked: anyUnlocked(),
         }).map((key) => describeAction(key, asset)),
       )
     : { bar: [], more: [] };
@@ -1585,7 +1600,7 @@ export default function PhotoScreen() {
                       style={StyleSheet.absoluteFill}
                       contentFit="cover"
                       transition={120}
-                      cachePolicy="memory-disk"
+                      cachePolicy={imageCache()}
                       recyclingKey={member.id}
                     />
                   </PressableScale>

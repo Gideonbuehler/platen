@@ -43,6 +43,8 @@ export interface Sidecar {
   orientation: number;
   isFavorite: boolean;
   isArchived: boolean;
+  /** In the secure folder or a locked album. Restored into the secure folder, so that nothing private comes back in the open. */
+  isLocked?: boolean;
   albums: string[];
   people: string[];
   exif: Record<string, unknown> | null;
@@ -66,6 +68,7 @@ interface SidecarRow {
   orientation: number;
   is_favorite: boolean;
   is_archived: boolean;
+  is_locked: boolean;
   storage_path: string;
   albums: string[] | null;
   people: string[] | null;
@@ -105,6 +108,7 @@ const SELECT_COLUMNS = `
   a.orientation,
   a.is_favorite,
   a.is_archived,
+  a.is_locked,
   a.storage_path,
   (
     SELECT array_agg(al.name ORDER BY al.name)
@@ -153,6 +157,7 @@ function toSidecar(row: SidecarRow): Sidecar {
     orientation: row.orientation,
     isFavorite: row.is_favorite,
     isArchived: row.is_archived,
+    ...(row.is_locked ? { isLocked: true } : {}),
     // Sorted so that two runs over unchanged data produce identical bytes and
     // the comparison below can skip the write.
     albums: [...(row.albums ?? [])].sort(),

@@ -86,6 +86,7 @@ import { GridScrubber, HIDDEN_ABOVE, NO_LABEL, type ScrubLabel } from './GridScr
 import { useTabBarBottom } from './GlassTabBar';
 import { SelectionBar } from './SelectionBar';
 import { duration, easeOut } from '../lib/motion';
+import { imageCache } from '../lib/unlocks';
 
 const GAP = 2;
 /** Day headers have a fixed height too, so every row's position is known. */
@@ -141,6 +142,8 @@ export interface PhotoGridProps {
   selectable?: boolean;
   /** Showing an album the person can change: selecting offers taking photos out of it. */
   album?: { id: string; name: string; onRemoved: (ids: string[]) => void };
+  /** Showing the secure folder, or what was deleted from it. */
+  secure?: { trashed: boolean };
   /**
    * Draw photos from the phone's own files even when Platen has them, as when
    * the server cannot be reached. Otherwise a photo on both is drawn from
@@ -233,7 +236,7 @@ const Tile = memo(function Tile({
           style={StyleSheet.absoluteFill}
           contentFit="cover"
           transition={160}
-          cachePolicy="memory-disk"
+          cachePolicy={imageCache()}
           // Tiles on screen first, ahead of photos fetched in the background.
           priority="high"
           recyclingKey={asset.id}
@@ -277,7 +280,15 @@ const Tile = memo(function Tile({
  */
 function SelectionMarks({ selected, styles }: { selected: boolean; styles: Styles }) {
   const picked = useSharedValue(selected ? 1 : 0);
+  // Only a change animates. Selection mode mounts these on every tile at once,
+  // and a (no-op) animation on each of them was a stutter right as the long
+  // press landed, just when a drag-select begins.
+  const mounted = useRef(false);
   useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
     picked.value = withTiming(selected ? 1 : 0, { duration: duration.base, easing: easeOut });
   }, [selected, picked]);
   const frameStyle = useAnimatedStyle(() => ({ borderWidth: picked.value * SELECTED_FRAME }));
@@ -370,6 +381,7 @@ export function PhotoGrid({
   scroll,
   selectable = true,
   album,
+  secure,
   preferPhoneFiles = false,
   expectedDays = null,
   stacks = null,
@@ -410,6 +422,7 @@ export function PhotoGrid({
             replace: new Map(current.replace),
           };
           change.removed?.forEach((id) => next.removed.add(id));
+          change.returned?.forEach((id) => next.removed.delete(id));
           change.leftPhone?.forEach((id) => next.leftPhone.add(id));
           change.favourite?.ids.forEach((id) => next.favourite.set(id, change.favourite!.value));
           Object.entries(change.replace ?? {}).forEach(([id, asset]) => next.replace.set(id, asset));
@@ -680,7 +693,7 @@ export function PhotoGrid({
       if (!asset || asset.type !== 'image' || fromPhoneFor(asset)) return;
       const full = mediaSource(auth, `/assets/${asset.id}/preview`, asset.updatedAt);
       if (!full?.uri) return;
-      const done = Image.prefetch(full.uri, { headers: full.headers, cachePolicy: 'memory-disk' }).catch(() => false);
+      const done = Image.prefetch(full.uri, { headers: full.headers, cachePolicy: imageCache() }).catch(() => false);
       warming.current.set(id, done);
       // Kept only while it can still matter; a later tap fetches again from the disk cache.
       void done.finally(() => setTimeout(() => warming.current.delete(id), 30_000));
@@ -1123,7 +1136,7 @@ export function PhotoGrid({
         }
       }
       if (scrubFetched.current.size > 5000) scrubFetched.current.clear();
-      if (urls.length > 0) void Image.prefetch(urls, { headers, cachePolicy: 'memory-disk' }).catch(() => {});
+      if (urls.length > 0) void Image.prefetch(urls, { headers, cachePolicy: imageCache() }).catch(() => {});
     },
     [rows, layout, listHeaderHeight, tileSize, viewportHeight, fromPhoneFor, auth, derivative],
   );
@@ -1279,6 +1292,7 @@ export function PhotoGrid({
       {selecting && !picking && (
         <SelectionBar
           album={album}
+          secure={secure}
           selected={selectedAssets}
           bottom={bottomSpace > 0 ? tabBarBottom : insets.bottom + spacing.md}
           onClose={clearSelection}
@@ -1292,7 +1306,10 @@ const rowKey = (row: GridRow<Asset>) => row.key;
 /** Everything that moves the scroll view: dragging, flinging, and scrolling it from code. */
 const SCROLL_EVENTS = ['onScroll', 'onScrollBeginDrag', 'onScrollEndDrag', 'onMomentumScrollBegin', 'onMomentumScrollEnd'];
 /** Headers and rows of photos are recycled separately, each into its own kind. */
-const rowType = (row: GridRow<Asset>) => row.kind;
+// A day's short last row is its own type: recycled into a full row (or the
+// other way round) it would mount or unmount tiles mid-scroll, which is a
+// frame drop each time in a library of many small days.
+const rowType = (row: GridRow<Asset>) => (row.kind === 'header' ? 'header' : `photos${row.assets.length}`);
 
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({

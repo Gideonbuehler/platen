@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { localDay } from './searchWords';
+import { relockAll, unlockHeaders, unlockQuery } from './unlocks';
 import { normaliseServerUrl } from './url';
 import type {
   AlbumMirrorResult,
@@ -172,6 +173,12 @@ export async function getAccessToken(): Promise<string | null> {
 
 // --- request ----------------------------------------------------------------
 
+/** What a right password is answered with. */
+interface Unlocked {
+  token: string;
+  expiresIn: number;
+}
+
 interface RequestOptions {
   method?: string;
   body?: unknown;
@@ -188,6 +195,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   const send = async (token: string | null): Promise<Response> => {
     const headers: Record<string, string> = {};
     if (token && !options.anonymous) headers.Authorization = `Bearer ${token}`;
+    if (!options.anonymous) Object.assign(headers, unlockHeaders());
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
 
     // A hung request on a flaky home network should fail fast, not hang the UI.
@@ -220,6 +228,9 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     if (token) response = await send(token);
   }
 
+  // The password was changed since, or the hour is over: ask again.
+  if (response.status === 423) relockAll();
+
   if (!response.ok) {
     let message = `Request failed (${response.status}).`;
     let code: string | undefined;
@@ -246,7 +257,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 export async function mediaUrl(path: string): Promise<string> {
   const [base, token] = await Promise.all([getServerUrl(), getAccessToken()]);
   if (!base) return '';
-  return `${base}/api${path}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+  return `${base}/api${path}${token ? `?token=${encodeURIComponent(token)}${unlockQuery()}` : ''}`;
 }
 
 export const thumbnailUrl = (id: string) => mediaUrl(`/assets/${id}/thumbnail`);
@@ -255,6 +266,19 @@ export const previewUrl = (id: string) => mediaUrl(`/assets/${id}/preview`);
 export const originalUrl = (id: string) => mediaUrl(`/assets/${id}/original`);
 
 // --- endpoints --------------------------------------------------------------
+
+/** The server takes at most this many photos in one request. */
+const SECURE_BATCH = 1000;
+
+/** However many were selected, a batch at a time. */
+async function moveSecure(path: string, ids: string[]): Promise<{ moved: number }> {
+  let moved = 0;
+  for (let start = 0; start < ids.length; start += SECURE_BATCH) {
+    const body = { ids: ids.slice(start, start + SECURE_BATCH) };
+    moved += (await request<{ moved: number }>(path, { method: 'POST', body })).moved;
+  }
+  return { moved };
+}
 
 export const api = {
   /** Validates a URL before we ask for credentials — a far better error than
@@ -437,6 +461,23 @@ export const api = {
     request<void>(`/albums/${id}/assets`, { method: 'DELETE', body: { assetIds }, raw: true }),
   renameAlbum: (id: string, name: string) => request<Album>(`/albums/${id}`, { method: 'PATCH', body: { name } }),
   deleteAlbum: (id: string) => request<void>(`/albums/${id}`, { method: 'DELETE', raw: true }),
+
+  // --- locks (see unlocks.ts) ---
+  unlockAlbum: (id: string, password: string) =>
+    request<Unlocked>(`/albums/${id}/unlock`, { method: 'POST', body: { password } }),
+  /** Sets or changes its password. `accountPassword`: for when the present one is forgotten. */
+  lockAlbum: (id: string, password: string, accountPassword?: string) =>
+    request<Unlocked>(`/albums/${id}/lock`, { method: 'PUT', body: { password, accountPassword } }),
+  unlockAlbumForGood: (id: string, accountPassword?: string) =>
+    request<void>(`/albums/${id}/lock`, { method: 'DELETE', body: { accountPassword }, raw: true }),
+  hideAlbumCover: (id: string, coverHidden: boolean) =>
+    request<Album>(`/albums/${id}`, { method: 'PATCH', body: { coverHidden } }),
+  unlockSecure: (password: string) => request<Unlocked>('/secure/unlock', { method: 'POST', body: { password } }),
+  securePhotos: (trashed: boolean) => request<Page<Asset>>(`/secure${trashed ? '?trashed=true' : ''}`),
+  addToSecure: (ids: string[]) => moveSecure('/secure/add', ids),
+  removeFromSecure: (ids: string[]) => moveSecure('/secure/remove', ids),
+  deleteForever: (ids: string[]) =>
+    request<void>('/assets/delete', { method: 'POST', body: { ids, permanent: true }, raw: true }),
 
   // --- phone albums mirrored as Platen albums ---
   /** Brings the Platen album mirroring one phone album in step with it (makes it if need be). */

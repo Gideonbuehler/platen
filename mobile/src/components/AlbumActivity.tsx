@@ -31,6 +31,7 @@ import { useSession } from '../lib/session';
 import { fontSize, radius, spacing } from '../lib/theme';
 import { thumbhashSource } from '../lib/thumbhash';
 import { timeAgo } from '../lib/timeAgo';
+import { imageCache } from '../lib/unlocks';
 import type { Album, AlbumActivity as Entry, Asset } from '../types';
 import { Avatar, AvatarStack } from './Avatar';
 import { PressableScale } from './PressableScale';
@@ -333,7 +334,7 @@ function Tile({ asset, auth, styles, extra = 0 }: { asset: Asset; auth: MediaAut
         style={StyleSheet.absoluteFill}
         contentFit="cover"
         transition={200}
-        cachePolicy="memory-disk"
+        cachePolicy={imageCache()}
       />
       {extra > 0 ? (
         <View style={styles.more}>

@@ -112,6 +112,20 @@ describe('the gallery timeline', () => {
     assert.equal(merged[0]!.local?.backedUp, true);
   });
 
+  it("leaves out the phone's copy of a photo behind a password, online or not", () => {
+    for (const online of [true, false]) {
+      const merged = mergeGallery({
+        ...base,
+        online,
+        local: [localItem('m1', '2026-11-25T10:00:00Z'), localItem('m2', '2026-11-24T10:00:00Z')],
+        links: { m1: 's1' },
+        backedUp: new Set(['m1']),
+        locked: new Set(['m1']),
+      });
+      assert.deepEqual(ids(merged), ['local-m2']);
+    }
+  });
+
   it('shows only the phone when the server has nothing yet', () => {
     const merged = mergeGallery({ ...base, local: [localItem('m1', '2026-11-25T10:00:00Z')] });
     assert.deepEqual(ids(merged), ['local-m1']);

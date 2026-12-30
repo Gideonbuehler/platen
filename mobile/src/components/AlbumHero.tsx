@@ -10,6 +10,7 @@ import { duration, easeOut, springySoft } from '../lib/motion';
 import { useSession } from '../lib/session';
 import { spacing } from '../lib/theme';
 import { thumbhashSource } from '../lib/thumbhash';
+import { imageCache } from '../lib/unlocks';
 import type { Album } from '../types';
 import { Scrim } from './Scrim';
 
@@ -32,7 +33,7 @@ function Cover({ album }: { album: Album }) {
       onError={retryMediaAuth}
       style={StyleSheet.absoluteFill}
       contentFit="cover"
-      cachePolicy="memory-disk"
+      cachePolicy={imageCache()}
     />
   );
 }

@@ -144,7 +144,7 @@ export interface LocalCopy {
 export interface DeviceAssetsResponse {
   deviceAssetIds: string[];
   /** Missing from servers older than the gallery. */
-  assets?: { deviceAssetId: string; assetId: string; fileSize?: number }[];
+  assets?: { deviceAssetId: string; assetId: string; fileSize?: number; locked?: true }[];
 }
 
 export interface Page<T> {
@@ -207,6 +207,10 @@ export interface Album {
   /** The cover photo's ThumbHash, for a blurred cover while it loads. Absent from older servers. */
   coverThumbhash?: string | null;
   assetCount: number;
+  /** It has a password; until it is given, no cover and a count of 0. Absent from older servers. */
+  locked?: boolean;
+  /** Its owner chose to show no cover. */
+  coverHidden?: boolean;
   sharedWith: AlbumMember[];
   ownerName: string;
   /** Whether you can add photos to it (always, for its owner). */

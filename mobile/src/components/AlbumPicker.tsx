@@ -165,7 +165,7 @@ export function AlbumPicker({
                             cachePolicy="memory-disk"
                           />
                         ) : (
-                          <Ionicons name="albums-outline" size={20} color={palette.textSecondary} />
+                          <Ionicons name={item.locked ? 'lock-closed-outline' : 'albums-outline'} size={20} color={palette.textSecondary} />
                         )}
                       </View>
                       <View style={styles.rowText}>

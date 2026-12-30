@@ -33,16 +33,26 @@ function longDate(date: string): string {
   });
 }
 
-export function MemoriesStrip({ onOpen }: { onOpen: (assets: Asset[], index: number) => void }) {
+/**
+ * The strip's data. Exported so the timeline can wait for it alongside its
+ * first page: the strip sits above the grid, and arriving a beat later it
+ * pushed every photo down the screen just as the grid had appeared.
+ */
+export function useMemories({ enabled = true }: { enabled?: boolean } = {}) {
   const { month, day } = localToday();
 
-  const { data: memories } = useQuery({
+  return useQuery({
     queryKey: ['memories', month, day],
     queryFn: () => api.memories(month, day),
     // The answer only changes at midnight, and a wrong answer is merely a
     // missing strip, so there is no reason to refetch this on every focus.
     staleTime: 60 * 60 * 1000,
+    enabled,
   });
+}
+
+export function MemoriesStrip({ onOpen }: { onOpen: (assets: Asset[], index: number) => void }) {
+  const { data: memories } = useMemories();
 
   if (!memories || memories.length === 0) return null;
 

@@ -5,6 +5,7 @@ import { sql } from '../db/index.js';
 import { forbidden, notFound } from '../lib/errors.js';
 import { assetColumnsWithExif, toAssetDto, type AssetRow } from '../lib/mappers.js';
 import { auth, requireAuth } from '../middleware/auth.js';
+import { shownInAlbum, unlocksOf } from '../services/locks.js';
 import { notifyAlbum, notifyPeople } from '../services/notify.js';
 import { loadAccessibleAlbum } from './albums.js';
 
@@ -41,7 +42,7 @@ export async function albumSocialRoutes(app: FastifyInstance): Promise<void> {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const { before } = z.object({ before: z.string().datetime().optional() }).parse(request.query);
-    await loadAccessibleAlbum(id, userId, 'read');
+    const album = await loadAccessibleAlbum(id, userId, 'read', await unlocksOf(request));
 
     const rows = await sql<ActivityRow[]>`
       SELECT ac.id, ac.kind, ac.user_id, u.name AS user_name, ac.body, ac.asset_id, ac.asset_ids, ac.created_at
@@ -62,7 +63,8 @@ export async function albumSocialRoutes(app: FastifyInstance): Promise<void> {
           FROM album_assets aa
           JOIN assets a ON a.id = aa.asset_id
           LEFT JOIN asset_exif e ON e.asset_id = a.id
-          WHERE aa.album_id = ${id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND a.id = ANY(${wanted}::uuid[])
+          WHERE aa.album_id = ${id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+            AND ${shownInAlbum(album.password_hash !== null)} AND a.id = ANY(${wanted}::uuid[])
         `
       : [];
     const byId = new Map(present.map((row) => [row.id, toAssetDto(row)]));
@@ -98,7 +100,7 @@ export async function albumSocialRoutes(app: FastifyInstance): Promise<void> {
     const body = z
       .object({ body: z.string().trim().min(1).max(2000), assetId: z.string().uuid().optional() })
       .parse(request.body);
-    const album = await loadAccessibleAlbum(id, userId, 'read');
+    const album = await loadAccessibleAlbum(id, userId, 'read', await unlocksOf(request));
     if (body.assetId) await assertInAlbum(id, body.assetId);
 
     const [row] = await sql<{ id: string; created_at: Date }[]>`
@@ -126,7 +128,7 @@ export async function albumSocialRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/:id/comments/:commentId', async (request, reply) => {
     const { userId } = auth(request);
     const params = z.object({ id: z.string().uuid(), commentId: z.string().uuid() }).parse(request.params);
-    const album = await loadAccessibleAlbum(params.id, userId, 'read');
+    const album = await loadAccessibleAlbum(params.id, userId, 'read', await unlocksOf(request));
     const [comment] = await sql<{ user_id: string | null }[]>`
       SELECT user_id FROM album_activity
       WHERE id = ${params.commentId} AND album_id = ${params.id} AND kind = 'comment'
@@ -143,7 +145,7 @@ export async function albumSocialRoutes(app: FastifyInstance): Promise<void> {
   app.get('/:id/assets/:assetId/social', async (request) => {
     const { userId } = auth(request);
     const params = z.object({ id: z.string().uuid(), assetId: z.string().uuid() }).parse(request.params);
-    await loadAccessibleAlbum(params.id, userId, 'read');
+    await loadAccessibleAlbum(params.id, userId, 'read', await unlocksOf(request));
     const added = await assertInAlbum(params.id, params.assetId);
 
     // The last one with something said: a post without a caption that brought
@@ -179,7 +181,7 @@ export async function albumSocialRoutes(app: FastifyInstance): Promise<void> {
     const { userId } = auth(request);
     const params = z.object({ id: z.string().uuid(), assetId: z.string().uuid() }).parse(request.params);
     const { emoji } = z.object({ emoji: z.enum(REACTIONS).nullable() }).parse(request.body);
-    const album = await loadAccessibleAlbum(params.id, userId, 'read');
+    const album = await loadAccessibleAlbum(params.id, userId, 'read', await unlocksOf(request));
     const added = await assertInAlbum(params.id, params.assetId);
 
     if (emoji === null) {
@@ -221,6 +223,7 @@ async function assertInAlbum(
     JOIN assets a ON a.id = aa.asset_id
     LEFT JOIN users u ON u.id = aa.added_by
     WHERE aa.album_id = ${albumId} AND aa.asset_id = ${assetId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+      AND NOT a.in_secure AND (NOT a.is_locked OR EXISTS (SELECT 1 FROM albums WHERE id = ${albumId} AND password_hash IS NOT NULL))
   `;
   if (!row) throw notFound('That photo is not in this album.');
   return row;

@@ -22,6 +22,7 @@ import { authRoutes } from './routes/auth.js';
 import { publicShareRoutes, shareAdminRoutes } from './routes/share.js';
 import { uploadActivityRoutes } from './routes/uploads.js';
 import { searchRoutes } from './routes/search.js';
+import { secureRoutes } from './routes/secure.js';
 import { serverRoutes } from './routes/server.js';
 import { peopleRoutes } from './routes/people.js';
 import { groupRoutes } from './routes/groups.js';
@@ -192,6 +193,7 @@ export async function buildApp(
   await app.register(assetRoutes, { prefix: '/api/assets' });
   await app.register(uploadActivityRoutes, { prefix: '/api/uploads' });
   await app.register(albumRoutes, { prefix: '/api/albums' });
+  await app.register(secureRoutes, { prefix: '/api/secure' });
   await app.register(albumMirrorRoutes, { prefix: '/api/albums/mirrors' });
   await app.register(albumSocialRoutes, { prefix: '/api/albums' });
   await app.register(inviteRoutes, { prefix: '/api/invites' });

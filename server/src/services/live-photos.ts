@@ -79,12 +79,13 @@ export async function linkLivePhoto(assetId: string, contentId: string | null): 
     if (!pair) return null;
     const { still, video } = pair;
 
-    await tx`UPDATE assets SET live_photo_id = ${still} WHERE id = ${video}`;
     // What was done to the video while it stood alone now applies to the photo.
     // Unscanned again, so a clip that fails to be made is retried at startup.
     await tx`
       UPDATE assets SET
         motion_scanned_at = NULL,
+        -- Whichever half was put away, both are.
+        in_secure = in_secure OR (SELECT in_secure FROM assets WHERE id = ${video}),
         is_favorite = is_favorite OR (SELECT is_favorite FROM assets WHERE id = ${video})
       WHERE id = ${still}
     `;
@@ -94,6 +95,8 @@ export async function linkLivePhoto(assetId: string, contentId: string | null): 
       ON CONFLICT (album_id, asset_id) DO NOTHING
     `;
     await tx`UPDATE albums SET cover_asset_id = ${still} WHERE cover_asset_id = ${video}`;
+    // Last: from here on the video takes its lock from the still.
+    await tx`UPDATE assets SET live_photo_id = ${still} WHERE id = ${video}`;
     return still;
   });
 

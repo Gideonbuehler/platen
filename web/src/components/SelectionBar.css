@@ -83,3 +83,21 @@
     padding: 0 var(--space-3);
   }
 }
+
+/* Five buttons beside the count, on the narrowest phones. */
+@media (max-width: 480px) {
+  .selection-bar {
+    gap: var(--space-1);
+    padding: var(--space-2);
+  }
+
+  .selection-actions {
+    gap: 0;
+  }
+
+  /* Over .btn's own padding, whichever file comes last. */
+  .selection-actions .selection-action {
+    width: 42px;
+    padding: 0;
+  }
+}

@@ -3,7 +3,8 @@ import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as MediaLibrary from 'expo-media-library';
 import { PhotoGrid } from '../../src/components/PhotoGrid';
 import { api } from '../../src/lib/api';
-import { getGalleryLinks, syncLedgerFromServer } from '../../src/lib/backup';
+import { getGalleryLinks, syncLedgerFromServer, type GalleryLinks } from '../../src/lib/backup';
+import { onGalleryChange } from '../../src/lib/galleryChanges';
 import { mergeGallery, type LocalItem } from '../../src/lib/gallery';
 import { applyPhotoFilter, PHOTO_FILTERS, type PhotoFilter } from '../../src/lib/photoFilters';
 import type { DayCount } from '../../src/lib/gridRows';
@@ -51,9 +52,10 @@ export default function TimelineScreen() {
   // How many photos each day holds, so the grid is its full height while the
   // rest of the timeline loads behind the first page.
   const [days, setDays] = useState<DayCount[] | null>(null);
-  const [links, setLinks] = useState<{ links: Record<string, string>; backedUp: Set<string> }>({
+  const [links, setLinks] = useState<GalleryLinks>({
     links: {},
     backedUp: new Set(),
+    locked: new Set(),
   });
 
   // --- the server's photos ----------------------------------------------------
@@ -214,6 +216,17 @@ export default function TimelineScreen() {
     setRefreshing(false);
   }, [load, readPhone]);
 
+  // Photos have gone behind a password, or come out from behind one.
+  useEffect(
+    () =>
+      onGalleryChange((change) => {
+        if (!change.locks) return;
+        void getGalleryLinks().then(setLinks);
+        void load(true);
+      }),
+    [load],
+  );
+
   const onEndReached = useCallback(async () => {
     // The background fill is already on its way there.
     if (!cursor || loadingMore || filling.current) return;
@@ -231,6 +244,7 @@ export default function TimelineScreen() {
         local,
         links: links.links,
         backedUp: links.backedUp,
+        locked: links.locked,
       }),
     [server, cursor, online, local, links],
   );

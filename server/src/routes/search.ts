@@ -62,7 +62,7 @@ async function searchContent(userId: string, query: string, threshold: number, l
     JOIN assets a ON a.id = em.asset_id
     LEFT JOIN asset_exif e ON e.asset_id = a.id
     WHERE a.owner_id = ${userId}
-      AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+      AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked
     ORDER BY em.embedding <=> ${vectors.query}::vector
     LIMIT ${limit}
   `;
@@ -89,7 +89,7 @@ async function searchDetails(userId: string, query: string, limit: number): Prom
     FROM assets a
     LEFT JOIN asset_exif e ON e.asset_id = a.id
     WHERE a.owner_id = ${userId}
-      AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+      AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked
       AND (
         a.original_filename ILIKE ${pattern}
         OR e.make  ILIKE ${pattern}
@@ -186,7 +186,7 @@ export async function searchRoutes(app: FastifyInstance): Promise<void> {
         COUNT(em.asset_id)::int AS indexed
       FROM assets a
       LEFT JOIN asset_embeddings em ON em.asset_id = a.id
-      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+      WHERE a.owner_id = ${userId} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked
     `;
     const status = getMlStatus();
     return {

@@ -5,7 +5,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useKeyboardInset } from '../hooks/useKeyboardInset';
 import { api } from '../lib/api';
 import { isShared } from '../lib/invite';
-import { IconAlbums, IconChevronLeft, IconPlus, IconSpinner, IconUsers } from './Icons';
+import { IconAlbums, IconChevronLeft, IconLock, IconPlus, IconSpinner, IconUsers } from './Icons';
 import './AddToAlbumDialog.css';
 
 interface AddToAlbumDialogProps {
@@ -28,6 +28,8 @@ export function AddToAlbumDialog({ assetIds, onClose, onDone }: AddToAlbumDialog
   const albums = everyAlbum?.filter((album) => album.canEdit);
 
   const invalidate = () => {
+    // Into a locked album, they leave the page behind this.
+    for (const key of ['assets', 'buckets', 'memories']) void queryClient.invalidateQueries({ queryKey: [key] });
     void queryClient.invalidateQueries({ queryKey: ['albums'] });
     void queryClient.invalidateQueries({ queryKey: ['album-assets'] });
     void queryClient.invalidateQueries({ queryKey: ['album-activity'] });
@@ -162,7 +164,7 @@ export function AddToAlbumDialog({ assetIds, onClose, onDone }: AddToAlbumDialog
                     <IconUsers size={15} />
                   </span>
                 )}
-                <span className="dialog-album-count">{album.assetCount}</span>
+                <span className="dialog-album-count">{album.locked ? <IconLock size={15} /> : album.assetCount}</span>
               </button>
             ))
           ) : (

@@ -1,4 +1,4 @@
-import { IconArchive, IconClose, IconHeart, IconPlus, IconRestore, IconTrash } from './Icons';
+import { IconArchive, IconClose, IconHeart, IconLock, IconPlus, IconRestore, IconTrash } from './Icons';
 import './SelectionBar.css';
 
 interface SelectionBarProps {
@@ -7,6 +7,9 @@ interface SelectionBarProps {
   onFavorite?: () => void;
   onArchive?: () => void;
   onAddToAlbum?: () => void;
+  onSecure?: () => void;
+  /** Out of the secure folder. */
+  onMoveOut?: () => void;
   onDelete?: () => void;
   onRestore?: () => void;
   onDeleteForever?: () => void;
@@ -27,6 +30,8 @@ export function SelectionBar({
   onFavorite,
   onArchive,
   onAddToAlbum,
+  onSecure,
+  onMoveOut,
   onDelete,
   onRestore,
   onDeleteForever,
@@ -67,25 +72,37 @@ export function SelectionBar({
         ) : (
           <>
             {onFavorite && (
-              <button type="button" className="btn selection-action" onClick={onFavorite}>
+              <button type="button" className="btn selection-action" onClick={onFavorite} aria-label="Favourite" title="Favourite">
                 <IconHeart size={17} />
                 <span className="selection-label">Favourite</span>
               </button>
             )}
             {onAddToAlbum && (
-              <button type="button" className="btn selection-action" onClick={onAddToAlbum}>
+              <button type="button" className="btn selection-action" onClick={onAddToAlbum} aria-label="Add to album" title="Add to album">
                 <IconPlus size={17} />
                 <span className="selection-label">Add to album</span>
               </button>
             )}
             {onArchive && (
-              <button type="button" className="btn selection-action" onClick={onArchive}>
+              <button type="button" className="btn selection-action" onClick={onArchive} aria-label="Archive" title="Archive">
                 <IconArchive size={17} />
                 <span className="selection-label">Archive</span>
               </button>
             )}
+            {onSecure && (
+              <button type="button" className="btn selection-action" onClick={onSecure} aria-label="Secure folder" title="Secure folder">
+                <IconLock size={17} />
+                <span className="selection-label">Secure folder</span>
+              </button>
+            )}
+            {onMoveOut && (
+              <button type="button" className="btn selection-action" onClick={onMoveOut} aria-label="Move out" title="Move out">
+                <IconRestore size={17} />
+                <span className="selection-label">Move out</span>
+              </button>
+            )}
             {onDelete && (
-              <button type="button" className="btn selection-action is-danger" onClick={onDelete}>
+              <button type="button" className="btn selection-action is-danger" onClick={onDelete} aria-label="Delete" title="Delete">
                 <IconTrash size={17} />
                 <span className="selection-label">Delete</span>
               </button>

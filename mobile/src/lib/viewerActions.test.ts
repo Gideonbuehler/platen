@@ -13,7 +13,7 @@ const base: ViewerContext = {
 
 describe('viewer actions', () => {
   it('offers your own photo favourite, an album, share and info, then edit and delete', () => {
-    assert.deepEqual(viewerActions(base), ['favourite', 'album', 'share', 'delete', 'info', 'edit']);
+    assert.deepEqual(viewerActions(base), ['favourite', 'album', 'share', 'delete', 'info', 'edit', 'secure']);
   });
 
   it('leaves out trimming where the phone cannot trim videos', () => {
@@ -23,9 +23,14 @@ describe('viewer actions', () => {
       'share',
       'delete',
       'info',
+      'secure',
     ]);
     assert.ok(viewerActions({ ...base, video: true, canTrim: true }).includes('edit'));
     assert.ok(viewerActions({ ...base, video: false, canTrim: false }).includes('edit'), 'photos are always editable');
+  });
+
+  it('offers only what keeps a locked photo locked', () => {
+    assert.deepEqual(viewerActions({ ...base, locked: true }), ['share', 'delete', 'info']);
   });
 
   it('offers an album only for your own photos', () => {

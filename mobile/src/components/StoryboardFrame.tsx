@@ -3,6 +3,7 @@ import { PixelRatio, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Image, type ImageSource } from 'expo-image';
 import type { VideoStoryboard } from '../types';
 import { spriteOffset, spriteSize } from '../lib/storyboard';
+import { imageCache } from '../lib/unlocks';
 
 /**
  * One frame of a video's storyboard, `width` × `height` points.
@@ -52,7 +53,7 @@ export const StoryboardFrame = memo(function StoryboardFrame({
           ],
         }}
         contentFit="fill"
-        cachePolicy="memory-disk"
+        cachePolicy={imageCache()}
         transition={0}
         onLoad={onLoad}
         onError={onError}

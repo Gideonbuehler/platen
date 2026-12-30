@@ -7,6 +7,16 @@ import { sql } from '../db/index.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { assetColumnsWithExif, toAssetDto, type AssetRow } from '../lib/mappers.js';
 import { auth, requireAuth } from '../middleware/auth.js';
+import { hashPassword } from '../services/auth.js';
+import {
+  checkAccountPassword,
+  lockedError,
+  shownInAlbum,
+  unlockAlbum,
+  unlockNewAlbum,
+  unlocksOf,
+  type Unlocks,
+} from '../services/locks.js';
 import { addedText, notifyAlbum } from '../services/notify.js';
 
 /** How long an invitation link works. */
@@ -28,16 +38,21 @@ interface AlbumRow {
   can_edit: boolean | null;
   mirror_device_id: string | null;
   mirror_source_id: string | null;
+  password_hash: string | null;
+  cover_hidden: boolean;
 }
 
-export const toAlbumDto = (row: AlbumRow, userId: string): Album => ({
+/** Its cover and size are left out while it is locked: `unlocked` says that this request has its password. */
+export const toAlbumDto = (row: AlbumRow, userId: string, unlocked = false): Album => ({
   id: row.id,
   ownerId: row.owner_id,
   name: row.name,
   description: row.description,
-  coverAssetId: row.cover_asset_id,
-  coverThumbhash: row.cover_thumbhash,
-  assetCount: Number(row.asset_count),
+  coverAssetId: row.cover_hidden || row.password_hash ? null : row.cover_asset_id,
+  coverThumbhash: row.cover_hidden || row.password_hash ? null : row.cover_thumbhash,
+  coverHidden: row.cover_hidden,
+  locked: row.password_hash !== null,
+  assetCount: row.password_hash && !unlocked ? 0 : Number(row.asset_count),
   sharedWith: row.shared_with ?? [],
   ownerName: row.owner_name,
   canEdit: row.owner_id === userId || row.can_edit === true,
@@ -52,12 +67,13 @@ export const toAlbumDto = (row: AlbumRow, userId: string): Album => ({
 
 /** The columns of an album as seen by `userId`, for the queries below. */
 const albumColumns = (userId: string) => sql`
-  al.id, al.owner_id, al.name, al.description, al.cover_asset_id,
+  al.id, al.owner_id, al.name, al.description, cover.id AS cover_asset_id, cover.thumbhash AS cover_thumbhash,
+  al.password_hash, al.cover_hidden,
   al.created_at, al.updated_at, al.mirror_device_id, al.mirror_source_id,
   (SELECT name FROM users WHERE id = al.owner_id) AS owner_name,
-  (SELECT thumbhash FROM assets WHERE id = al.cover_asset_id) AS cover_thumbhash,
   (SELECT COUNT(*)::int FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
-    WHERE aa.album_id = al.id AND a.deleted_at IS NULL AND a.live_photo_id IS NULL) AS asset_count,
+    WHERE aa.album_id = al.id AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+      AND NOT a.in_secure AND (NOT a.is_locked OR al.password_hash IS NOT NULL)) AS asset_count,
   (SELECT COALESCE(json_agg(json_build_object('id', u.id, 'name', u.name, 'email', u.email, 'canEdit', au.can_edit)
                             ORDER BY au.joined_at), '[]'::json)
      FROM album_users au JOIN users u ON u.id = au.user_id
@@ -65,18 +81,36 @@ const albumColumns = (userId: string) => sql`
   (SELECT au.can_edit FROM album_users au WHERE au.album_id = al.id AND au.user_id = ${userId}) AS can_edit
 `;
 
+/** Its chosen cover; or if that one is locked elsewhere, its newest photo that is not. */
+const withCover = sql`
+  LEFT JOIN LATERAL (
+    SELECT a.id, a.thumbhash FROM assets a
+    WHERE a.id = al.cover_asset_id AND NOT a.is_locked
+    UNION ALL
+    (SELECT a.id, a.thumbhash FROM assets chosen, album_assets aa JOIN assets a ON a.id = aa.asset_id
+     WHERE chosen.id = al.cover_asset_id AND chosen.is_locked AND aa.album_id = al.id
+       AND a.deleted_at IS NULL AND a.live_photo_id IS NULL AND NOT a.is_locked
+     ORDER BY a.taken_at DESC LIMIT 1)
+    LIMIT 1
+  ) cover ON true
+`;
+
 /**
  * Albums a user can see: their own, plus any shared with them. `canEdit`
  * distinguishes "can add photos" from "can rename or delete".
+ *
+ * One with a password also takes that, given by the request's unlock tokens.
+ * `evenLocked` is for what shows nothing of it.
  */
 export async function loadAccessibleAlbum(
   albumId: string,
   userId: string,
   need: 'read' | 'edit' | 'own',
+  unlocks: Unlocks | 'evenLocked',
 ): Promise<AlbumRow> {
   const rows = await sql<AlbumRow[]>`
     SELECT ${albumColumns(userId)}
-    FROM albums al
+    FROM albums al ${withCover}
     WHERE al.id = ${albumId}
   `;
 
@@ -93,18 +127,73 @@ export async function loadAccessibleAlbum(
   if (need === 'read' && !isOwner && !isShared) {
     throw forbidden('You do not have access to that album.');
   }
+  if (row.password_hash && unlocks !== 'evenLocked' && !unlocks.albumIds.includes(row.id)) {
+    throw lockedError('This album is locked.');
+  }
 
   return row;
 }
 
+/** An album as `userId` sees it now, locked or not. */
+async function albumDto(id: string, userId: string, unlocks: Unlocks | 'evenLocked'): Promise<Album> {
+  const row = await loadAccessibleAlbum(id, userId, 'read', 'evenLocked');
+  return toAlbumDto(row, userId, unlocks !== 'evenLocked' && unlocks.albumIds.includes(id));
+}
+
+const PASSWORD_ATTEMPTS = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
+
 export async function albumRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
+
+  /** Opens a locked album for an hour. */
+  app.post('/:id/unlock', PASSWORD_ATTEMPTS, async (request) => {
+    const { userId } = auth(request);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const { password } = z.object({ password: z.string().min(1).max(200) }).parse(request.body);
+    const { password_hash } = await loadAccessibleAlbum(id, userId, 'read', 'evenLocked');
+    if (!password_hash) throw badRequest('This album has no password.');
+    return unlockAlbum(userId, { id, password_hash }, password);
+  });
+
+  /**
+   * Sets its password, or changes it. Changing takes the present one (the album
+   * being open), or the account's for when that is forgotten.
+   */
+  app.put('/:id/lock', PASSWORD_ATTEMPTS, async (request) => {
+    const { userId } = auth(request);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const { password, accountPassword } = z
+      .object({
+        password: z.string().min(4, 'Use at least 4 characters.').max(200),
+        accountPassword: z.string().max(200).optional(),
+      })
+      .parse(request.body);
+    await mayChangeLock(id, userId, accountPassword, await unlocksOf(request));
+    const passwordHash = await hashPassword(password);
+    await sql`UPDATE albums SET password_hash = ${passwordHash} WHERE id = ${id}`;
+    return unlockNewAlbum(userId, id, passwordHash);
+  });
+
+  /** Takes the password off: its photos show everywhere again. */
+  app.delete('/:id/lock', PASSWORD_ATTEMPTS, async (request, reply) => {
+    const { userId } = auth(request);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const { accountPassword } = z.object({ accountPassword: z.string().max(200).optional() }).parse(request.body ?? {});
+    await mayChangeLock(id, userId, accountPassword, await unlocksOf(request));
+    await sql`UPDATE albums SET password_hash = NULL WHERE id = ${id}`;
+    return reply.code(204).send();
+  });
+
+  const mayChangeLock = async (id: string, userId: string, accountPassword: string | undefined, unlocks: Unlocks) => {
+    if (accountPassword) await checkAccountPassword(userId, accountPassword);
+    await loadAccessibleAlbum(id, userId, 'own', accountPassword ? 'evenLocked' : unlocks);
+  };
 
   app.get('/', async (request) => {
     const { userId } = auth(request);
     const rows = await sql<AlbumRow[]>`
       SELECT ${albumColumns(userId)}
-      FROM albums al
+      FROM albums al ${withCover}
       WHERE al.owner_id = ${userId}
          OR EXISTS (SELECT 1 FROM album_users au WHERE au.album_id = al.id AND au.user_id = ${userId})
       ORDER BY al.updated_at DESC
@@ -136,7 +225,7 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
         await tx`
           INSERT INTO album_assets (album_id, asset_id, added_by)
           SELECT DISTINCT ${album.id}::uuid, COALESCE(a.live_photo_id, a.id), ${userId}::uuid FROM assets a
-          WHERE a.id = ANY(${body.assetIds}::uuid[]) AND a.owner_id = ${userId}
+          WHERE a.id = ANY(${body.assetIds}::uuid[]) AND a.owner_id = ${userId} AND NOT a.in_secure
           ON CONFLICT DO NOTHING
         `;
         await tx`
@@ -148,19 +237,20 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       return album.id;
     });
 
-    return reply.code(201).send(toAlbumDto(await loadAccessibleAlbum(albumId, userId, 'read'), userId));
+    return reply.code(201).send(await albumDto(albumId, userId, 'evenLocked'));
   });
 
   app.get('/:id', async (request) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    return toAlbumDto(await loadAccessibleAlbum(id, userId, 'read'), userId);
+    // Its name shows even while it is locked, over the question for the password.
+    return albumDto(id, userId, await unlocksOf(request));
   });
 
   app.get('/:id/assets', async (request) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    await loadAccessibleAlbum(id, userId, 'read');
+    const album = await loadAccessibleAlbum(id, userId, 'read', await unlocksOf(request));
 
     const rows = await sql<AssetRow[]>`
       SELECT ${sql.unsafe(assetColumnsWithExif())}
@@ -168,6 +258,7 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       JOIN assets a ON a.id = aa.asset_id
       LEFT JOIN asset_exif e ON e.asset_id = a.id
       WHERE aa.album_id = ${id} AND a.deleted_at IS NULL AND a.live_photo_id IS NULL
+        AND ${shownInAlbum(album.password_hash !== null)}
       ORDER BY a.taken_at DESC, a.id DESC
     `;
     return { items: rows.map(toAssetDto), nextCursor: null };
@@ -181,25 +272,29 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
         name: z.string().min(1).max(200).optional(),
         description: z.string().max(2000).nullable().optional(),
         coverAssetId: z.string().uuid().nullable().optional(),
+        coverHidden: z.boolean().optional(),
       })
       .parse(request.body);
 
-    await loadAccessibleAlbum(id, userId, 'own');
+    const unlocks = await unlocksOf(request);
+    await loadAccessibleAlbum(id, userId, 'own', unlocks);
 
     await sql`
       UPDATE albums SET
         name           = COALESCE(${body.name ?? null}, name),
         description    = ${body.description === undefined ? sql`description` : body.description},
+        cover_hidden   = COALESCE(${body.coverHidden ?? null}, cover_hidden),
         cover_asset_id = ${body.coverAssetId === undefined ? sql`cover_asset_id` : body.coverAssetId}
       WHERE id = ${id}
     `;
-    return toAlbumDto(await loadAccessibleAlbum(id, userId, 'read'), userId);
+    return albumDto(id, userId, unlocks);
   });
 
   app.delete('/:id', async (request, reply) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    await loadAccessibleAlbum(id, userId, 'own');
+    // Not without its password: its photos show everywhere again afterwards.
+    await loadAccessibleAlbum(id, userId, 'own', await unlocksOf(request));
     // Deleting an album never deletes the photos in it.
     await sql`DELETE FROM albums WHERE id = ${id}`;
     return reply.code(204).send();
@@ -222,12 +317,13 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       })
       .parse(request.body);
 
-    const album = await loadAccessibleAlbum(id, userId, 'edit');
+    // Putting photos into a locked album shows nothing of it.
+    const album = await loadAccessibleAlbum(id, userId, 'edit', 'evenLocked');
 
     const added = await sql<{ asset_id: string }[]>`
       INSERT INTO album_assets (album_id, asset_id, added_by)
       SELECT DISTINCT ${id}::uuid, COALESCE(a.live_photo_id, a.id), ${userId}::uuid FROM assets a
-      WHERE a.id = ANY(${assetIds}::uuid[]) AND a.owner_id = ${userId} AND a.deleted_at IS NULL
+      WHERE a.id = ANY(${assetIds}::uuid[]) AND a.owner_id = ${userId} AND a.deleted_at IS NULL AND NOT a.in_secure
       ON CONFLICT DO NOTHING
       RETURNING asset_id
     `;
@@ -274,7 +370,7 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       .object({ assetIds: z.array(z.string().uuid()).min(1).max(5000) })
       .parse(request.body);
 
-    const album = await loadAccessibleAlbum(id, userId, 'edit');
+    const album = await loadAccessibleAlbum(id, userId, 'edit', await unlocksOf(request));
     // Someone it is shared with takes out only what they put in; the owner, anything.
     // What a phone album's mirror put in is remembered: the next sync may put
     // it back, which is not news (see albumMirrors.ts).
@@ -299,7 +395,8 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       .object({ email: z.string().email(), canEdit: z.boolean().default(false) })
       .parse(request.body);
 
-    await loadAccessibleAlbum(id, userId, 'own');
+    const unlocks = await unlocksOf(request);
+    await loadAccessibleAlbum(id, userId, 'own', unlocks);
 
     const targets = await sql<{ id: string }[]>`SELECT id FROM users WHERE email = ${body.email}`;
     const target = targets[0];
@@ -311,7 +408,7 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       VALUES (${id}, ${target.id}, ${body.canEdit})
       ON CONFLICT (album_id, user_id) DO UPDATE SET can_edit = EXCLUDED.can_edit
     `;
-    return toAlbumDto(await loadAccessibleAlbum(id, userId, 'read'), userId);
+    return albumDto(id, userId, unlocks);
   });
 
   app.delete('/:id/share/:userId', async (request, reply) => {
@@ -321,7 +418,7 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
       .parse(request.params);
 
     // The owner takes anyone out; anyone may leave.
-    await loadAccessibleAlbum(params.id, userId, params.userId === userId ? 'read' : 'own');
+    await loadAccessibleAlbum(params.id, userId, params.userId === userId ? 'read' : 'own', 'evenLocked');
     await sql`DELETE FROM album_users WHERE album_id = ${params.id} AND user_id = ${params.userId}`;
     return reply.code(204).send();
   });
@@ -335,7 +432,7 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const { canEdit } = z.object({ canEdit: z.boolean().default(true) }).parse(request.body ?? {});
     // Inviting takes the right to add, so whoever invites can pass it on.
-    await loadAccessibleAlbum(id, userId, 'edit');
+    await loadAccessibleAlbum(id, userId, 'edit', await unlocksOf(request));
     const grantEdit = canEdit;
 
     const token = randomBytes(18).toString('base64url');
