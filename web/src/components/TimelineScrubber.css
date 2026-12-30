@@ -129,10 +129,96 @@
   animation: fade-in var(--duration-fast) var(--ease);
 }
 
-/* Too narrow to hit accurately with a thumb, and mobile has momentum scroll
-   that makes it less necessary. */
+.scrubber-handle {
+  display: none;
+}
+
+/* On a phone or tablet: a handle at the edge while the page moves, as in the
+   app. Only the handle takes touches; the photos beside it keep theirs. */
 @media (max-width: 860px), (hover: none) {
   .scrubber {
+    top: calc(var(--space-6) + var(--safe-top) + 24px);
+    bottom: calc(124px + var(--safe-bottom));
+    pointer-events: none;
+  }
+
+  .scrubber .scrubber-thumb,
+  .scrubber .scrubber-tick-line,
+  .scrubber .scrubber-track {
     display: none;
+  }
+
+  /* Bigger than it looks, for a thumb. */
+  .scrubber-handle {
+    position: absolute;
+    right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    width: 52px;
+    height: 60px;
+    margin-top: -30px;
+    touch-action: none;
+    opacity: 0;
+    transform: translateX(24px);
+    transition:
+      opacity var(--duration-base) var(--ease),
+      transform var(--duration-base) var(--ease);
+  }
+
+  .scrubber-handle span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 46px;
+    border: 1px solid var(--glass-edge);
+    border-right: 0;
+    border-radius: 23px 0 0 23px;
+    background: var(--accent-strong);
+    box-shadow: var(--shadow-md);
+  }
+
+  /* Up and down, drawn as two arrowheads. */
+  .scrubber-handle span::before {
+    content: '';
+    width: 10px;
+    height: 20px;
+    background: #fff;
+    clip-path: polygon(50% 0, 100% 35%, 0 35%, 0 65%, 100% 65%, 50% 100%, 0 65%, 0 35%);
+  }
+
+  .scrubber.is-scrolling .scrubber-handle,
+  .scrubber.is-dragging .scrubber-handle {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+
+  .scrubber-bubble {
+    right: 62px;
+    padding: 10px 16px;
+    border-radius: var(--radius-full);
+    background: var(--glass-solid);
+    font-size: var(--text-md);
+  }
+
+  /* The years beside it only while it is held, clear of the photos behind. */
+  .scrubber .scrubber-tick-label {
+    right: 36px;
+    padding: 2px 8px;
+    border-radius: var(--radius-full);
+    background: var(--glass-solid);
+    color: var(--text-secondary);
+    opacity: 0;
+  }
+
+  .scrubber.is-dragging .scrubber-tick-label {
+    opacity: 1;
+  }
+
+  .scrubber.is-dragging .scrubber-handle,
+  .scrubber.is-dragging .scrubber-bubble {
+    z-index: 1;
   }
 }

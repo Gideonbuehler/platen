@@ -73,3 +73,8 @@
   padding: var(--space-6) 0;
   color: var(--text-tertiary);
 }
+
+/* Photos from a date on: the newer ones are not above them. */
+.timeline-newest {
+  margin-bottom: var(--space-4);
+}

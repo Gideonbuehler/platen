@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GridSizeControl } from '../components/GridSizeControl';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Asset } from '@platen/shared';
@@ -57,12 +57,21 @@ export function TimelinePage({ variant }: { variant: TimelineVariant }) {
     error,
     hasNextPage,
     isFetchingNextPage,
+    isPlaceholderData,
     fetchNextPage,
     toggleFavorite,
     deleteAssets,
     restoreAssets,
     archiveAssets,
   } = useTimeline(variant, jumpFrom);
+
+  // Jumped: to the top of the new photos, once they are here.
+  const shownFrom = useRef(jumpFrom);
+  useEffect(() => {
+    if (isPlaceholderData || shownFrom.current === jumpFrom) return;
+    shownFrom.current = jumpFrom;
+    window.scrollTo({ top: 0 });
+  }, [isPlaceholderData, jumpFrom]);
 
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -109,8 +118,8 @@ export function TimelinePage({ variant }: { variant: TimelineVariant }) {
   );
 
   const loadMore = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+    if (hasNextPage && !isFetchingNextPage && !isPlaceholderData) void fetchNextPage();
+  }, [hasNextPage, isFetchingNextPage, isPlaceholderData, fetchNextPage]);
 
   // Wait for the "On this day" strip together with the first page, so the
   // grid appears in its final place instead of jumping down when the strip
@@ -148,7 +157,13 @@ export function TimelinePage({ variant }: { variant: TimelineVariant }) {
         {total > 0 && <GridSizeControl />}
       </header>
 
-      {variant === 'all' && (
+      {jumpFrom && (
+        <button type="button" className="btn btn-secondary timeline-newest" onClick={() => setJumpFrom(undefined)}>
+          Back to newest
+        </button>
+      )}
+
+      {variant === 'all' && !jumpFrom && (
         <MemoriesStrip onOpen={(memoryAssets, index) => setMemoryView({ assets: memoryAssets, index })} />
       )}
 
@@ -182,8 +197,8 @@ export function TimelinePage({ variant }: { variant: TimelineVariant }) {
           onJump={(date) => {
             // Buckets are local dates; the API wants an instant. End-of-day
             // UTC covers every photo taken on that date whatever its offset.
-            setJumpFrom(`${date}T23:59:59.999Z`);
-            window.scrollTo({ top: 0 });
+            setJumpFrom(date === buckets[0]?.date ? undefined : `${date}T23:59:59.999Z`);
+            setVisibleDate(date);
           }}
         />
       )}
