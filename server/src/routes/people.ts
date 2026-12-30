@@ -10,7 +10,7 @@ import { queryBoolean } from '../lib/query.js';
 import { assetColumnsWithExif, toAssetDto, type AssetRow } from '../lib/mappers.js';
 import { thumbsPath } from '../lib/storage.js';
 import { auth, MEDIA_ROUTE, requireAuth } from '../middleware/auth.js';
-import { mergePeople } from '../services/clustering.js';
+import { mergePeople, reassignFaces } from '../services/clustering.js';
 import { getFaceStatus } from '../services/faces.js';
 import { mayTouch, unlocksOf } from '../services/locks.js';
 import { enqueueMany } from '../jobs/queue.js';
@@ -25,9 +25,9 @@ interface PersonRow {
   asset_count: number;
 }
 
-/** Never a face out of a locked photo: another of theirs, if they have one. */
+/** The one picked, unless it turned out to be someone else's. Never a face out of a locked photo: another of theirs, if they have one. */
 const coverFace = sql`
-  COALESCE((SELECT id FROM open_faces WHERE id = p.cover_face_id),
+  COALESCE((SELECT id FROM open_faces WHERE id = p.cover_face_id AND person_id = p.id),
            (SELECT id FROM open_faces WHERE person_id = p.id ORDER BY score DESC LIMIT 1)) AS cover_face_id
 `;
 
@@ -39,6 +39,30 @@ const toPersonDto = (row: PersonRow): Person => ({
   assetCount: Number(row.asset_count),
   isHidden: row.is_hidden,
   createdAt: row.created_at.toISOString(),
+});
+
+interface FaceRow {
+  id: string;
+  asset_id: string;
+  person_id: string | null;
+  bbox_x: number;
+  bbox_y: number;
+  bbox_w: number;
+  bbox_h: number;
+  score: number;
+  is_confirmed: boolean;
+}
+
+const toFaceDto = (row: FaceRow): Face => ({
+  id: row.id,
+  assetId: row.asset_id,
+  personId: row.person_id,
+  x: row.bbox_x,
+  y: row.bbox_y,
+  width: row.bbox_w,
+  height: row.bbox_h,
+  score: row.score,
+  isConfirmed: row.is_confirmed,
 });
 
 async function loadOwnedPerson(personId: string, userId: string): Promise<PersonRow> {
@@ -117,7 +141,9 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
       GROUP BY p.id
       HAVING (COUNT(f.id) >= ${config.FACE_MIN_CLUSTER_SIZE} OR p.name IS NOT NULL)
         -- Someone only seen in locked photos is not mentioned.
-        AND (COUNT(f.id) > 0 OR NOT EXISTS (SELECT 1 FROM faces WHERE person_id = p.id))
+        AND (COUNT(f.id) > 0 OR NOT EXISTS (
+          SELECT 1 FROM faces lf JOIN assets la ON la.id = lf.asset_id WHERE lf.person_id = p.id AND la.is_locked
+        ))
       ORDER BY (p.name IS NULL), COUNT(f.id) DESC
     `;
 
@@ -145,6 +171,23 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
       ORDER BY a.taken_at DESC, a.id DESC
     `;
     return { items: rows.map(toAssetDto), nextCursor: null };
+  });
+
+  /** Their faces, newest photo first, to pick their picture from. */
+  app.get('/:id/faces', async (request) => {
+    const { userId } = auth(request);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    await loadOwnedPerson(id, userId);
+
+    const rows = await sql<FaceRow[]>`
+      SELECT f.id, f.asset_id, f.person_id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
+             f.score, f.is_confirmed
+      FROM open_faces f
+      JOIN assets a ON a.id = f.asset_id
+      WHERE f.person_id = ${id} AND f.thumb_path IS NOT NULL AND a.owner_id = ${userId}
+      ORDER BY a.taken_at DESC, f.id
+    `;
+    return rows.map(toFaceDto);
   });
 
   app.patch('/:id', async (request) => {
@@ -287,6 +330,30 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
     return { merged: personIds.length, facesMoved: moved };
   });
 
+  /** "Not them": their faces in these photos go to someone else, or just away. */
+  app.post('/:id/reassign', async (request) => {
+    const { userId } = auth(request);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const { assetIds, to } = z
+      .object({
+        assetIds: z.array(z.string().uuid()).min(1).max(5000),
+        to: z
+          .union([
+            z.object({ personId: z.string().uuid() }).strict(),
+            z.object({ name: z.string().trim().min(1).max(120) }).strict(),
+          ])
+          .nullable(),
+      })
+      .parse(request.body);
+
+    await loadOwnedPerson(id, userId);
+    if (to && 'personId' in to) {
+      if (to.personId === id) throw badRequest('They are already with that person.');
+      await loadOwnedPerson(to.personId, userId);
+    }
+    return { moved: await reassignFaces(userId, id, assetIds, to) };
+  });
+
   /**
    * Detaches one face from its group.
    *
@@ -321,19 +388,7 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
     const { userId } = auth(request);
     const { assetId } = z.object({ assetId: z.string().uuid() }).parse(request.params);
 
-    const rows = await sql<
-      {
-        id: string;
-        asset_id: string;
-        person_id: string | null;
-        bbox_x: number;
-        bbox_y: number;
-        bbox_w: number;
-        bbox_h: number;
-        score: number;
-        is_confirmed: boolean;
-      }[]
-    >`
+    const rows = await sql<FaceRow[]>`
       SELECT f.id, f.asset_id, f.person_id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
              f.score, f.is_confirmed
       FROM faces f
@@ -342,19 +397,7 @@ export async function peopleRoutes(app: FastifyInstance): Promise<void> {
       ORDER BY f.bbox_x
     `;
 
-    return rows.map(
-      (row): Face => ({
-        id: row.id,
-        assetId: row.asset_id,
-        personId: row.person_id,
-        x: row.bbox_x,
-        y: row.bbox_y,
-        width: row.bbox_w,
-        height: row.bbox_h,
-        score: row.score,
-        isConfirmed: row.is_confirmed,
-      }),
-    );
+    return rows.map(toFaceDto);
   });
 
   /** The cropped face image used as an avatar. */

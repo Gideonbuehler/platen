@@ -66,6 +66,17 @@
   color: var(--danger);
 }
 
+/* One more button than elsewhere: on a person's page. */
+.selection-bar.is-wide {
+  max-width: 880px;
+}
+
+@media (max-width: 1220px) {
+  .selection-bar.is-wide .selection-label {
+    display: none;
+  }
+}
+
 @media (max-width: 860px) {
   .selection-bar {
     left: calc(var(--space-3) + var(--safe-left));
@@ -99,5 +110,9 @@
   .selection-actions .selection-action {
     width: 42px;
     padding: 0;
+  }
+
+  .selection-bar.is-wide .selection-action {
+    width: 36px;
   }
 }

@@ -1,4 +1,5 @@
 import { config } from '../config.js';
+import type { FaceDestination } from '@platen/shared';
 import { sql } from '../db/index.js';
 
 /**
@@ -104,7 +105,7 @@ export async function refreshCoverFaces(ownerId: string): Promise<void> {
     WHERE p.owner_id = ${ownerId}
       AND (
         p.cover_face_id IS NULL
-        OR NOT EXISTS (SELECT 1 FROM faces f WHERE f.id = p.cover_face_id)
+        OR NOT EXISTS (SELECT 1 FROM faces f WHERE f.id = p.cover_face_id AND f.person_id = p.id)
       )
   `;
 }
@@ -148,4 +149,67 @@ export async function mergePeople(
 
     return moved.length;
   });
+}
+
+/**
+ * Takes a person's faces in these photos away from them: to someone else, to
+ * someone new, or, with no one named, each to a person of its own, as
+ * detaching a single face does. Nobody sees those until they are named or
+ * grow, and the photos themselves stay where they are.
+ *
+ * Returns how many faces moved. The caller has checked that both people are
+ * the owner's.
+ */
+export async function reassignFaces(
+  ownerId: string,
+  fromId: string,
+  assetIds: string[],
+  to: FaceDestination,
+): Promise<number> {
+  const moved = await sql.begin(async (tx) => {
+    const faces = await tx<{ id: string }[]>`
+      SELECT f.id FROM open_faces f JOIN assets a ON a.id = f.asset_id
+      WHERE f.person_id = ${fromId} AND f.asset_id = ANY(${assetIds}::uuid[]) AND a.owner_id = ${ownerId}
+    `;
+    const faceIds = faces.map((face) => face.id);
+    if (faceIds.length === 0) return 0;
+
+    const targets: string[] = [];
+    if (to === null) {
+      const made = await tx<{ id: string }[]>`
+        INSERT INTO people (owner_id, cover_face_id)
+        SELECT ${ownerId}, face FROM unnest(${faceIds}::uuid[]) AS face RETURNING id
+      `;
+      targets.push(...made.map((person) => person.id));
+      await tx`
+        UPDATE faces f SET person_id = p.id, is_confirmed = true
+        FROM people p WHERE p.id = ANY(${targets}::uuid[]) AND p.cover_face_id = f.id
+      `;
+    } else {
+      let targetId: string;
+      if ('personId' in to) {
+        targetId = to.personId;
+      } else {
+        const [made] = await tx<{ id: string }[]>`
+          INSERT INTO people (owner_id, name) VALUES (${ownerId}, ${to.name}) RETURNING id
+        `;
+        targetId = made!.id;
+      }
+      targets.push(targetId);
+      await tx`UPDATE faces SET person_id = ${targetId}, is_confirmed = true WHERE id = ANY(${faceIds}::uuid[])`;
+      await tx`UPDATE people SET updated_at = now() WHERE id = ${targetId}`;
+    }
+
+    // Not the same person, then: do not suggest merging them back.
+    await tx`
+      INSERT INTO person_merge_dismissals (person_a, person_b)
+      SELECT LEAST(${fromId}::uuid, other), GREATEST(${fromId}::uuid, other) FROM unnest(${targets}::uuid[]) AS other
+      ON CONFLICT DO NOTHING
+    `;
+    return faceIds.length;
+  });
+
+  await pruneEmptyPeople(ownerId);
+  await refreshCoverFaces(ownerId);
+  return moved;
 }

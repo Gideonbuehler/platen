@@ -612,6 +612,11 @@ are offered as a pair to merge: at the top of **People** on the web, and under
 **For You** on the phone. People already given different names are never
 paired, and "Not the same" is remembered.
 
+When the grouping is wrong about a photo, open the person on the web, select
+it (one or many) and choose **Not them**: say who it is, or just take it out.
+**Change picture** there picks the face shown for them. Scanning all faces
+again starts the grouping over, and with it these corrections.
+
 Note the models are published for non-commercial research use. Fine for a
 personal library; check the licence before shipping anything built on it.
 

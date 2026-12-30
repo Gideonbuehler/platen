@@ -1,4 +1,4 @@
-import { IconArchive, IconClose, IconHeart, IconLock, IconPlus, IconRestore, IconTrash } from './Icons';
+import { IconArchive, IconClose, IconHeart, IconLock, IconPlus, IconRestore, IconTrash, IconUsers } from './Icons';
 import './SelectionBar.css';
 
 interface SelectionBarProps {
@@ -10,6 +10,8 @@ interface SelectionBarProps {
   onSecure?: () => void;
   /** Out of the secure folder. */
   onMoveOut?: () => void;
+  /** On a person's page: these are of someone else. */
+  onNotThem?: () => void;
   onDelete?: () => void;
   onRestore?: () => void;
   onDeleteForever?: () => void;
@@ -32,6 +34,7 @@ export function SelectionBar({
   onAddToAlbum,
   onSecure,
   onMoveOut,
+  onNotThem,
   onDelete,
   onRestore,
   onDeleteForever,
@@ -40,7 +43,7 @@ export function SelectionBar({
   if (count === 0) return null;
 
   return (
-    <div className="selection-bar glass" role="toolbar" aria-label={`${count} selected`}>
+    <div className={`selection-bar glass${onNotThem ? ' is-wide' : ''}`} role="toolbar" aria-label={`${count} selected`}>
       <button type="button" className="btn btn-icon selection-btn" onClick={onClear} aria-label="Clear selection">
         <IconClose size={18} />
       </button>
@@ -71,6 +74,12 @@ export function SelectionBar({
           </>
         ) : (
           <>
+            {onNotThem && (
+              <button type="button" className="btn selection-action" onClick={onNotThem} aria-label="Not them" title="Not them">
+                <IconUsers size={17} />
+                <span className="selection-label">Not them</span>
+              </button>
+            )}
             {onFavorite && (
               <button type="button" className="btn selection-action" onClick={onFavorite} aria-label="Favourite" title="Favourite">
                 <IconHeart size={17} />
