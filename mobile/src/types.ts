@@ -198,6 +198,11 @@ export interface ShareLink {
   createdAt: string;
 }
 
+/** A person's one PIN for all the albums they lock. Null until they choose one. */
+export interface AlbumPin {
+  length: number | null;
+}
+
 export interface Album {
   id: string;
   ownerId: string;
@@ -209,6 +214,8 @@ export interface Album {
   assetCount: number;
   /** It has a password; until it is given, no cover and a count of 0. Absent from older servers. */
   locked?: boolean;
+  /** While locked: how many digits its PIN has. Null when its password is from before PINs. */
+  pinLength?: number | null;
   /** Its owner chose to show no cover. */
   coverHidden?: boolean;
   sharedWith: AlbumMember[];

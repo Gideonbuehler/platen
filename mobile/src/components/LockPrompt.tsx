@@ -13,6 +13,7 @@ export function LockPrompt({
   hint,
   label,
   account = false,
+  pinLength,
   open,
   children,
 }: {
@@ -22,6 +23,8 @@ export function LockPrompt({
   label: string;
   /** It is the account's password, which the phone may fill in. */
   account?: boolean;
+  /** A PIN of this many digits: opens by itself once they are typed. */
+  pinLength?: number | null;
   open: (password: string) => Promise<{ token: string; expiresIn: number }>;
   children?: ReactNode;
 }) {
@@ -31,12 +34,12 @@ export function LockPrompt({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const submit = async () => {
-    if (!password || busy) return;
+  const submit = async (typed = password) => {
+    if (!typed || busy) return;
     setBusy(true);
     setError(null);
     try {
-      unlock(scope, await open(password));
+      unlock(scope, await open(typed));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not open it.');
       setPassword('');
@@ -55,12 +58,19 @@ export function LockPrompt({
       <Text style={styles.hint}>{hint}</Text>
       <TextInput
         value={password}
-        onChangeText={setPassword}
+        onChangeText={(text) => {
+          if (busy) return;
+          const typed = pinLength ? text.replace(/\D/g, '') : text;
+          setPassword(typed);
+          if (typed.length === pinLength) void submit(typed);
+        }}
         placeholder={label}
         accessibilityLabel={label}
         placeholderTextColor={palette.textTertiary}
         style={styles.input}
         secureTextEntry
+        keyboardType={pinLength ? 'number-pad' : 'default'}
+        maxLength={pinLength ?? undefined}
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete={account ? 'current-password' : 'off'}

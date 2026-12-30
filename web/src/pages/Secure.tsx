@@ -137,6 +137,7 @@ function SecurePhotos() {
           index={viewing}
           onIndexChange={setViewing}
           onClose={() => setViewing(null)}
+          canAddToAlbum={false}
           onDelete={
             trashed
               ? undefined

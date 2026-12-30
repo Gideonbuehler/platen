@@ -167,6 +167,25 @@ export const IconPlus = (p: IconProps) => (
   </Svg>
 );
 
+export const IconFilter = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 7h16M7 12h10M10 17h4" />
+  </Svg>
+);
+
+export const IconSort = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5" />
+  </Svg>
+);
+
+export const IconAddToAlbum = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3" y="6" width="18" height="15" rx="2.5" />
+    <path d="M6 3h12M12 10v7M8.5 13.5h7" />
+  </Svg>
+);
+
 export const IconCheck = (p: IconProps) => (
   <Svg {...p} strokeWidth={p.strokeWidth ?? 2.2}>
     <path d="m5 12.5 4.5 4.5L19 7" />

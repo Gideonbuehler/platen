@@ -2,18 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { Album, AlbumInvite } from '@platen/shared';
+import type { AlbumPin, Album, AlbumInvite } from '@platen/shared';
 import { sql } from '../db/index.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { assetColumnsWithExif, toAssetDto, type AssetRow } from '../lib/mappers.js';
 import { auth, requireAuth } from '../middleware/auth.js';
-import { hashPassword } from '../services/auth.js';
+
 import {
   checkAccountPassword,
   lockedError,
   shownInAlbum,
+  albumPin,
+  checkPin,
+  setAlbumPin,
   unlockAlbum,
-  unlockNewAlbum,
   unlocksOf,
   type Unlocks,
 } from '../services/locks.js';
@@ -21,6 +23,8 @@ import { addedText, notifyAlbum } from '../services/notify.js';
 
 /** How long an invitation link works. */
 const INVITE_DAYS = 30;
+
+const newPin = z.string().regex(/^[0-9]{4,6}$/, 'Use a PIN of 4 to 6 digits.');
 
 interface AlbumRow {
   id: string;
@@ -39,6 +43,7 @@ interface AlbumRow {
   mirror_device_id: string | null;
   mirror_source_id: string | null;
   password_hash: string | null;
+  pin_length: number | null;
   cover_hidden: boolean;
 }
 
@@ -52,6 +57,7 @@ export const toAlbumDto = (row: AlbumRow, userId: string, unlocked = false): Alb
   coverThumbhash: row.cover_hidden || row.password_hash ? null : row.cover_thumbhash,
   coverHidden: row.cover_hidden,
   locked: row.password_hash !== null,
+  pinLength: row.password_hash ? row.pin_length : null,
   assetCount: row.password_hash && !unlocked ? 0 : Number(row.asset_count),
   sharedWith: row.shared_with ?? [],
   ownerName: row.owner_name,
@@ -68,7 +74,7 @@ export const toAlbumDto = (row: AlbumRow, userId: string, unlocked = false): Alb
 /** The columns of an album as seen by `userId`, for the queries below. */
 const albumColumns = (userId: string) => sql`
   al.id, al.owner_id, al.name, al.description, cover.id AS cover_asset_id, cover.thumbhash AS cover_thumbhash,
-  al.password_hash, al.cover_hidden,
+  al.password_hash, al.pin_length, al.cover_hidden,
   al.created_at, al.updated_at, al.mirror_device_id, al.mirror_source_id,
   (SELECT name FROM users WHERE id = al.owner_id) AS owner_name,
   (SELECT COUNT(*)::int FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
@@ -145,49 +151,61 @@ const PASSWORD_ATTEMPTS = { config: { rateLimit: { max: 10, timeWindow: '1 minut
 export async function albumRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
 
+  /** Whether the person has a PIN for their locked albums, and its length. */
+  app.get('/pin', async (request): Promise<AlbumPin> => ({ length: (await albumPin(auth(request).userId)).length }));
+
+  /**
+   * Changes the PIN, for every album the person has locked. Takes the present
+   * one, or the account's password.
+   */
+  app.put('/pin', PASSWORD_ATTEMPTS, async (request, reply) => {
+    const { userId } = auth(request);
+    const { pin, currentPin, accountPassword } = z
+      .object({ pin: newPin, currentPin: z.string().max(200).optional(), accountPassword: z.string().max(200).optional() })
+      .parse(request.body);
+    const { hash } = await albumPin(userId);
+    if (currentPin && hash) await checkPin(userId, userId, hash, currentPin);
+    else await checkAccountPassword(userId, accountPassword ?? '');
+    await setAlbumPin(userId, pin);
+    return reply.code(204).send();
+  });
+
   /** Opens a locked album for an hour. */
   app.post('/:id/unlock', PASSWORD_ATTEMPTS, async (request) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const { password } = z.object({ password: z.string().min(1).max(200) }).parse(request.body);
-    const { password_hash } = await loadAccessibleAlbum(id, userId, 'read', 'evenLocked');
-    if (!password_hash) throw badRequest('This album has no password.');
-    return unlockAlbum(userId, { id, password_hash }, password);
+    const { password_hash, owner_id } = await loadAccessibleAlbum(id, userId, 'read', 'evenLocked');
+    if (!password_hash) throw badRequest('This album is not locked.');
+    await checkPin(userId, owner_id, password_hash, password);
+    return unlockAlbum(userId, id, password_hash);
   });
 
-  /**
-   * Sets its password, or changes it. Changing takes the present one (the album
-   * being open), or the account's for when that is forgotten.
-   */
+  /** Locks it with its owner's PIN. `pin`: the first time, to choose one. */
   app.put('/:id/lock', PASSWORD_ATTEMPTS, async (request) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const { password, accountPassword } = z
-      .object({
-        password: z.string().min(4, 'Use at least 4 characters.').max(200),
-        accountPassword: z.string().max(200).optional(),
-      })
-      .parse(request.body);
-    await mayChangeLock(id, userId, accountPassword, await unlocksOf(request));
-    const passwordHash = await hashPassword(password);
-    await sql`UPDATE albums SET password_hash = ${passwordHash} WHERE id = ${id}`;
-    return unlockNewAlbum(userId, id, passwordHash);
+    const { pin } = z.object({ pin: newPin.optional() }).parse(request.body ?? {});
+    await loadAccessibleAlbum(id, userId, 'own', await unlocksOf(request));
+    const present = await albumPin(userId);
+    // Quietly locking with another PIN than the one just typed would lock the person out.
+    if (present.hash && pin) throw badRequest('You already have a PIN for your locked albums. Reload, and lock it with that.');
+    if (!present.hash && !pin) throw badRequest('Choose a PIN first.');
+    const { hash, length } = present.hash ? present : await setAlbumPin(userId, pin!, false);
+    await sql`UPDATE albums SET password_hash = ${hash}, pin_length = ${length} WHERE id = ${id}`;
+    return unlockAlbum(userId, id, hash!);
   });
 
-  /** Takes the password off: its photos show everywhere again. */
+  /** Takes the lock off: its photos show everywhere again. */
   app.delete('/:id/lock', PASSWORD_ATTEMPTS, async (request, reply) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const { accountPassword } = z.object({ accountPassword: z.string().max(200).optional() }).parse(request.body ?? {});
-    await mayChangeLock(id, userId, accountPassword, await unlocksOf(request));
-    await sql`UPDATE albums SET password_hash = NULL WHERE id = ${id}`;
+    if (accountPassword) await checkAccountPassword(userId, accountPassword);
+    await loadAccessibleAlbum(id, userId, 'own', accountPassword ? 'evenLocked' : await unlocksOf(request));
+    await sql`UPDATE albums SET password_hash = NULL, pin_length = NULL WHERE id = ${id}`;
     return reply.code(204).send();
   });
-
-  const mayChangeLock = async (id: string, userId: string, accountPassword: string | undefined, unlocks: Unlocks) => {
-    if (accountPassword) await checkAccountPassword(userId, accountPassword);
-    await loadAccessibleAlbum(id, userId, 'own', accountPassword ? 'evenLocked' : unlocks);
-  };
 
   app.get('/', async (request) => {
     const { userId } = auth(request);
@@ -290,11 +308,16 @@ export async function albumRoutes(app: FastifyInstance): Promise<void> {
     return albumDto(id, userId, unlocks);
   });
 
-  app.delete('/:id', async (request, reply) => {
+  app.delete('/:id', PASSWORD_ATTEMPTS, async (request, reply) => {
     const { userId } = auth(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    // Not without its password: its photos show everywhere again afterwards.
-    await loadAccessibleAlbum(id, userId, 'own', await unlocksOf(request));
+    const { pin } = z.object({ pin: z.string().max(200).optional() }).parse(request.body ?? {});
+    // A locked one takes the PIN again, open or not: its photos show everywhere afterwards.
+    const { password_hash } = await loadAccessibleAlbum(id, userId, 'own', pin ? 'evenLocked' : await unlocksOf(request));
+    if (password_hash) {
+      if (!pin) throw forbidden('Enter your PIN to delete a locked album.');
+      await checkPin(userId, userId, password_hash, pin);
+    }
     // Deleting an album never deletes the photos in it.
     await sql`DELETE FROM albums WHERE id = ${id}`;
     return reply.code(204).send();

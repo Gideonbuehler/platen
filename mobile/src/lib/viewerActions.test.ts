@@ -48,7 +48,8 @@ describe('viewer actions', () => {
   });
 
   it("puts what people say first in a shared album, and only lets you delete your own", () => {
-    assert.deepEqual(viewerActions({ ...base, inAlbum: true }), ['react', 'comments', 'share', 'delete', 'save', 'info']);
+    assert.deepEqual(viewerActions({ ...base, inAlbum: true }), ['react', 'comments', 'share', 'delete', 'save', 'info', 'album']);
+    assert.ok(!viewerActions({ ...base, inAlbum: true, locked: true }).includes('album'));
     assert.deepEqual(viewerActions({ ...base, inAlbum: true, ownPhoto: false, onPhone: true }), [
       'react',
       'comments',

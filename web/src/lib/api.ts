@@ -1,6 +1,7 @@
 import type {
   ActivityPage,
   Album,
+  AlbumPin,
   ApiError,
   Asset,
   CombinedSearch,
@@ -613,13 +614,19 @@ export const api = {
   createAlbum: (body: CreateAlbumRequest) => request<Album>('/albums', { method: 'POST', body }),
   updateAlbum: (id: string, body: Record<string, unknown>) =>
     request<Album>(`/albums/${id}`, { method: 'PATCH', body }),
-  deleteAlbum: (id: string) => request<void>(`/albums/${id}`, { method: 'DELETE', raw: true }),
+  /** `pin`: asked for again when the album is locked. */
+  deleteAlbum: (id: string, pin?: string) =>
+    request<void>(`/albums/${id}`, { method: 'DELETE', ...(pin ? { body: { pin } } : {}), raw: true }),
   // --- locks (see lib/unlocks.ts) ---
   unlockAlbum: (id: string, password: string) =>
     request<UnlockResponse>(`/albums/${id}/unlock`, { method: 'POST', body: { password } }),
-  /** Sets or changes its password. `accountPassword`: for when the present one is forgotten. */
-  lockAlbum: (id: string, password: string, accountPassword?: string) =>
-    request<UnlockResponse>(`/albums/${id}/lock`, { method: 'PUT', body: { password, accountPassword } }),
+  /** Whether you have a PIN for the albums you lock, and its length. */
+  albumPin: () => request<AlbumPin>('/albums/pin'),
+  /** Changes it, for every album you have locked. */
+  changeAlbumPin: (pin: string, proof: { currentPin?: string; accountPassword?: string }) =>
+    request<void>('/albums/pin', { method: 'PUT', body: { pin, ...proof }, raw: true }),
+  /** Locks an album with your PIN; `pin` chooses it, the first time. */
+  lockAlbum: (id: string, pin?: string) => request<UnlockResponse>(`/albums/${id}/lock`, { method: 'PUT', body: { pin } }),
   unlockAlbumForGood: (id: string, accountPassword?: string) =>
     request<void>(`/albums/${id}/lock`, { method: 'DELETE', body: { accountPassword }, raw: true }),
   unlockSecure: (password: string) =>

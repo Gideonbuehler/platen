@@ -20,7 +20,8 @@ import { takeAlbumOpening } from '../../src/lib/albumOpening';
 import { useUnlocked } from '../../src/lib/useUnlocked';
 import { api, ApiError } from '../../src/lib/api';
 import { mirrorDetails, stopMirroring, syncPhoneAlbums } from '../../src/lib/albumMirror';
-import { backupNow } from '../../src/lib/backup';
+import { announceChange } from '../../src/lib/galleryChanges';
+import { backupNow, syncLedgerFromServer } from '../../src/lib/backup';
 import { showAlert, showError, showToast } from '../../src/lib/dialog';
 import { isShared, textInvite } from '../../src/lib/invite';
 import { easeOut } from '../../src/lib/motion';
@@ -59,7 +60,7 @@ export default function AlbumScreen() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<'menu' | 'rename' | 'people' | 'lock' | 'forgot' | null>(null);
+  const [sheet, setSheet] = useState<'menu' | 'rename' | 'people' | 'lock' | 'forgot' | 'delete' | null>(null);
   const [view, setView] = useState<'photos' | 'activity'>(tab === 'activity' ? 'activity' : 'photos');
   const [autoSave, setAutoSave] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
@@ -262,6 +263,10 @@ export default function AlbumScreen() {
 
   const confirmDelete = () => {
     if (!album) return;
+    if (album.locked) {
+      setSheet('delete');
+      return;
+    }
     showAlert(
       `Delete “${album.name}”?`,
       album.mirror
@@ -315,7 +320,7 @@ export default function AlbumScreen() {
           ? [
               {
                 icon: 'lock-closed-outline' as const,
-                label: album.locked ? 'Change or remove the password' : 'Lock with a password',
+                label: album.locked ? 'Remove the lock, or change your PIN' : 'Lock this album',
                 onPress: () => setSheet('lock'),
               },
               // A locked album never shows its cover.
@@ -435,13 +440,14 @@ export default function AlbumScreen() {
         <LockPrompt
           scope={album.id}
           title={album.name}
-          hint={owned ? 'This album is locked.' : `${album.ownerName} locked this album. Ask them for its password.`}
-          label="Album password"
+          hint={owned ? 'This album is locked.' : `${album.ownerName} locked this album. Ask them for its PIN.`}
+          label={album.pinLength ? 'PIN' : 'Album password'}
+          pinLength={album.pinLength}
           open={(password) => api.unlockAlbum(album.id, password)}
         >
           {owned && (
             <PressableScale style={styles.forgot} onPress={() => setSheet('forgot')}>
-              <Text style={styles.addText}>Forgot the password?</Text>
+              <Text style={styles.addText}>Forgot the PIN?</Text>
             </PressableScale>
           )}
         </LockPrompt>
@@ -572,6 +578,27 @@ export default function AlbumScreen() {
 
       {sheet === 'lock' && album && (
         <AlbumLockSheet album={album} onChanged={() => void load()} onClose={() => setSheet(null)} />
+      )}
+
+      {sheet === 'delete' && album && (
+        <PromptSheet
+          title={`Delete “${album.name}”?`}
+          message="Enter your PIN to delete it. The photos themselves are kept, and show in Photos again."
+          placeholder={album.pinLength ? 'Your PIN' : 'Album password'}
+          secret={album.pinLength ? 'pin' : 'password'}
+          confirmLabel="Delete"
+          errorTitle="Could not delete the album"
+          onSubmit={async (pin) => {
+            await api.deleteAlbum(album.id, pin);
+            router.back();
+            showToast('Album deleted', { tone: 'success' });
+            // Which of the phone's photos are locked has changed.
+            void syncLedgerFromServer()
+              .catch(() => 0)
+              .then(() => announceChange({ locks: true }));
+          }}
+          onClose={() => setSheet(null)}
+        />
       )}
 
       {sheet === 'rename' && album && (

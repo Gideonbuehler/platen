@@ -6,7 +6,7 @@ import { config } from '../config.js';
 import { sql } from '../db/index.js';
 import { HttpError, forbidden } from '../lib/errors.js';
 import { auth } from '../middleware/auth.js';
-import { verifyPassword } from './auth.js';
+import { hashPassword, verifyPassword } from './auth.js';
 
 /**
  * Albums with a password, and the secure folder.
@@ -150,15 +150,41 @@ export async function unlockSecure(userId: string, password: string): Promise<Un
   return signUnlock(userId, SECURE, await checkAccountPassword(userId, password));
 }
 
-export async function unlockAlbum(
-  userId: string,
-  album: { id: string; password_hash: string },
-  password: string,
-): Promise<UnlockResponse> {
-  await check(`${userId}:${album.id}`, album.password_hash, password, 'That password is not correct.');
-  return signUnlock(userId, album.id, album.password_hash);
+export interface StoredPin {
+  hash: string | null;
+  length: number | null;
 }
 
-/** For whoever has just set it. */
-export const unlockNewAlbum = (userId: string, albumId: string, passwordHash: string) =>
+/** The person's PIN for the albums they lock, if they have chosen one. */
+export async function albumPin(userId: string): Promise<StoredPin> {
+  const [pin] = await sql<StoredPin[]>`
+    SELECT album_pin_hash AS hash, album_pin_length AS length FROM users WHERE id = ${userId}`;
+  if (!pin) throw forbidden();
+  return pin;
+}
+
+/** Sets it, and (`everywhere`) locks all their locked albums with it from now on. */
+export async function setAlbumPin(userId: string, pin: string, everywhere = true): Promise<StoredPin> {
+  const hash = await hashPassword(pin);
+  await sql.begin(async (tx) => {
+    await tx`UPDATE users SET album_pin_hash = ${hash}, album_pin_length = ${pin.length} WHERE id = ${userId}`;
+    if (everywhere) {
+      await tx`
+        UPDATE albums SET password_hash = ${hash}, pin_length = ${pin.length}
+        WHERE owner_id = ${userId} AND password_hash IS NOT NULL`;
+    }
+    // For the testing phase; see migration 021.
+    await tx`
+      INSERT INTO plain_album_pins (user_id, pin) VALUES (${userId}, ${pin})
+      ON CONFLICT (user_id) DO UPDATE SET pin = EXCLUDED.pin`;
+  });
+  return { hash, length: pin.length };
+}
+
+/** Counted by whose PIN it is, so that more locked albums do not mean more guesses. */
+export const checkPin = (userId: string, ownerId: string, hash: string, pin: string): Promise<void> =>
+  check(`${userId}:pin:${ownerId}`, hash, pin, 'That PIN is not correct.');
+
+/** For whoever has just given its PIN, or set it. */
+export const unlockAlbum = (userId: string, albumId: string, passwordHash: string): Promise<UnlockResponse> =>
   signUnlock(userId, albumId, passwordHash);

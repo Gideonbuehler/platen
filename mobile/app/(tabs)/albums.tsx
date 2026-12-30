@@ -8,6 +8,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -34,12 +35,23 @@ import { setAlbumOpening } from '../../src/lib/albumOpening';
 import { useDockScroll } from '../../src/lib/dock';
 import { AvatarStack } from '../../src/components/Avatar';
 import { isShared } from '../../src/lib/invite';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  ALBUM_SORTS,
+  nameMatches,
+  organiseAlbums,
+  type AlbumKind,
+  type AlbumSort,
+} from '../../src/lib/albumOrder';
+import { AlbumFilterSheet } from '../../src/components/AlbumFilterSheet';
+import { MenuSheet } from '../../src/components/MenuSheet';
 
 const COLUMNS = 2;
 const COVER_RADIUS = 24;
 const CARD_WIDTH = 310;
 const CARD_RADIUS = 28;
 const NEWS_FOR = 8;
+const SORT_KEY = 'platen.albums.sort';
 
 /**
  * Albums: the ones shared with other people as big cards, each with the last
@@ -121,17 +133,37 @@ export default function AlbumsScreen() {
   const size = (Dimensions.get('window').width - spacing.lg * 2 - spacing.md) / COLUMNS;
   const onScroll = useDockScroll();
 
-  const [shared, own] = useMemo(() => {
-    const together = albums.filter((album) => isShared(album, user?.id));
-    return [together, albums.filter((album) => !together.includes(album))];
-  }, [albums, user?.id]);
+  const [search, setSearch] = useState('');
+  // Which to show; none chosen is all of them.
+  const [kinds, setKinds] = useState<AlbumKind[]>([]);
+  const [filtering, setFiltering] = useState(false);
+  const [lockedOpen, setLockedOpen] = useState(false);
+  const [sort, setSort] = useState<AlbumSort>('updated');
+  const [sorting, setSorting] = useState(false);
+  useEffect(() => {
+    AsyncStorage.getItem(SORT_KEY).then(
+      (saved) => setSort(ALBUM_SORTS.find(({ key }) => key === saved)?.key ?? 'updated'),
+      () => {},
+    );
+  }, []);
+  const [shared, own, locked] = useMemo(() => {
+    const organised = organiseAlbums(albums, { search, sort, kinds, self: user?.id });
+    return [
+      organised.open.filter((album) => isShared(album, user?.id)),
+      organised.open.filter((album) => !isShared(album, user?.id)),
+      organised.locked,
+    ];
+  }, [albums, user?.id, search, sort, kinds]);
+  const shownFolders = kinds.length > 0 && !kinds.includes('regular') ? [] : folders.filter((folder) => nameMatches(folder.title, search));
+  // For the news below, which does not go by what is searched for.
+  const together = useMemo(() => albums.filter((album) => isShared(album, user?.id)), [albums, user?.id]);
 
   // The latest news of each shared album, a request each: only the first few,
   // which are the ones on screen, and again only when the list is reloaded.
   const [news, setNews] = useState<Record<string, string>>({});
   useEffect(() => {
     let cancelled = false;
-    for (const album of shared.filter((one) => !one.locked).slice(0, NEWS_FOR)) {
+    for (const album of together.filter((one) => !one.locked).slice(0, NEWS_FOR)) {
       api.albumActivity(album.id).then(
         ({ items }) => {
           if (cancelled || !items[0]) return;
@@ -144,7 +176,7 @@ export default function AlbumsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [shared, user?.id]);
+  }, [together, user?.id]);
 
   // The cover grows into the album's own, from wherever it is on screen.
   const covers = useRef(new Map<string, View | null>());
@@ -194,6 +226,44 @@ export default function AlbumsScreen() {
     return index * 45;
   };
 
+  const grid = (list: Album[]) => (
+    <View style={styles.grid}>
+      {list.map((album, index) => (
+        <PrintStackTile
+          key={album.id}
+          width={size}
+          palette={palette}
+          prints={0}
+          enterDelay={enterDelay(album.id, index)}
+          onPress={() => open(album, COVER_RADIUS)}
+          accessibilityLabel={`${album.name}, ${countOf(album)}`}
+          coverStyle={styles.cover}
+          cover={
+            <View
+              ref={(node) => void covers.current.set(album.id, node)}
+              collapsable={false}
+              style={StyleSheet.absoluteFill}
+            >
+              {coverImage(album, 'thumbnail')}
+            </View>
+          }
+        >
+          <Text style={styles.name} numberOfLines={1}>
+            {album.name}
+          </Text>
+          <Text style={styles.count} numberOfLines={1}>
+            {album.mirror && (
+              <>
+                <Ionicons name="phone-portrait-outline" size={11} color={palette.textTertiary} />{' '}
+              </>
+            )}
+            {countOf(album)}
+          </Text>
+        </PrintStackTile>
+      ))}
+    </View>
+  );
+
   if (loading) {
     return (
       <View style={styles.center}>
@@ -239,6 +309,48 @@ export default function AlbumsScreen() {
                   </PressableScale>
                 </View>
               )}
+
+          {albums.length > 0 && (
+            <View style={styles.tools}>
+              <View style={styles.search}>
+                <Ionicons name="search" size={17} color={palette.textTertiary} />
+                <TextInput
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="Search albums"
+                  accessibilityLabel="Search albums"
+                  placeholderTextColor={palette.textTertiary}
+                  style={styles.searchInput}
+                  autoCorrect={false}
+                  returnKeyType="search"
+                  clearButtonMode="while-editing"
+                />
+                <PressableScale
+                  hitSlop={8}
+                  onPress={() => setFiltering(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Choose which albums to show"
+                >
+                  <Ionicons
+                    name={kinds.length > 0 ? 'funnel' : 'funnel-outline'}
+                    size={18}
+                    color={kinds.length > 0 ? palette.accentText : palette.textSecondary}
+                  />
+                </PressableScale>
+                <PressableScale
+                  hitSlop={8}
+                  onPress={() => setSorting(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Sort albums"
+                >
+                  <Ionicons name="swap-vertical" size={20} color={palette.textSecondary} />
+                </PressableScale>
+              </View>
+              {shared.length + own.length + locked.length + shownFolders.length === 0 && (
+                <Text style={styles.none}>No albums match.</Text>
+              )}
+            </View>
+          )}
 
           {shared.length > 0 && (
             <View style={styles.section}>
@@ -291,41 +403,7 @@ export default function AlbumsScreen() {
           {own.length > 0 && (
             <View style={styles.section}>
               <SectionTitle>Yours</SectionTitle>
-              <View style={styles.grid}>
-                {own.map((album, index) => (
-                  <PrintStackTile
-                    key={album.id}
-                    width={size}
-                    palette={palette}
-                    prints={0}
-                    enterDelay={enterDelay(album.id, index)}
-                    onPress={() => open(album, COVER_RADIUS)}
-                    accessibilityLabel={`${album.name}, ${countOf(album)}`}
-                    coverStyle={styles.cover}
-                    cover={
-                      <View
-                        ref={(node) => void covers.current.set(album.id, node)}
-                        collapsable={false}
-                        style={StyleSheet.absoluteFill}
-                      >
-                        {coverImage(album, 'thumbnail')}
-                      </View>
-                    }
-                  >
-                    <Text style={styles.name} numberOfLines={1}>
-                      {album.name}
-                    </Text>
-                    <Text style={styles.count} numberOfLines={1}>
-                      {album.mirror && (
-                        <>
-                          <Ionicons name="phone-portrait-outline" size={11} color={palette.textTertiary} />{' '}
-                        </>
-                      )}
-                      {countOf(album)}
-                    </Text>
-                  </PrintStackTile>
-                ))}
-              </View>
+              {grid(own)}
             </View>
           )}
 
@@ -340,7 +418,7 @@ export default function AlbumsScreen() {
             </View>
           )}
 
-              {folders.length > 0 && (
+              {shownFolders.length > 0 && (
                 <View style={styles.section}>
                   <SectionTitle>On this phone</SectionTitle>
                   <ScrollView
@@ -349,7 +427,7 @@ export default function AlbumsScreen() {
                     contentContainerStyle={styles.folders}
                     style={styles.bleed}
                   >
-                    {folders.map((folder) => (
+                    {shownFolders.map((folder) => (
                       <PressableScale
                         key={folder.id}
                         style={styles.folder}
@@ -373,14 +451,82 @@ export default function AlbumsScreen() {
                   </ScrollView>
                 </View>
               )}
+
+          {/* Folded away at the very bottom until it is tapped. */}
+          {locked.length > 0 && (
+            <View style={styles.section}>
+              <PressableScale
+                scaleTo={0.98}
+                style={styles.lockedRow}
+                onPress={() => setLockedOpen((shown) => !shown)}
+                accessibilityRole="button"
+                accessibilityLabel={`Locked albums, ${locked.length}`}
+                accessibilityState={{ expanded: lockedOpen }}
+              >
+                <Ionicons name="lock-closed-outline" size={17} color={palette.textSecondary} />
+                <Text style={styles.lockedText}>Locked</Text>
+                <Text style={styles.count}>{locked.length}</Text>
+                <Ionicons name={lockedOpen ? 'chevron-down' : 'chevron-forward'} size={17} color={palette.textTertiary} />
+              </PressableScale>
+              {lockedOpen && grid(locked)}
+            </View>
+          )}
         </View>
       </Reanimated.ScrollView>
+      {filtering && (
+        <AlbumFilterSheet
+          kinds={kinds}
+          onChange={(next) => {
+            setKinds(next);
+            // Asked for by name, they are not kept folded away.
+            setLockedOpen(next.includes('private'));
+          }}
+          onClose={() => setFiltering(false)}
+        />
+      )}
+      {sorting && (
+        <MenuSheet
+          title="Sort albums"
+          onClose={() => setSorting(false)}
+          items={ALBUM_SORTS.map(({ key, label }) => ({
+            icon: key === sort ? ('checkmark' as const) : SORT_ICONS[key],
+            label,
+            onPress: () => {
+              setSort(key);
+              void AsyncStorage.setItem(SORT_KEY, key).catch(() => {});
+            },
+          }))}
+        />
+      )}
     </TabPage>
   );
 }
 
+const SORT_ICONS = {
+  updated: 'time-outline',
+  newest: 'calendar-outline',
+  oldest: 'calendar-outline',
+  az: 'text-outline',
+  za: 'text-outline',
+  photos: 'images-outline',
+} as const;
+
 const makeStyles = (p: ReturnType<typeof useSession>['palette']) =>
   StyleSheet.create({
+    tools: { gap: spacing.md },
+    search: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      height: 46,
+      paddingHorizontal: spacing.lg,
+      borderRadius: radius.full,
+      backgroundColor: p.chip,
+    },
+    searchInput: { flex: 1, height: 46, color: p.textPrimary, fontSize: fontSize.md },
+    lockedRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 44 },
+    lockedText: { fontSize: fontSize.md, fontWeight: '600', color: p.textSecondary },
+    none: { padding: spacing.lg, textAlign: 'center', fontSize: fontSize.sm, color: p.textSecondary },
     accessCard: {
       gap: spacing.sm,
       padding: spacing.lg,
