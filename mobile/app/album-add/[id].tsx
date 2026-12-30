@@ -5,6 +5,7 @@ import { CaptionSheet } from '../../src/components/CaptionSheet';
 import { PhotoGrid } from '../../src/components/PhotoGrid';
 import { api } from '../../src/lib/api';
 import { showError, showToast } from '../../src/lib/dialog';
+import { hideLocked } from '../../src/lib/hideLocked';
 import { useSession } from '../../src/lib/session';
 import type { Album, Asset } from '../../src/types';
 
@@ -72,6 +73,7 @@ export default function AlbumAddScreen() {
           onClose={() => setPicked(null)}
           onSubmit={async (caption) => {
             const { added } = await api.addToAlbum(album.id, picked.map((asset) => asset.id), caption);
+            if (album.locked) await hideLocked(picked.map((asset) => asset.id));
             showToast(
               added === 0 ? 'They were already in it' : `Added ${added === 1 ? 'a photo' : `${added} photos`}`,
               { tone: 'success' },

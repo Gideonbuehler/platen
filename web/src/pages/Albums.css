@@ -98,7 +98,7 @@
   padding: 10px 14px 11px;
   border: 1px solid rgba(255, 255, 255, 0.13);
   border-radius: 18px;
-  background: rgba(30, 23, 50, 0.78);
+  background: var(--photo-glass-deep);
   color: #fff;
 }
 
@@ -116,7 +116,7 @@
   gap: var(--space-3);
   margin-top: 1px;
   font-size: var(--text-sm);
-  color: #ddd8ec;
+  color: var(--photo-text);
 }
 
 @media (max-width: 640px) {
@@ -224,7 +224,7 @@
 
 .album-hero.has-cover .btn-secondary,
 .album-hero.has-cover .btn-danger {
-  background: rgba(30, 23, 50, 0.72);
+  background: var(--photo-glass-deep);
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #fff;
 }
@@ -314,7 +314,7 @@
 
 .album-meta .album-from {
   gap: 4px;
-  color: #cfc6ff;
+  color: var(--photo-accent);
 }
 
 .album-share-hint {

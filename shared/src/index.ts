@@ -36,6 +36,8 @@ export interface User {
   createdAt: IsoDate;
   /** Two-step sign-in with an authenticator app is on. */
   twoFactorEnabled: boolean;
+  /** Their colour theme: a name the apps know, or `hue-0` to `hue-359`. */
+  theme: string;
 }
 
 export interface LoginRequest {

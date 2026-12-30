@@ -3,6 +3,7 @@ import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, View } from '
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
+import { hideLocked } from '../lib/hideLocked';
 import { isShared } from '../lib/invite';
 import { showError } from '../lib/dialog';
 import { useMediaAuth } from '../lib/mediaAuth';
@@ -56,6 +57,7 @@ export function AlbumPicker({
           setBusy(true);
           try {
             await api.addToAlbum(album.id, assetIds, withCaption);
+            if (album.locked) await hideLocked(assetIds);
             close(() => onAdded(album.name));
           } catch (err) {
             showError('Could not add them', err);

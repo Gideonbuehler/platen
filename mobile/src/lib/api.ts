@@ -322,6 +322,7 @@ export const api = {
   },
 
   me: () => request<User>('/auth/me'),
+  saveTheme: (theme: string) => request<User>('/auth/me', { method: 'PATCH', body: { theme } }),
 
   // Rows are virtualised, so a big page costs little to render, and it gives
   // the grid's scrollbar more of the library to span before loading more.

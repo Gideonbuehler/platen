@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { IconSpinner } from './components/Icons';
+import { useTheme } from './hooks/useTheme';
 import { useAuth } from './hooks/useAuth';
 import { UploadsProvider } from './hooks/useUploads';
 import { TimelinePage } from './pages/Timeline';
@@ -45,6 +46,12 @@ const Waiting = () => (
 
 export function App() {
   const { user, loading } = useAuth();
+  const { setColor } = useTheme();
+  // The one chosen on another device, or by whoever signs in here.
+  const theirs = user?.theme;
+  useEffect(() => {
+    if (theirs) setColor(theirs);
+  }, [theirs, setColor]);
 
   const signedIn = user !== null;
   useEffect(() => {

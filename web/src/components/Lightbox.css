@@ -86,7 +86,7 @@
 .lightbox-header > .lightbox-btn {
   border: 1px solid rgba(255, 255, 255, 0.13);
   border-radius: var(--radius-full);
-  background: rgba(30, 23, 50, 0.6);
+  background: var(--photo-glass);
   -webkit-backdrop-filter: blur(20px) saturate(1.5);
   backdrop-filter: blur(20px) saturate(1.5);
 }
@@ -109,7 +109,7 @@
 }
 
 .lightbox-btn.is-active {
-  color: #b9adff;
+  color: var(--photo-accent);
 }
 
 /* ---------------------------------------------------------------------------
@@ -197,7 +197,7 @@
 .lightbox-tray {
   display: flex;
   border-radius: var(--radius-full);
-  background: rgba(30, 23, 50, 0.6);
+  background: var(--photo-glass);
   border: 1px solid rgba(255, 255, 255, 0.14);
   -webkit-backdrop-filter: blur(24px) saturate(1.6);
   backdrop-filter: blur(24px) saturate(1.6);
@@ -306,7 +306,7 @@
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-full);
-  background: rgba(30, 23, 50, 0.6);
+  background: var(--photo-glass);
   border: 1px solid rgba(255, 255, 255, 0.13);
   color: rgba(255, 255, 255, 0.9);
   opacity: 0;
@@ -326,7 +326,7 @@
 }
 
 .lightbox-nav:hover {
-  background: rgba(60, 47, 100, 0.75);
+  background: var(--photo-glass-hover);
 }
 
 .lightbox-nav-prev {
@@ -557,7 +557,7 @@
   gap: var(--space-2);
   padding: 6px 12px;
   border-radius: var(--radius-full);
-  background: rgba(30, 23, 50, 0.72);
+  background: var(--photo-glass-deep);
   border: 1px solid rgba(255, 255, 255, 0.13);
   color: #fff;
   font-size: var(--text-xs);

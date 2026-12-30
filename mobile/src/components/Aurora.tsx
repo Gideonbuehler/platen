@@ -15,9 +15,16 @@ import Reanimated, {
 import { tabAt } from '../lib/dock';
 import { useDockBlur } from '../lib/dockBlur';
 import { useSession } from '../lib/session';
+import { DEFAULT_THEME, tint } from '../lib/tint';
 
 const DARK = require('../../assets/aurora-dark.png');
 const LIGHT = require('../../assets/aurora-light.png');
+// The same light with no colour of its own, for the themes that are not violet,
+// and the violet it has where it is strongest.
+const GLOW_DARK = require('../../assets/aurora-glow-dark.png');
+const GLOW_LIGHT = require('../../assets/aurora-glow-light.png');
+const STRONGEST_DARK = '#3c267b';
+const STRONGEST_LIGHT = '#e7e2fa';
 
 /** How much bigger than the screen it is, so it can move without showing an edge. */
 const OVERSCAN = 0.3;
@@ -32,7 +39,8 @@ const OVERSCAN = 0.3;
  * where the photos cover it, and while another screen is on top.
  */
 export function Aurora() {
-  const { isDark } = useSession();
+  const { isDark, palette, color } = useSession();
+  const violet = color === DEFAULT_THEME;
   const { width, height } = useWindowDimensions();
   // Never moving by itself under the dock's blur, which would have to be done over on every frame of it.
   const dockBlur = useDockBlur();
@@ -63,7 +71,7 @@ export function Aurora() {
   }));
 
   return (
-    <View style={[StyleSheet.absoluteFill, styles.clip]} pointerEvents="none">
+    <View style={[StyleSheet.absoluteFill, styles.clip, { backgroundColor: palette.surfaceBase }]} pointerEvents="none">
       <Reanimated.View
         style={[
           {
@@ -76,7 +84,12 @@ export function Aurora() {
           style,
         ]}
       >
-        <Image source={isDark ? DARK : LIGHT} fadeDuration={0} resizeMode="stretch" style={styles.fill} />
+        <Image
+          source={violet ? (isDark ? DARK : LIGHT) : isDark ? GLOW_DARK : GLOW_LIGHT}
+          fadeDuration={0}
+          resizeMode="stretch"
+          style={[styles.fill, !violet && { tintColor: tint(isDark ? STRONGEST_DARK : STRONGEST_LIGHT, color) }]}
+        />
       </Reanimated.View>
     </View>
   );

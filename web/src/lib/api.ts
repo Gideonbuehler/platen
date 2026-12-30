@@ -459,7 +459,7 @@ export const api = {
   },
 
   me: () => request<User>('/auth/me'),
-  updateMe: (body: { name?: string; password?: string; currentPassword?: string }) =>
+  updateMe: (body: { name?: string; password?: string; currentPassword?: string; theme?: string }) =>
     request<User>('/auth/me', { method: 'PATCH', body }),
   sessions: () =>
     request<{ id: string; device_name: string | null; created_at: string; expires_at: string }[]>(

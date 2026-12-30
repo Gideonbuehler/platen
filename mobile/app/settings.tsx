@@ -9,6 +9,7 @@ import { unregisterBackgroundBackup } from '../src/lib/backgroundTask';
 import { setDockBlur, useDockBlur } from '../src/lib/dockBlur';
 import { COLUMN_CHOICES } from '../src/lib/gridColumns';
 import { setGridColumns, useGridColumns } from '../src/lib/gridSize';
+import { ThemePicker } from '../src/components/ThemePicker';
 import { useSession } from '../src/lib/session';
 import { setStacking, useStacking } from '../src/lib/stacking';
 import { fontSize, radius, spacing } from '../src/lib/theme';
@@ -130,6 +131,8 @@ export default function SettingsScreen() {
           </Text>
         </View>
       </View>
+
+      <ThemePicker />
 
       <View style={styles.card}>
         <Text style={styles.sectionLabel}>Photos per row</Text>

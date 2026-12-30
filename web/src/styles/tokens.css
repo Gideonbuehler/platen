@@ -63,6 +63,17 @@
   --chip: rgba(255, 255, 255, 0.07);
   --chip-hover: rgba(255, 255, 255, 0.12);
 
+  /* Over photos: dark in either theme. */
+  --photo-glass: rgba(30, 23, 50, 0.6);
+  --photo-glass-deep: rgba(30, 23, 50, 0.75);
+  --photo-glass-hover: rgba(60, 47, 100, 0.75);
+  --photo-scrim: rgba(20, 14, 34, 0.68);
+  --photo-text: #ddd8ec;
+  --photo-accent: #b9adff;
+
+  /* A colour theme's (hooks/useTheme), for the light behind everything. */
+  --aurora-tint: transparent;
+
   --danger: #f2555a;
   --danger-muted: rgba(242, 85, 90, 0.14);
   --success: #4ec98a;

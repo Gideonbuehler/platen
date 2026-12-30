@@ -17,6 +17,7 @@ import { useDockBlur, useDockBlurTrial } from '../lib/dockBlur';
 import { duration, easeInOut, easeOut, springy } from '../lib/motion';
 import { useAnyGridSelecting } from '../lib/selectionMode';
 import { useSession } from '../lib/session';
+import { tint } from '../lib/tint';
 import { Glass } from './Glass';
 
 /**
@@ -127,7 +128,7 @@ function TabItem({
 }
 
 export function GlassTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
-  const { palette, isDark } = useSession();
+  const { palette, isDark, color } = useSession();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const slot = Math.min(SLOT, (width - SIDE_MARGIN * 2 - PADDING * 2) / Math.max(1, state.routes.length));
@@ -170,7 +171,7 @@ export function GlassTabBar({ state, descriptors, navigation }: BottomTabBarProp
     const across = interpolate(small.value, [0, 1], [slot, SLOT_SMALL]);
     return { width: across, transform: [{ translateX: tabAt.value * across }] };
   });
-  const colors = useMemo(() => (isDark ? { on: '#ffffff', off: blur && Platform.OS === 'android' ? '#efebf9' : '#bdb7cf' } : { on: palette.textPrimary, off: palette.textSecondary }), [palette, isDark, blur]);
+  const colors = useMemo(() => (isDark ? { on: '#ffffff', off: tint(blur && Platform.OS === 'android' ? '#efebf9' : '#bdb7cf', color) } : { on: palette.textPrimary, off: palette.textSecondary }), [palette, isDark, blur, color]);
 
   return (
     <Reanimated.View

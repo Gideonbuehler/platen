@@ -309,6 +309,39 @@ describe('the PIN for locked albums', () => {
     assert.equal((await call('PUT', '/api/albums/pin', owner, { pin: '4711', currentPin: '654321' })).status, 204);
   });
 
+  it('takes what others add to a shared one out of their Photos too, while they are in it', async () => {
+    const shared = await newAlbum('Together', []);
+    await call('POST', `/api/albums/${shared}/share`, owner, { email: 'member@example.com', canEdit: true });
+    await lock(shared);
+    const [photo, before] = [await newPhoto(member), await newPhoto(member)];
+    const inPhotos = async (id: string) => (await call('GET', '/api/assets', member)).text.includes(id);
+    assert.equal(await inPhotos(photo), true);
+    assert.equal((await call('POST', `/api/albums/${shared}/assets`, member, { assetIds: [photo] })).json.added, 1);
+    assert.equal(await inPhotos(photo), false);
+    refused(await byId(photo, member), 423);
+    // In the album, for both, each with their own PIN; and theirs still to take out.
+    const opened = async (as: typeof owner, password: string) =>
+      (await call('POST', `/api/albums/${shared}/unlock`, as, { password })).json.token as string;
+    const theirs = await opened(member, '66666');
+    const owners = await opened(owner, '4711');
+    for (const [as, token] of [[member, theirs], [owner, owners]] as const) {
+      assert.ok((await call('GET', `/api/albums/${shared}/assets`, as, undefined, token)).text.includes(photo));
+      assert.equal((await call('GET', `/api/assets/${photo}/original`, as, undefined, token)).status, 200);
+    }
+    assert.equal((await call('DELETE', `/api/albums/${shared}/assets`, member, { assetIds: [photo] }, theirs)).status, 204);
+    assert.equal(await inPhotos(photo), true);
+
+    // Locked and unlocked by the owner, and left: never out of its owner's reach.
+    await call('POST', `/api/albums/${shared}/assets`, member, { assetIds: [photo, before] });
+    assert.equal(await inPhotos(before), false);
+    await call('DELETE', `/api/albums/${shared}/share/${member.id}`, member);
+    assert.deepEqual([await inPhotos(photo), await inPhotos(before)], [true, true]);
+    await call('POST', `/api/albums/${shared}/share`, owner, { email: 'member@example.com', canEdit: true }, owners);
+    assert.equal(await inPhotos(photo), false);
+    assert.equal((await call('DELETE', `/api/albums/${shared}`, owner, { pin: '4711' })).status, 204);
+    assert.equal(await inPhotos(photo), true);
+  });
+
   it('is 4 to 6 digits', async () => {
     for (const pin of ['123', '1234567', 'abcd', '12a4', '12 34']) {
       assert.equal((await call('PUT', '/api/albums/pin', owner, { pin, currentPin: '4711' })).status, 400, pin);

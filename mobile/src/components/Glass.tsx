@@ -2,7 +2,6 @@ import { BlurView } from 'expo-blur';
 import { Platform, StyleSheet, View } from 'react-native';
 import Reanimated, { FadeIn } from 'react-native-reanimated';
 import { useSession } from '../lib/session';
-import { dark } from '../lib/theme';
 
 /**
  * Glass, filling whatever it is put first inside. The parent clips it
@@ -30,7 +29,7 @@ export function Glass({
 }) {
   const session = useSession();
   const isDark = overPhoto || session.isDark;
-  const palette = overPhoto ? dark : session.palette;
+  const palette = overPhoto ? session.darkPalette : session.palette;
   const blurred = Platform.OS === 'android' && androidBlur;
   // Blurred, the blur does the work of the deep tint, which would hide it.
   const tint = blurred ? palette.glassBlurred : deep ? palette.glassDeep : palette.glass;
