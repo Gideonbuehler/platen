@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'" /><title>Platen</title><link rel="stylesheet" href="style.css" /></head>
+  <body>
+    <main class="card centre">
+      <h1 id="title">Platen</h1>
+      <p id="lead">Where is your server? This is the address you open Platen at in a browser.</p>
+      <form id="form">
+        <input id="address" type="text" placeholder="http://192.168.1.10:2283" aria-label="Server address" spellcheck="false" autofocus />
+        <div class="row"><button id="connect">Connect</button><button id="retry" type="button" class="quiet" hidden>Try again</button></div>
+      </form>
+      <p id="error" class="error" role="alert"></p>
+    </main>
+    <script src="connect.js"></script>
+  </body>
+</html>

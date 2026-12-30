@@ -456,3 +456,28 @@ export interface ServerSettingsResponse {
   settings: ServerSetting[];
   fixed: FixedServerSetting[];
 }
+
+/** What a device says about its own upload (PUT /api/uploads/:deviceId). */
+export interface UploadActivityReport {
+  deviceName: string;
+  kind: 'web' | 'phone' | 'desktop';
+  /** Waiting: for the connection to come back. */
+  state: 'uploading' | 'waiting' | 'done';
+  /** Tells one run from the next on the same device. */
+  startedAt: string;
+  total: number;
+  /** Dealt with, those already in the library included; failures are not. */
+  done: number;
+  failed: number;
+  album: string | null;
+  current: { name: string; progress: number } | null;
+}
+
+export interface UploadActivity extends Omit<UploadActivityReport, 'state'> {
+  deviceId: string;
+  /** Stopped: nothing heard for a while. Its page was closed, or it lost its connection. */
+  state: UploadActivityReport['state'] | 'stopped';
+  updatedAt: string;
+  /** Since it was last heard from, by the server's clock. */
+  secondsAgo: number;
+}

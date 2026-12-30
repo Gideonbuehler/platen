@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type {
@@ -9,6 +10,7 @@ import type {
   DuplicatesResponse,
   Memory,
   Page,
+  PartialUploadStart,
   PlacePoint,
   StacksResponse,
   TimelineBucket,
@@ -17,7 +19,7 @@ import type {
 } from '@platen/shared';
 import { sql } from '../db/index.js';
 import { dateFromFilename, plausibleOrNull } from '../lib/capture-time.js';
-import { badRequest, forbidden, notFound, quotaExceeded } from '../lib/errors.js';
+import { badRequest, forbidden, HttpError, notFound, quotaExceeded } from '../lib/errors.js';
 import { assetColumns, assetColumnsWithExif, toAssetDto, type AssetRow } from '../lib/mappers.js';
 import { groupCopies } from '../lib/fingerprint.js';
 import { classify } from '../lib/media-types.js';
@@ -35,9 +37,17 @@ import {
   stageUpload,
   thumbDir,
   thumbsPath,
+  type StagedUpload,
 } from '../lib/storage.js';
 import { auth, MEDIA_ROUTE, requireAuth } from '../middleware/auth.js';
 import { getCached, previewKey, setCached, storyboardKey, thumbKey } from '../services/cache.js';
+import {
+  appendPartial,
+  beginPartial,
+  findPartial,
+  finishPartial,
+  receivedBytes,
+} from '../services/partial-uploads.js';
 import { enqueue } from '../jobs/queue.js';
 import { config } from '../config.js';
 
@@ -281,8 +291,150 @@ async function lookalikeGroups(
   return { available: true, groups };
 }
 
+/** What the sender says about a file. */
+interface IncomingFile {
+  filename: string;
+  mimeType: string;
+  takenAt?: string;
+  deviceId?: string;
+  deviceAssetId?: string;
+  /** The photo this is an edited copy of. */
+  editedFrom?: string;
+}
+
+async function checkQuota(userId: string, size: number): Promise<void> {
+  const [row] = await sql<{ quota_bytes: string | null; used: string }[]>`
+    SELECT u.quota_bytes,
+           COALESCE((SELECT SUM(file_size) FROM assets WHERE owner_id = u.id AND deleted_at IS NULL), 0)::text AS used
+    FROM users u WHERE u.id = ${userId}
+  `;
+  if (row && row.quota_bytes !== null && Number(row.used) + size > Number(row.quota_bytes)) {
+    throw quotaExceeded('This upload would exceed your storage quota.');
+  }
+}
+
+/** An existing copy of these bytes, restored from the trash if it was there. */
+async function findCopy(userId: string, checksum: Buffer): Promise<AssetRow | undefined> {
+  const [copy] = await sql<AssetRow[]>`
+    SELECT ${sql.unsafe(assetColumnsWithExif())}
+    FROM assets a
+    LEFT JOIN asset_exif e ON e.asset_id = a.id
+    WHERE a.owner_id = ${userId} AND a.checksum = ${checksum}
+  `;
+  // Undelete if it was sitting in the trash; the user clearly wants it.
+  if (copy?.deleted_at) {
+    await sql`UPDATE assets SET deleted_at = NULL WHERE id = ${copy.id}`;
+    copy.deleted_at = null;
+  }
+  return copy;
+}
+
+/** Puts a file that has fully arrived in the library, or finds the copy already there. */
+async function storeUpload(userId: string, staged: StagedUpload, file: IncomingFile): Promise<UploadResult> {
+  const { filename } = file;
+  const { type, mime } = classify(file.mimeType, filename);
+
+  try {
+    await checkQuota(userId, staged.size);
+
+    const checksumBuffer = Buffer.from(staged.checksum, 'hex');
+
+    const existingCopy = () => findCopy(userId, checksumBuffer);
+    const duplicate = await existingCopy();
+    if (duplicate) {
+      await discardUpload(staged.tmpPath);
+      return { asset: toAssetDto(duplicate), duplicate: true };
+    }
+
+    // An edited copy from the phone's editor belongs next to its original:
+    // the same capture time, and (below) the camera and place that the
+    // edited file no longer carries.
+    const editedFrom = file.editedFrom && UUID.test(file.editedFrom) ? file.editedFrom : null;
+    const [original] = editedFrom
+      ? await sql<{ taken_at: Date; taken_at_offset: string | null }[]>`
+          SELECT taken_at, taken_at_offset FROM assets WHERE id = ${editedFrom} AND owner_id = ${userId}
+        `
+      : [];
+
+    // Provisional capture time from the client (the phone's gallery date);
+    // the metadata job replaces it with EXIF DateTimeOriginal shortly after.
+    // A phone with no date for a file sends 1970, which is no date at all:
+    // then the date in the filename, then now.
+    const takenAt =
+      original?.taken_at ??
+      plausibleOrNull(file.takenAt ? new Date(file.takenAt) : null) ??
+      dateFromFilename(filename) ??
+      new Date();
+
+    const assetId = crypto.randomUUID();
+    const storagePath = buildStoragePath(userId, assetId, takenAt, filename);
+
+    await commitUpload(staged.tmpPath, storagePath);
+
+    // From here the bytes sit in the library, so any failure has to take
+    // them back out: an original with no row is invisible to the app and
+    // never cleaned up by anything.
+    let inserted: AssetRow[];
+    try {
+      // ON CONFLICT covers an identical upload (the web uploader and the
+      // phone sending the same photo, say) that landed after the duplicate
+      // check above but before this insert.
+      inserted = await sql<AssetRow[]>`
+        INSERT INTO assets (
+          id, owner_id, checksum, type, original_filename, storage_path,
+          mime_type, file_size, taken_at, taken_at_offset, device_id, device_asset_id
+        ) VALUES (
+          ${assetId}, ${userId}, ${checksumBuffer}, ${type}, ${filename}, ${storagePath},
+          ${mime}, ${staged.size}, ${takenAt}, ${original?.taken_at_offset ?? null},
+          ${file.deviceId ?? null}, ${file.deviceAssetId ?? null}
+        )
+        ON CONFLICT (owner_id, checksum) DO NOTHING
+        RETURNING ${sql.unsafe(assetColumns())}
+      `;
+    } catch (err) {
+      await discardOriginal(storagePath);
+      throw err;
+    }
+
+    const row = inserted[0];
+    if (!row) {
+      await discardOriginal(storagePath);
+      const winner = await existingCopy();
+      if (!winner) throw badRequest('Could not record the upload. Please try again.');
+      return { asset: toAssetDto(winner), duplicate: true };
+    }
+
+    // Before the metadata job runs, which keeps these where the file has none.
+    if (original) {
+      await sql`
+        INSERT INTO asset_exif (
+          asset_id, make, model, lens, f_number, exposure_time, iso,
+          focal_length, latitude, longitude, altitude
+        )
+        SELECT ${assetId}, make, model, lens, f_number, exposure_time, iso,
+               focal_length, latitude, longitude, altitude
+        FROM asset_exif WHERE asset_id = ${editedFrom}
+        ON CONFLICT (asset_id) DO NOTHING
+      `;
+    }
+
+    await enqueue('metadata', { assetId }, `metadata:${assetId}`);
+
+    return { asset: toAssetDto(row), duplicate: false };
+  } catch (err) {
+    await discardUpload(staged.tmpPath);
+    throw err;
+  }
+}
+
+/** The size of each piece of a large upload. */
+const CHUNK_BYTES = 16 * 1024 * 1024;
+
 export async function assetRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
+
+  // The pieces of a large upload, handed on as they arrive.
+  app.addContentTypeParser('application/octet-stream', (_request, payload, done) => done(null, payload));
 
   /**
    * Pre-flight dedupe. The mobile app hashes its camera roll locally and asks
@@ -340,134 +492,86 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     };
 
     const filename = data.filename || 'upload';
-    const { type, mime } = classify(data.mimetype || '', filename);
+    classify(data.mimetype || '', filename);
 
     const staged = await stageUpload(data.file);
-
-    try {
-      if (data.file.truncated) {
-        throw badRequest('The upload was cut short. Please try again.');
-      }
-
-      // Quota check before we commit the bytes to the library.
-      const [quotaRow] = await sql<{ quota_bytes: string | null; used: string }[]>`
-        SELECT u.quota_bytes,
-               COALESCE((SELECT SUM(file_size) FROM assets WHERE owner_id = u.id AND deleted_at IS NULL), 0)::text AS used
-        FROM users u WHERE u.id = ${userId}
-      `;
-      if (quotaRow?.quota_bytes !== null && quotaRow !== undefined) {
-        const quota = Number(quotaRow.quota_bytes);
-        if (Number(quotaRow.used) + staged.size > quota) {
-          throw quotaExceeded('This upload would exceed your storage quota.');
-        }
-      }
-
-      const checksumBuffer = Buffer.from(staged.checksum, 'hex');
-
-      /** An existing copy of these bytes, restored from the trash if it was there. */
-      const existingCopy = async (): Promise<AssetRow | undefined> => {
-        const duplicates = await sql<AssetRow[]>`
-          SELECT ${sql.unsafe(assetColumnsWithExif())}
-          FROM assets a
-          LEFT JOIN asset_exif e ON e.asset_id = a.id
-          WHERE a.owner_id = ${userId} AND a.checksum = ${checksumBuffer}
-        `;
-        const duplicate = duplicates[0];
-        // Undelete if it was sitting in the trash; the user clearly wants it.
-        if (duplicate?.deleted_at) {
-          await sql`UPDATE assets SET deleted_at = NULL WHERE id = ${duplicate.id}`;
-          duplicate.deleted_at = null;
-        }
-        return duplicate;
-      };
-
-      const duplicate = await existingCopy();
-      if (duplicate) {
-        await discardUpload(staged.tmpPath);
-        return reply.send({ asset: toAssetDto(duplicate), duplicate: true } satisfies UploadResult);
-      }
-
-      // An edited copy from the phone's editor belongs next to its original:
-      // the same capture time, and (below) the camera and place that the
-      // edited file no longer carries.
-      const editedFromField = readField('editedFrom');
-      const editedFrom = editedFromField && UUID.test(editedFromField) ? editedFromField : null;
-      const [original] = editedFrom
-        ? await sql<{ taken_at: Date; taken_at_offset: string | null }[]>`
-            SELECT taken_at, taken_at_offset FROM assets WHERE id = ${editedFrom} AND owner_id = ${userId}
-          `
-        : [];
-
-      // Provisional capture time from the client (the phone's gallery date);
-      // the metadata job replaces it with EXIF DateTimeOriginal shortly after.
-      // A phone with no date for a file sends 1970, which is no date at all:
-      // then the date in the filename, then now.
-      const clientTakenAt = readField('takenAt');
-      const takenAt =
-        original?.taken_at ??
-        plausibleOrNull(clientTakenAt ? new Date(clientTakenAt) : null) ??
-        dateFromFilename(filename) ??
-        new Date();
-
-      const assetId = crypto.randomUUID();
-      const storagePath = buildStoragePath(userId, assetId, takenAt, filename);
-
-      await commitUpload(staged.tmpPath, storagePath);
-
-      // From here the bytes sit in the library, so any failure has to take
-      // them back out: an original with no row is invisible to the app and
-      // never cleaned up by anything.
-      let inserted: AssetRow[];
-      try {
-        // ON CONFLICT covers an identical upload (the web uploader and the
-        // phone sending the same photo, say) that landed after the duplicate
-        // check above but before this insert.
-        inserted = await sql<AssetRow[]>`
-          INSERT INTO assets (
-            id, owner_id, checksum, type, original_filename, storage_path,
-            mime_type, file_size, taken_at, taken_at_offset, device_id, device_asset_id
-          ) VALUES (
-            ${assetId}, ${userId}, ${checksumBuffer}, ${type}, ${filename}, ${storagePath},
-            ${mime}, ${staged.size}, ${takenAt}, ${original?.taken_at_offset ?? null},
-            ${readField('deviceId') ?? null}, ${readField('deviceAssetId') ?? null}
-          )
-          ON CONFLICT (owner_id, checksum) DO NOTHING
-          RETURNING ${sql.unsafe(assetColumns())}
-        `;
-      } catch (err) {
-        await discardOriginal(storagePath);
-        throw err;
-      }
-
-      const row = inserted[0];
-      if (!row) {
-        await discardOriginal(storagePath);
-        const winner = await existingCopy();
-        if (!winner) throw badRequest('Could not record the upload. Please try again.');
-        return reply.send({ asset: toAssetDto(winner), duplicate: true } satisfies UploadResult);
-      }
-
-      // Before the metadata job runs, which keeps these where the file has none.
-      if (original) {
-        await sql`
-          INSERT INTO asset_exif (
-            asset_id, make, model, lens, f_number, exposure_time, iso,
-            focal_length, latitude, longitude, altitude
-          )
-          SELECT ${assetId}, make, model, lens, f_number, exposure_time, iso,
-                 focal_length, latitude, longitude, altitude
-          FROM asset_exif WHERE asset_id = ${editedFrom}
-          ON CONFLICT (asset_id) DO NOTHING
-        `;
-      }
-
-      await enqueue('metadata', { assetId }, `metadata:${assetId}`);
-
-      return reply.code(201).send({ asset: toAssetDto(row), duplicate: false } satisfies UploadResult);
-    } catch (err) {
+    if (data.file.truncated) {
       await discardUpload(staged.tmpPath);
-      throw err;
+      throw badRequest('The upload was cut short. Please try again.');
     }
+
+    const result = await storeUpload(userId, staged, {
+      filename,
+      mimeType: data.mimetype || '',
+      takenAt: readField('takenAt'),
+      deviceId: readField('deviceId'),
+      deviceAssetId: readField('deviceAssetId'),
+      editedFrom: readField('editedFrom'),
+    });
+    return reply.code(result.duplicate ? 200 : 201).send(result);
+  });
+
+  /**
+   * A large file in pieces (services/partial-uploads.ts): begin, or pick up
+   * where the last attempt got to; send from there; then have it checked and
+   * stored. Beginning one the library already has answers with that photo.
+   */
+  app.post('/uploads', async (request): Promise<PartialUploadStart> => {
+    const { userId } = auth(request);
+    const file = z
+      .object({
+        checksum: z.string().regex(/^[a-f0-9]{64}$/i),
+        size: z.number().int().positive(),
+        filename: z.string().min(1).max(500),
+        mimeType: z.string().max(200).default(''),
+        takenAt: z.string().max(40).optional(),
+        deviceId: z.string().max(200).optional(),
+        deviceAssetId: z.string().max(500).optional(),
+      })
+      .parse(request.body);
+
+    // Refused now rather than after gigabytes have been sent.
+    classify(file.mimeType, file.filename);
+    if (file.size > config.MAX_UPLOAD_BYTES) {
+      throw new HttpError(413, 'too_large', 'This file is larger than the server accepts.');
+    }
+    const copy = await findCopy(userId, Buffer.from(file.checksum, 'hex'));
+    if (copy) return { result: { asset: toAssetDto(copy), duplicate: true } };
+    await checkQuota(userId, file.size);
+
+    const id = await beginPartial(userId, file);
+    return { id, received: await receivedBytes(id), chunkSize: CHUNK_BYTES };
+  });
+
+  app.get('/uploads/:id', async (request): Promise<{ received: number }> => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    await findPartial(auth(request).userId, id);
+    return { received: await receivedBytes(id) };
+  });
+
+  app.put('/uploads/:id', async (request): Promise<{ received: number }> => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const { offset } = z.object({ offset: z.coerce.number().int().min(0) }).parse(request.query);
+    const partial = await findPartial(auth(request).userId, id);
+    if (!(request.body instanceof Readable)) throw badRequest('Send the bytes as application/octet-stream.');
+    const length = Number(request.headers['content-length'] ?? 0);
+    return { received: await appendPartial(partial, offset, request.body, length) };
+  });
+
+  app.post('/uploads/:id/complete', async (request, reply) => {
+    const { userId } = auth(request);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const partial = await findPartial(userId, id);
+    const result = await finishPartial(partial, (staged) =>
+      storeUpload(userId, staged, {
+        filename: partial.filename,
+        mimeType: partial.mime_type,
+        takenAt: partial.taken_at ?? undefined,
+        deviceId: partial.device_id ?? undefined,
+        deviceAssetId: partial.device_asset_id ?? undefined,
+      }),
+    );
+    return reply.code(result.duplicate ? 200 : 201).send(result);
   });
 
   /**

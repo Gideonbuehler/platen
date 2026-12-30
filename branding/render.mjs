@@ -3,11 +3,9 @@
 //
 //   npm run brand
 //
-// The mark is a small illustration rather than a glyph: three instant-film
-// prints fanned on a violet ground, the front one holding a landscape — a
-// warm sun over two ranges of hills in the app's violets. Soft shadows give
-// the stack depth, and the two prints behind are tinted down so the front one
-// reads first. It is meant to look like your photos, kept, not like a camera.
+// The mark is a P whose bowl closes round a white dot, the way a barrel closes
+// round a lens: one lavender stroke on the app's dark aurora. It is one shape so
+// that it still reads at the size of a browser tab.
 //
 // Everything is drawn on a 1024 grid. Change the geometry here and re-run; do
 // not hand-edit the PNGs, which are outputs.
@@ -20,9 +18,9 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 // --- palette -------------------------------------------------------------------
 const VIOLET = '#8b7cf6';
-const VIOLET_LIGHT = '#a99dff';
-const VIOLET_DEEP = '#6a57e8';
-const SHADOW = '#1b0f5c';
+const LAVENDER = '#c9bcff';
+const VIOLET_STRONG = '#7a5cf5';
+const NIGHT = '#171030';
 const SURFACE = '#141418';
 
 /** Rounded rectangle as a path. */
@@ -32,14 +30,13 @@ const rr = (x, y, w, h, r) =>
   `H${x + r} A${r} ${r} 0 0 1 ${x} ${y + h - r} ` +
   `V${y + r} A${r} ${r} 0 0 1 ${x + r} ${y} Z`;
 
-// --- one print, in its own coordinates (centre at 0,0) ---------------------------
+// --- the photograph in the widget previews, in its own coordinates (centre at 0,0) ---------------------------
 // Instant-film proportions: an even border on three sides and a deep one at
 // the bottom, where you would write on it.
 const PW = 400;
 const PH = 480;
 const BORDER = 30;
 const CHIN = 100;
-const FRAME = rr(-PW / 2, -PH / 2, PW, PH, 26);
 const WIN = { x: -PW / 2 + BORDER, y: -PH / 2 + BORDER, w: PW - 2 * BORDER, h: PH - BORDER - CHIN };
 const WINDOW = rr(WIN.x, WIN.y, WIN.w, WIN.h, 8);
 const WIN_BOTTOM = WIN.y + WIN.h;
@@ -53,22 +50,25 @@ const NEAR_HILLS =
   `T${WIN.x + WIN.w} ${WIN_BOTTOM - 95} V${WIN_BOTTOM} H${WIN.x} Z`;
 const SUN = { cx: WIN.x + WIN.w - 95, cy: WIN.y + 95, r: 44 };
 
-// --- the stack ---------------------------------------------------------------------
-// Back prints peek out above and to the sides; the front one is barely tilted.
-const PLACEMENT = {
-  left: 'translate(452 492) rotate(-15)',
-  right: 'translate(574 488) rotate(13)',
-  front: 'translate(512 530) rotate(-3)',
-};
+// --- the mark -----------------------------------------------------------------------
+// Drawn with the lens at the bowl's centre, then moved so the whole letter
+// (stem and bowl together) sits in the middle of the tile.
+const STROKE = 104;
+const BOWL = { cx: 554, cy: 430, r: 182 };
+const LETTER = `M${BOWL.cx - BOWL.r} 796 V${BOWL.cy} a${BOWL.r} ${BOWL.r} 0 1 1 ${BOWL.r} ${BOWL.r}`;
+const mark = (stroke, lens) => `<g transform="translate(-40 -10)">
+    <path d="${LETTER}" fill="none" stroke="${stroke}" stroke-width="${STROKE}" stroke-linecap="round"/>
+    <circle cx="${BOWL.cx}" cy="${BOWL.cy}" r="62" fill="${lens}"/>
+  </g>`;
+const LETTERMARK = mark('url(#letter)', '#ffffff');
 
 const defs = `
-  <linearGradient id="ground" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="${VIOLET_LIGHT}"/><stop offset="1" stop-color="${VIOLET_DEEP}"/>
-  </linearGradient>
-  <radialGradient id="glow" cx="0.22" cy="0.16" r="0.75">
-    <stop offset="0" stop-color="#ffffff" stop-opacity="0.32"/>
-    <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+  <radialGradient id="ground" cx="0.25" cy="0.1" r="1.1">
+    <stop offset="0" stop-color="#3a2a78"/><stop offset="0.55" stop-color="${NIGHT}"/><stop offset="1" stop-color="#0b0814"/>
   </radialGradient>
+  <linearGradient id="letter" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="${LAVENDER}"/><stop offset="1" stop-color="${VIOLET_STRONG}"/>
+  </linearGradient>
   <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
     <stop offset="0" stop-color="#b8acff"/><stop offset="0.75" stop-color="#e9c6f2"/><stop offset="1" stop-color="#ffd3e3"/>
   </linearGradient>
@@ -78,23 +78,13 @@ const defs = `
   <linearGradient id="near" x1="0" y1="0" x2="0" y2="1">
     <stop offset="0" stop-color="#5b46de"/><stop offset="1" stop-color="#3d2cb8"/>
   </linearGradient>
-  <linearGradient id="faded" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0" stop-color="#d9d2ff"/><stop offset="1" stop-color="#b9adf9"/>
-  </linearGradient>
   <radialGradient id="sunGlow" cx="0.5" cy="0.5" r="0.5">
     <stop offset="0" stop-color="#fff4d6" stop-opacity="0.85"/>
     <stop offset="1" stop-color="#fff4d6" stop-opacity="0"/>
   </radialGradient>
-  <clipPath id="window"><path d="${WINDOW}"/></clipPath>
-  <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
-    <feGaussianBlur in="SourceAlpha" stdDeviation="16"/>
-    <feOffset dy="14" result="blur"/>
-    <feFlood flood-color="${SHADOW}" flood-opacity="0.4"/>
-    <feComposite in2="blur" operator="in"/>
-    <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
-  </filter>`;
+  <clipPath id="window"><path d="${WINDOW}"/></clipPath>`;
 
-/** The front print's photograph, clipped to its window. */
+/** The landscape, clipped to its window. */
 const scene = `<g clip-path="url(#window)">
     <rect x="${WIN.x}" y="${WIN.y}" width="${WIN.w}" height="${WIN.h}" fill="url(#sky)"/>
     <circle cx="${SUN.cx}" cy="${SUN.cy}" r="${SUN.r * 2}" fill="url(#sunGlow)"/>
@@ -103,29 +93,7 @@ const scene = `<g clip-path="url(#window)">
     <path d="${NEAR_HILLS}" fill="url(#near)"/>
   </g>`;
 
-/** A print behind: tinted paper, a faded photo with just the hills' outline. */
-const backPrint = (transform, paper) => `<g transform="${transform}" filter="url(#shadow)">
-    <path d="${FRAME}" fill="${paper}"/>
-    <g clip-path="url(#window)">
-      <rect x="${WIN.x}" y="${WIN.y}" width="${WIN.w}" height="${WIN.h}" fill="url(#faded)"/>
-      <path d="${NEAR_HILLS}" fill="#a597f7"/>
-    </g>
-  </g>`;
-
-const frontPrint = `<g transform="${PLACEMENT.front}" filter="url(#shadow)">
-    <path d="${FRAME}" fill="#ffffff"/>
-    ${scene}
-    <rect x="${WIN.x}" y="${WIN_BOTTOM}" width="${WIN.w}" height="1.5" fill="#000000" fill-opacity="0.06"/>
-  </g>`;
-
-const STACK = [
-  backPrint(PLACEMENT.left, '#e4defe'),
-  backPrint(PLACEMENT.right, '#efebff'),
-  frontPrint,
-].join('\n  ');
-
-const ground = (shape) => `${shape.replace('/>', ' fill="url(#ground)"/>')}
-  ${shape.replace('/>', ' fill="url(#glow)"/>')}`;
+const GROUND = '<rect width="1024" height="1024" fill="url(#ground)"/>';
 
 const svg = (body, viewBox = '0 0 1024 1024') =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">\n  <defs>${defs}\n  </defs>\n  ${body}\n</svg>\n`;
@@ -133,58 +101,33 @@ const svg = (body, viewBox = '0 0 1024 1024') =>
 const scaled = (s, body) =>
   `<g transform="translate(512 512) scale(${s}) translate(-512 -512)">${body}</g>`;
 
-const PLATE = rr(192, 192, 640, 640, 148);
-
-/**
- * The rounded plate with the stack inside it, for anywhere the icon sits on
- * someone else's background: favicon, Unraid, the sign-in screen.
- */
-const MARK = `<clipPath id="plate"><path d="${PLATE}"/></clipPath>
-  <g clip-path="url(#plate)">
-  ${ground(`<path d="${PLATE}"/>`)}
-  ${scaled(0.74, STACK)}
-  </g>`;
-
 /**
  * Full-bleed, for iOS and anywhere the OS applies its own mask. Drawing a
- * rounded plate inside would give a rounded square inside a rounded square.
+ * rounded tile inside would give a rounded square inside a rounded square.
  */
-const FULL_BLEED = `${ground('<rect width="1024" height="1024"/>')}
-  ${scaled(1.02, STACK)}`;
+const FULL_BLEED = `${GROUND}
+  ${LETTERMARK}`;
+
+/** The same with its own rounded corners, for anywhere that applies none. */
+const MARK = `<clipPath id="tile"><path d="${rr(0, 0, 1024, 1024, 236)}"/></clipPath>
+  <g clip-path="url(#tile)">${FULL_BLEED}</g>`;
 
 /**
  * Android adaptive foreground. Launchers crop to a circle, squircle or
- * teardrop, and only the central 66 of 108dp is guaranteed visible — a radius
- * of 313 on this grid. The fanned stack reaches about 420 from centre at full
- * size, so 0.72 keeps every corner inside the safe zone.
+ * teardrop, and only the central 66 of 108dp is guaranteed visible: a radius
+ * of 313 on this grid. The foot of the stem is the furthest point, about 360
+ * from the centre, so 0.8 keeps all of it inside.
  */
-const ADAPTIVE_SCALE = 0.72;
+const ADAPTIVE_SCALE = 0.8;
 
-/**
- * Android 13 themed icon: one colour, only its alpha matters. Overlapping
- * prints are separated by a thin gap so they do not merge into one blob.
- */
-const GAP = 16;
-const FRAME_GAP = rr(-PW / 2 - GAP, -PH / 2 - GAP, PW + 2 * GAP, PH + 2 * GAP, 26 + GAP);
-const MONO = `<mask id="mono" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
-    <rect width="1024" height="1024" fill="#000"/>
-    <g transform="${PLACEMENT.left}"><path d="${FRAME}" fill="#fff"/></g>
-    <g transform="${PLACEMENT.right}"><path d="${FRAME_GAP}" fill="#000"/><path d="${FRAME}" fill="#fff"/></g>
-    <g transform="${PLACEMENT.front}">
-      <path d="${FRAME_GAP}" fill="#000"/>
-      <path d="${FRAME}" fill="#fff"/>
-      <path d="${WINDOW}" fill="#000"/>
-      <g clip-path="url(#window)"><path d="${NEAR_HILLS}" fill="#fff"/></g>
-      <circle cx="${SUN.cx}" cy="${SUN.cy}" r="${SUN.r}" fill="#fff"/>
-    </g>
-  </mask>
-  ${scaled(ADAPTIVE_SCALE, '<rect width="1024" height="1024" fill="#ffffff" mask="url(#mono)"/>')}`;
+/** Android 13 themed icon: one colour, only its alpha matters. */
+const MONO = scaled(ADAPTIVE_SCALE, mark('#ffffff', '#ffffff'));
 
 // --- Android widget-picker previews ------------------------------------------------
 // Shown when choosing a widget. No text: librsvg would need the right fonts,
 // and the picker already labels each one. Skeleton bars stand in for words.
 
-/** The front print's photograph on its own, stretched to fill a widget. */
+/** The landscape, stretched to fill a widget. */
 const PHOTO_PREVIEW = (() => {
   const size = 440;
   return {
@@ -318,39 +261,44 @@ function text(name, content) {
 }
 
 // Sources, for the README and for anyone who wants the vector.
-text('branding/platen-mark.svg', svg(MARK, '192 192 640 640'));
+text('branding/platen-mark.svg', svg(MARK));
 text('branding/platen-icon.svg', svg(FULL_BLEED));
 
 // Unraid's Community Applications template and compose labels point at this by
 // raw URL.
-await png('branding/platen-mark-512.png', svg(MARK, '192 192 640 640'), 512);
+await png('branding/platen-mark-512.png', svg(MARK), 512);
 
-// Web. The in-app logo (IconLogo) shows favicon.svg too.
-text('web/public/favicon.svg', svg(MARK, '192 192 640 640'));
-await png('web/public/favicon-32.png', svg(MARK, '192 192 640 640'), 32);
-await png('web/public/apple-touch-icon.png', svg(FULL_BLEED), 180, { flatten: VIOLET });
+// Web.
+text('web/public/favicon.svg', svg(MARK));
+await png('web/public/favicon-32.png', svg(MARK), 32);
+await png('web/public/apple-touch-icon.png', svg(FULL_BLEED), 180, { flatten: NIGHT });
 // The web app manifest's icons, for installing the site as an app. The
-// maskable one keeps the stack inside the central safe circle, since Android
+// maskable one keeps the mark inside the central safe circle, since Android
 // crops it to whatever shape the launcher uses.
-await png('web/public/icon-192.png', svg(FULL_BLEED), 192, { flatten: VIOLET });
-await png('web/public/icon-512.png', svg(FULL_BLEED), 512, { flatten: VIOLET });
+await png('web/public/icon-192.png', svg(FULL_BLEED), 192, { flatten: NIGHT });
+await png('web/public/icon-512.png', svg(FULL_BLEED), 512, { flatten: NIGHT });
 await png(
   'web/public/icon-maskable-512.png',
-  svg(`${ground('<rect width="1024" height="1024"/>')}${scaled(0.78, STACK)}`),
+  svg(`${GROUND}${scaled(0.86, LETTERMARK)}`),
   512,
-  { flatten: VIOLET },
+  { flatten: NIGHT },
 );
 
 // Mobile.
-await png('mobile/assets/icon.png', svg(FULL_BLEED), 1024, { flatten: VIOLET });
-await png('mobile/assets/adaptive-icon.png', svg(scaled(ADAPTIVE_SCALE, STACK)), 1024);
-await png('mobile/assets/adaptive-icon-background.png', svg(ground('<rect width="1024" height="1024"/>')), 1024);
+await png('mobile/assets/icon.png', svg(FULL_BLEED), 1024, { flatten: NIGHT });
+await png('mobile/assets/adaptive-icon.png', svg(scaled(ADAPTIVE_SCALE, LETTERMARK)), 1024);
+await png('mobile/assets/adaptive-icon-background.png', svg(GROUND), 1024);
 await png('mobile/assets/monochrome-icon.png', svg(MONO), 1024);
 // The splash scales to the screen width with `contain`, so the mark is drawn
 // small inside a large transparent canvas rather than filling it.
-await png('mobile/assets/splash-icon.png', svg(scaled(0.42, MARK)), 1024);
+await png('mobile/assets/splash-icon.png', svg(scaled(0.26, MARK)), 1024);
 // Shown on the sign-in screen.
-await png('mobile/assets/mark.png', svg(MARK, '192 192 640 640'), 256);
+await png('mobile/assets/mark.png', svg(MARK), 256);
+
+// Desktop. The tray's are cropped close: at 16 pixels the margin is wasted.
+await png('desktop/assets/icon.png', svg(MARK), 512);
+await png('desktop/assets/tray.png', svg(`${scaled(1.45, LETTERMARK)}`), 16);
+await png('desktop/assets/tray@2x.png', svg(`${scaled(1.45, LETTERMARK)}`), 32);
 
 // Android widget picker.
 await png('mobile/assets/widget-preview-photo.png', PHOTO_PREVIEW.markup, PHOTO_PREVIEW.size);

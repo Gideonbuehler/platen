@@ -38,6 +38,12 @@ platen/
   **Upload** and pick one. Files dropped on an open album go into it too. They
   join as they arrive, also ones already in your library, and people in a
   shared album hear of it once. On an iPhone, keep Platen open while it uploads.
+- **Uploads that carry on** — a lost connection, a reload or a server restart
+  costs seconds, not the whole file: large files go up in pieces, and choosing
+  the same photos again picks up where they stopped.
+- **Uploads on every device** — whatever one of your devices is uploading, the
+  web version and the phone app show on the others, with how far it is.
+- **Desktop app** — Platen in its own window, with [folder backup](#the-desktop-app).
 - **iPhone photos** — HEIC is decoded on the server, so it shows everywhere. A
   Live Photo's still and .mov are put back together as one photo that plays,
   however and in whatever order the two files arrive; both originals are kept.
@@ -421,6 +427,39 @@ same way — with a foreground sync.
 
 ---
 
+## The desktop app
+
+Your library in its own window, and a backup for folders on the PC. Choose the
+folders under **Folder backup** (your name, bottom left, or the icon by the
+clock); new photos and videos in them, subfolders included, are uploaded by
+themselves, with the window closed too. It only ever copies: nothing on the PC
+is changed, deleting a photo from the PC leaves it in Platen, and deleting it in
+Platen does not bring it back from the folder.
+
+**Installing it on Windows:** download the newest `Platen-Setup` file from the
+[desktop release](https://github.com/Gideonbuehler/platen/releases/tag/desktop).
+It is not signed, so the first time Windows says it does not know the app:
+**More info**, then **Run anyway**.
+
+After that it updates itself. It looks for a new version every few hours,
+downloads it, and installs it once its windows are closed and nothing is
+uploading, or when you quit it. **Restart to update** under **Folder backup**
+does it at once. The window shows your server's own web version, so that part
+changes when the server does; keep the server up to date as well, since the app
+expects one at least as new as itself.
+
+A change to `desktop/` that reaches `main` is published by
+`.github/workflows/desktop-release.yml`. A fork should put its own address under
+`build.publish` in `desktop/package.json`.
+
+To build the installer yourself, on the system it is for:
+
+```bash
+cd desktop
+npm install
+npm run dist     # desktop/release/Platen-Setup-<version>.exe
+```
+
 ## Signing in
 
 Each person signs in with an email and password. **Settings → Two-step
@@ -681,18 +720,16 @@ detection and name the groups again. The tool prints the old names to work from.
 
 ## Branding
 
-The mark is a small illustration: three instant-film prints fanned on a violet
-ground, the front one holding a sun over two ranges of hills, with soft
-shadows for depth. Every icon (app, adaptive, themed, splash, favicon, the
-in-app logo, the Unraid template's) and the Android widget-picker previews are
+The mark is a P whose bowl closes round a white dot, like a barrel round a lens,
+in lavender on the app's dark aurora. Every icon (app, adaptive, themed, splash,
+favicon, the Unraid template's) and the Android widget-picker previews are
 generated from one set of coordinates in `branding/render.mjs`:
 
 ```bash
 npm run brand
 ```
 
-Change the geometry there and regenerate rather than editing the PNGs. The web
-app's logo shows the generated `web/public/favicon.svg`, so it follows along.
+Change the geometry there and regenerate rather than editing the PNGs.
 
 ## Licence
 

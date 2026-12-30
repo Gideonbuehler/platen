@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'" /><title>Folder backup</title><link rel="stylesheet" href="style.css" /></head>
+  <body>
+    <h1>Folder backup</h1>
+    <p>New photos and videos in these folders are copied to Platen by themselves. Nothing on this PC is changed or deleted.</p>
+
+    <section class="card" aria-live="polite">
+      <h2 id="state"></h2>
+      <p id="detail" class="path"></p>
+      <div id="bar" class="bar" hidden><div></div></div>
+      <div id="failed" hidden><p id="failed-title" class="error"></p><ul id="failed-list" class="failed"></ul></div>
+      <div class="buttons">
+        <button id="sign-in" hidden>Sign in</button>
+        <button id="pause" class="quiet" hidden></button>
+        <button id="look" class="quiet" hidden>Check now</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row"><h2 class="grow">Folders</h2><button id="add">Add folder</button></div>
+      <ul id="folders"></ul>
+      <p id="none">None yet. Try Pictures, or wherever your camera’s photos go.</p>
+    </section>
+
+    <section class="card">
+      <label class="row" id="startup-row"><span class="grow">Start with this PC</span><input id="startup" type="checkbox" /></label>
+      <div class="row"><p id="server" class="grow path"></p><button id="change" class="link">Change server</button></div>
+      <div class="row"><p id="version" class="grow"></p><button id="update" class="quiet" hidden>Restart to update</button></div>
+    </section>
+    <script src="backup.js"></script>
+  </body>
+</html>

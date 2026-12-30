@@ -15,6 +15,7 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/dist/**',
       'server/public/**',
+      'desktop/release/**',
       'mobile/android/**',
       'mobile/ios/**',
       'mobile/.expo/**',
@@ -35,7 +36,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['server/**/*.ts', 'shared/**/*.ts', 'branding/**/*.mjs', '*.mjs'],
+    files: ['server/**/*.ts', 'shared/**/*.ts', 'desktop/src/**/*.{ts,cts}', 'branding/**/*.mjs', '*.mjs'],
     languageOptions: { globals: globals.node },
   },
   {
@@ -50,6 +51,10 @@ export default tseslint.config(
     // whose types are not there to name when the optional install is skipped.
     files: ['server/src/services/ml.ts', 'server/src/services/faces.ts'],
     rules: { '@typescript-eslint/no-explicit-any': 'off' },
+  },
+  {
+    files: ['desktop/ui/**/*.js'],
+    languageOptions: { sourceType: 'script', globals: globals.browser },
   },
   {
     files: ['web/**/*.{ts,tsx}', 'mobile/**/*.{ts,tsx}'],
