@@ -53,11 +53,15 @@ export function PersonDetailPage() {
   });
 
   const hide = useMutation({
-    mutationFn: () => api.updatePerson(id!, { isHidden: true }),
-    onSuccess: () => {
+    mutationFn: (isHidden: boolean) => api.updatePerson(id!, { isHidden }),
+    onSuccess: (changed) => {
       void queryClient.invalidateQueries({ queryKey: ['people'] });
-      navigate('/people');
+      void queryClient.invalidateQueries({ queryKey: ['people-suggestions'] });
+      queryClient.setQueryData(['person', id], changed);
+      // Where there is an Undo for a moment, and a list of everyone hidden.
+      if (changed.isHidden) navigate('/people', { state: { hid: { id: changed.id, name: changed.name } } });
     },
+    onError: (error: unknown) => window.alert(error instanceof Error ? error.message : 'That did not work.'),
   });
 
   const assets = useMemo(() => page?.items ?? [], [page]);
@@ -160,8 +164,13 @@ export function PersonDetailPage() {
             Change picture
           </button>
         )}
-        <button type="button" className="btn btn-secondary" onClick={() => hide.mutate()}>
-          Hide this person
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={hide.isPending}
+          onClick={() => hide.mutate(!person.isHidden)}
+        >
+          {person.isHidden ? 'Unhide' : 'Hide this person'}
         </button>
       </header>
 
