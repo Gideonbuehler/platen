@@ -115,7 +115,8 @@ export function PhoneBackupSettings({ onError }: { onError: (text: string) => vo
               <b>Add Filter</b> and make it: <b>Date Taken</b> is in the last <b>3 days</b>.
             </li>
             <li>
-              Add <b>Repeat with Each</b>. It should say <b>Photos</b>.
+              Add <b>Repeat with Each</b>. It should say <b>Photos</b>. If not, tap the word that is there and choose the
+              result of <b>Find Photos</b>.
             </li>
             <li>
               Add <b>Get Contents of URL</b> and drag it between Repeat and End Repeat. Paste this as the URL:
@@ -125,18 +126,20 @@ export function PhoneBackupSettings({ onError }: { onError: (text: string) => vo
               Tap the arrow next to the URL. Set <b>Method</b> to <b>POST</b>. Under <b>Headers</b>, add one with the key{' '}
               <b>Authorization</b> and this as its text:
               <Copy text={`Bearer ${made.key}`} label="the key" onError={onError} />
+              Use the Copy button. The text is <b>Bearer</b>, one space and the key, all on one line.
             </li>
             <li>
-              Set <b>Request Body</b> to <b>Form</b>. Add a field of type <b>File</b>, with the key <b>file</b>, and{' '}
-              <b>Repeat Item</b> as its value.
+              Set <b>Request Body</b> to <b>Form</b>. Add a field of type <b>File</b>, with the key <b>file</b>. Tap its
+              value and pick <b>Repeat Item</b> from the variables; typing the words does not work.
             </li>
             <li>
               Tap play to try it, and choose <b>Always Allow</b> when asked. If it refuses to send many photos, turn on{' '}
-              <b>Allow Sharing Large Amounts of Data</b> in the iPhone’s Settings, under Shortcuts, Advanced.
+              <b>Allow Sharing Large Amounts of Data</b> in the iPhone’s Settings, under Apps, Shortcuts, Advanced. Before iOS
+              18, Shortcuts is in the main list.
             </li>
             <li>
               In the <b>Automation</b> tab, add one for when the <b>Charger</b> is connected, or a <b>Time of Day</b>.
-              Choose <b>Run Immediately</b> and your shortcut.
+              For the charger, tick only <b>Is Connected</b>. Choose <b>Run Immediately</b> and your shortcut.
             </li>
           </ol>
           <p className={`settings-message ${working ? 'is-ok' : ''}`} role="status">
