@@ -152,6 +152,7 @@ export async function revokeRefreshToken(refreshToken: string): Promise<void> {
 
 export async function revokeAllForUser(userId: string): Promise<void> {
   await sql`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = ${userId} AND revoked_at IS NULL`;
+  await sql`DELETE FROM backup_keys WHERE user_id = ${userId}`;
 }
 
 /** Constant-time compare for share-link passwords and similar short secrets. */
