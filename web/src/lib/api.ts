@@ -1,4 +1,6 @@
 import type {
+  BackupKey,
+  NewBackupKey,
   ActivityPage,
   Album,
   AlbumPin,
@@ -469,6 +471,12 @@ export const api = {
     ),
   revokeSession: (id: string) =>
     request<void>(`/auth/sessions/${id}`, { method: 'DELETE', raw: true }),
+
+  // --- an iPhone shortcut that backs up ---
+  backupKeys: () => request<BackupKey[]>('/phone-backup/keys'),
+  createBackupKey: (body: { name: string; password: string }) =>
+    request<NewBackupKey>('/phone-backup/keys', { method: 'POST', body }),
+  deleteBackupKey: (id: string) => request<void>(`/phone-backup/keys/${id}`, { method: 'DELETE', raw: true }),
 
   // --- notifications in this browser (lib/push.ts) ---
   webPush: () => request<WebPushInfo>('/notifications/web'),

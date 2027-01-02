@@ -24,6 +24,7 @@ import { uploadActivityRoutes } from './routes/uploads.js';
 import { searchRoutes } from './routes/search.js';
 import { secureRoutes } from './routes/secure.js';
 import { serverRoutes } from './routes/server.js';
+import { phoneBackupRoutes } from './routes/phoneBackup.js';
 import { peopleRoutes } from './routes/people.js';
 import { groupRoutes } from './routes/groups.js';
 import { libraryRoutes } from './routes/libraries.js';
@@ -192,6 +193,7 @@ export async function buildApp(
   await app.register(authRoutes, { prefix: '/api/auth' });
   await app.register(assetRoutes, { prefix: '/api/assets' });
   await app.register(uploadActivityRoutes, { prefix: '/api/uploads' });
+  await app.register(phoneBackupRoutes, { prefix: '/api/phone-backup' });
   await app.register(albumRoutes, { prefix: '/api/albums' });
   await app.register(secureRoutes, { prefix: '/api/secure' });
   await app.register(albumMirrorRoutes, { prefix: '/api/albums/mirrors' });

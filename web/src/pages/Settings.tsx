@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconAlbums, IconPlus, IconSpinner, IconTrash, IconUsers } from '../components/Icons';
+import { PhoneBackupSettings } from '../components/PhoneBackupSettings';
 import { NotificationSettings } from '../components/NotificationSettings';
 import { ServerSettings } from '../components/ServerSettings';
 import { TwoFactorSettings } from '../components/TwoFactorSettings';
@@ -267,6 +268,8 @@ export function SettingsPage() {
       </section>
 
       <TwoFactorSettings onMessage={(kind, text) => setMessage({ kind, text })} />
+
+      <PhoneBackupSettings onError={(text) => setMessage({ kind: 'error', text })} />
 
       <NotificationSettings onError={(text) => setMessage({ kind: 'error', text })} />
 

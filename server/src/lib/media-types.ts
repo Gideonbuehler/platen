@@ -87,3 +87,29 @@ export function classify(
 
   throw badRequest(`Unsupported file type: ${filename}`);
 }
+
+/** What a file is by how it begins, for the formats a phone makes. Null for anything else. */
+export function sniffMediaMime(start: Buffer): string | null {
+  if (start.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return 'image/jpeg';
+  if (start.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) return 'image/png';
+  if (start.toString('latin1', 0, 4) === 'GIF8') return 'image/gif';
+  if (start.toString('latin1', 0, 4) === 'RIFF' && start.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  if (start.toString('latin1', 4, 8) !== 'ftyp') return null;
+  const brand = start.toString('latin1', 8, 12);
+  if (brand === 'qt  ') return 'video/quicktime';
+  if (/^(heic|heix|heim|heis|hevc|hevx|mif1|msf1)$/.test(brand)) return 'image/heic';
+  if (brand === 'avif') return 'image/avif';
+  if (/^(isom|iso\d|mp4\d|avc1|M4V )$/.test(brand)) return 'video/mp4';
+  return null;
+}
+
+/**
+ * A filename that says what the file is: as it was, if its extension is one
+ * that is known, or with one added. Refuses what is not a photo or video.
+ */
+export function namedForType(filename: string, mimeType: string): string {
+  if (EXTENSION_MIMES[extensionOf(filename)]) return filename;
+  const extension = Object.entries(EXTENSION_MIMES).find(([, { mime }]) => mime === mimeType.toLowerCase())?.[0];
+  if (!extension) throw badRequest('Only photos and videos can be backed up.');
+  return `${filename}.${extension}`;
+}

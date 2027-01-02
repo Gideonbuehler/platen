@@ -44,6 +44,9 @@ platen/
 - **Uploads on every device** — whatever one of your devices is uploading, the
   web version and the phone app show on the others, with how far it is.
 - **Desktop app** — Platen in its own window, with [folder backup](#the-desktop-app).
+- **iPhone backup without an app** — a shortcut in Apple's Shortcuts app can
+  send each day's new photos by itself. See
+  [Backing up an iPhone](#backing-up-an-iphone).
 - **iPhone photos** — HEIC is decoded on the server, so it shows everywhere. A
   Live Photo's still and .mov are put back together as one photo that plays,
   however and in whatever order the two files arrive; both originals are kept.
@@ -461,6 +464,22 @@ Anyone claiming a continuous iOS background uploader is working around this the
 same way — with a foreground sync.
 
 ---
+
+## Backing up an iPhone
+
+A web page cannot read an iPhone's photos by itself, but Apple's Shortcuts app
+can. On the web, **Settings → iPhone backup** makes a private key and lists the
+steps for a shortcut that sends the last few days' photos to Platen, which you
+can then run automatically.
+
+- The key only adds photos. It cannot see, change or delete anything. Remove it
+  in the same place; changing your password removes it too.
+- Photos already in Platen are skipped, and ones in its trash stay there.
+- It depends on iOS: a run can be skipped or stopped while the phone is locked,
+  long videos may fail, and a Live Photo may arrive as a still. Check **last
+  used** in Settings now and then, and upload older photos yourself.
+- Use an `https` address away from home. Some proxies limit an upload's size
+  (Cloudflare: 100 MB), which long videos exceed.
 
 ## The desktop app
 

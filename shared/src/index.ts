@@ -61,6 +61,21 @@ export interface TwoFactorSetup {
   qrSvg: string;
 }
 
+/** A key an iPhone shortcut sends photos with. */
+export interface BackupKey {
+  id: string;
+  name: string;
+  /** Photos and videos it has added. */
+  received: number;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface NewBackupKey extends BackupKey {
+  /** Shown this once. */
+  key: string;
+}
+
 export interface TwoFactorStatus {
   enabled: boolean;
   recoveryCodesLeft: number;

@@ -333,8 +333,8 @@ async function checkQuota(userId: string, size: number): Promise<void> {
   }
 }
 
-/** An existing copy of these bytes, restored from the trash if it was there. */
-async function findCopy(userId: string, checksum: Buffer): Promise<AssetRow | undefined> {
+/** An existing copy of these bytes, restored from the trash if it was there, unless told to leave it. */
+async function findCopy(userId: string, checksum: Buffer, leaveInTrash = false): Promise<AssetRow | undefined> {
   const [copy] = await sql<AssetRow[]>`
     SELECT ${sql.unsafe(assetColumnsWithExif())}
     FROM assets a
@@ -342,7 +342,7 @@ async function findCopy(userId: string, checksum: Buffer): Promise<AssetRow | un
     WHERE a.owner_id = ${userId} AND a.checksum = ${checksum}
   `;
   // Undelete if it was sitting in the trash; the user clearly wants it.
-  if (copy?.deleted_at) {
+  if (copy?.deleted_at && !leaveInTrash) {
     await sql`UPDATE assets SET deleted_at = NULL WHERE id = ${copy.id}`;
     copy.deleted_at = null;
   }
@@ -350,7 +350,13 @@ async function findCopy(userId: string, checksum: Buffer): Promise<AssetRow | un
 }
 
 /** Puts a file that has fully arrived in the library, or finds the copy already there. */
-async function storeUpload(userId: string, staged: StagedUpload, file: IncomingFile): Promise<UploadResult> {
+export async function storeUpload(
+  userId: string,
+  staged: StagedUpload,
+  file: IncomingFile,
+  /** For a backup nobody is watching, which must not bring back what was deleted. */
+  { leaveInTrash = false } = {},
+): Promise<UploadResult> {
   const { filename } = file;
   const { type, mime } = classify(file.mimeType, filename);
 
@@ -359,7 +365,7 @@ async function storeUpload(userId: string, staged: StagedUpload, file: IncomingF
 
     const checksumBuffer = Buffer.from(staged.checksum, 'hex');
 
-    const existingCopy = () => findCopy(userId, checksumBuffer);
+    const existingCopy = () => findCopy(userId, checksumBuffer, leaveInTrash);
     const duplicate = await existingCopy();
     if (duplicate) {
       await discardUpload(staged.tmpPath);

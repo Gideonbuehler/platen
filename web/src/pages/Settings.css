@@ -229,6 +229,7 @@
 
 .settings-users {
   list-style: none;
+  padding: 0;
   margin-bottom: var(--space-4);
 }
 
@@ -659,6 +660,33 @@
   padding-left: var(--space-5);
   font-size: var(--text-sm);
   line-height: 1.8;
+}
+
+.settings-steps li + li {
+  margin-top: var(--space-2);
+}
+
+.settings-steps b {
+  font-weight: var(--weight-semibold);
+}
+
+.settings-copy {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.settings-copy code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-copy .btn {
+  flex-shrink: 0;
 }
 
 /* A checkbox drawn as a switch: keeps native keyboard and form behaviour. */
