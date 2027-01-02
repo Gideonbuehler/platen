@@ -174,6 +174,12 @@ describe('web push', () => {
 
   it('forgets a browser that is gone, and only then', async () => {
     const age = () => h.sql`UPDATE web_push_subscriptions SET updated_at = now() - interval '1 hour'`;
+    // It is dropped a moment after the answer, longer on a busy machine.
+    const forgotten = async () => {
+      const until = Date.now() + 3_000;
+      while ((await stored(owner)).length > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+      assert.equal((await stored(owner)).length, 0);
+    };
     await subscribe(owner, browser('phone'));
     // Google can say so of one that is seconds old, and then deliver.
     await capture(comment('zero'), 1, 410);
@@ -181,11 +187,11 @@ describe('web push', () => {
     await capture(comment('one'), 1, 500);
     assert.equal((await stored(owner)).length, 1);
     await capture(comment('two'), 1, 410);
-    assert.equal((await stored(owner)).length, 0);
+    await forgotten();
     await subscribe(owner, browser('phone'));
     await age();
     await capture(comment('three'), 1, 404);
-    assert.equal((await stored(owner)).length, 0);
+    await forgotten();
   });
 
   it('moves with whoever signs in, and ends only for its own person', async () => {
